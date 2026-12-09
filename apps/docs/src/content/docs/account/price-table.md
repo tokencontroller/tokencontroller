@@ -46,6 +46,9 @@ Anthropic's API shares group-based configurations only. While your organization 
 | A group's settings | The same rows with the group's attribute value |
 | A rate that changes | A new row valid from the day the settings changed |
 | A rate removed | The built-in price again, from the day it went |
+| A group's settings without a rate for a model | The built-in price for the group's people, even where _Everyone else_ has a rate, as in Claude Code |
+| A group deleted or left without a value | Its people get the rates of _Everyone else_ again, from the day of the import that noticed |
+| _Everyone else_ cleared, or a switch to one organization-wide configuration | The built-in price again, from the day of the import that noticed |
 
 Imported rows show as _imported_ and are read again once a day; _Import now_ reads them at once. They are never edited by hand. **Your own rows win.** Where you entered a row by hand for the same model and kind, for this contract or for every contract, the import leaves that price alone and lists it under _Clashes_. Reverse your row to let the imported rate count.
 

@@ -657,10 +657,6 @@ async fn import_one(
     let key = secrets::open(&state.config.secret_key, connection.sealed_key)?;
     let read = claude_code_prices::read(client, base_url, &key).await?;
     store_groups(&state.db, connection.organization_id, connection.id, &read).await?;
-    if read.mode == Mode::Organization {
-        set_clashes(&state.db, connection.id, &[]).await?;
-        return Ok(0);
-    }
     let contract = TagValue::new(connection.contract)
         .map_err(|error| ImportFailure::Setup(error.to_string()))?;
     let name = TagName::new(connection.attribute_name)
@@ -680,8 +676,10 @@ async fn import_one(
     )
     .fetch_all(&state.db)
     .await?;
+    // In organization mode nothing imports, so earlier imported rows go back.
     let scopes: Vec<Scope> = mapped
         .into_iter()
+        .filter(|_| read.mode != Mode::Organization)
         .filter(|group| group.status == "active")
         .filter_map(|group| {
             let attribute = if group.group_id == DEFAULT_GROUP {
@@ -701,8 +699,13 @@ async fn import_one(
             })
         })
         .collect();
-    let (rows, clashes) =
-        claude_code_prices::plan(fold.prices(), &terms.provider, &contract, &scopes);
+    let (rows, clashes) = claude_code_prices::plan(
+        fold.prices(),
+        &terms.provider,
+        &contract,
+        &scopes,
+        now.date(),
+    );
     set_clashes(&state.db, connection.id, &clashes).await?;
     if rows.is_empty() {
         return Ok(0);

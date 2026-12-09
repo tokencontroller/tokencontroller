@@ -394,6 +394,71 @@ fn latest<'a>(rows: impl Iterator<Item = &'a PriceRow>) -> BTreeMap<(String, Tok
     out
 }
 
+/// Every model and kind a scope may need a row for.
+fn targets(
+    managed: &BTreeMap<(String, TokenKind), Dated>,
+    imported: &BTreeMap<(String, TokenKind), Dated>,
+    pricing: &ModelPricing,
+) -> BTreeSet<(String, TokenKind)> {
+    let mut out: BTreeSet<(String, TokenKind)> = managed.keys().cloned().collect();
+    out.extend(imported.keys().cloned());
+    for model in pricing.overrides.keys() {
+        for kind in OVERRIDE_KINDS {
+            if let Ok(kind) = TokenKind::new(kind) {
+                out.insert((model.clone(), kind));
+            }
+        }
+    }
+    out
+}
+
+/// `scopes`, and a scope for each group or catch-all with imported rows on
+/// the contract that is no longer among them, with the rates that now apply
+/// to its people from `today`; and which of them are former ones.
+fn with_former(
+    table: &PriceTable,
+    provider: &str,
+    contract: &TagValue,
+    scopes: &[Scope],
+    today: Date,
+) -> (Vec<Scope>, BTreeSet<Option<PriceAttribute>>) {
+    let mut scopes = scopes.to_vec();
+    let imported_to: BTreeSet<Option<PriceAttribute>> = table
+        .rows()
+        .filter(|row| {
+            row.source == PriceSource::Imported
+                && row.provider == provider
+                && row.contract.as_ref() == Some(contract)
+        })
+        .map(|row| row.attribute.clone())
+        .collect();
+    let catch_all_pricing = scopes
+        .iter()
+        .find(|scope| scope.attribute.is_none())
+        .and_then(|scope| scope.pricing.clone());
+    let mut former = BTreeSet::new();
+    for attribute in imported_to {
+        if scopes.iter().any(|scope| scope.attribute == attribute) {
+            continue;
+        }
+        former.insert(attribute.clone());
+        scopes.push(Scope {
+            group: attribute.as_ref().map_or_else(
+                || DEFAULT_GROUP.to_owned(),
+                |attribute| format!("{}: {}", attribute.name, attribute.key),
+            ),
+            pricing: if attribute.is_some() {
+                catch_all_pricing.clone()
+            } else {
+                None
+            },
+            attribute,
+            from: today,
+        });
+    }
+    (scopes, former)
+}
+
 /// The imported rows a contract needs so that each scope's people are
 /// priced at its rates, and the clashes left alone (ADR 0031).
 ///
@@ -406,13 +471,21 @@ fn latest<'a>(rows: impl Iterator<Item = &'a PriceRow>) -> BTreeMap<(String, Tok
 /// the catch-all's, so the group needs its own row there. A rate of a model
 /// and kind with a row the organization entered by hand, for the contract or
 /// for every contract, is a clash and is not written.
+///
+/// A group or catch-all that still has imported rows on the contract but is
+/// no longer among `scopes` (deleted at Anthropic, unmapped, cleared) goes
+/// back from `today` to the rates that now apply to its people: the
+/// catch-all's for a former group, the managed price for the catch-all.
 #[must_use]
 pub fn plan(
     table: &PriceTable,
     provider: &str,
     contract: &TagValue,
     scopes: &[Scope],
+    today: Date,
 ) -> (Vec<PriceRow>, Vec<Clash>) {
+    let (scopes, former) = with_former(table, provider, contract, scopes, today);
+    let scopes = scopes.as_slice();
     let managed = latest(table.rows().filter(|row| {
         row.source == PriceSource::Managed
             && row.provider == provider
@@ -450,16 +523,7 @@ pub fn plan(
         }));
         let empty = ModelPricing::default();
         let pricing = scope.pricing.as_ref().unwrap_or(&empty);
-        let mut targets: BTreeSet<(String, TokenKind)> = managed.keys().cloned().collect();
-        targets.extend(imported.keys().cloned());
-        for model in pricing.overrides.keys() {
-            for kind in OVERRIDE_KINDS {
-                if let Ok(kind) = TokenKind::new(kind) {
-                    targets.insert((model.clone(), kind));
-                }
-            }
-        }
-        for (model, kind) in targets {
+        for (model, kind) in targets(&managed, &imported, pricing) {
             let base = managed.get(&(model.clone(), kind.clone()));
             let desired: Option<Dated> =
                 match pricing.override_for(&model).and_then(|r| r.of(&kind)) {
@@ -472,6 +536,10 @@ pub fn plan(
                 continue;
             };
             let existing = imported.get(&(model.clone(), kind.clone()));
+            if existing.is_none() && former.contains(&scope.attribute) {
+                // A former scope only takes back rates it had.
+                continue;
+            }
             let same_as_managed = base.is_some_and(|(managed, _)| *managed == price);
             let key = (model.clone(), kind.clone());
             let only_against_catch_all = existing.is_none()
@@ -522,7 +590,7 @@ pub fn plan(
 mod tests {
     use super::*;
     use time::macros::date;
-    use tokencontroller_core::TagName;
+    use tokencontroller_core::{TagName, Tags};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -632,6 +700,7 @@ mod tests {
                     "overrides": {"claude-haiku-4-5": {"input": 0.8, "output": 4, "cacheRead": 0.08, "cacheWrite": 1}}
                 }),
             )],
+            date!(2026 - 12 - 05),
         );
         assert!(clashes.is_empty());
         let priced = priced(&rows);
@@ -679,6 +748,7 @@ mod tests {
                 },
                 scope(None, &serde_json::json!({"multiplier": 0.85})),
             ],
+            date!(2026 - 12 - 05),
         );
         assert!(clashes.is_empty());
         let of = |team: Option<&str>, model: &str, kind: &str| {
@@ -712,6 +782,125 @@ mod tests {
         );
     }
 
+    fn input_price(
+        table: &PriceTable,
+        team: Option<&str>,
+        model: &str,
+        day: Date,
+    ) -> Option<String> {
+        let mut person = Tags::new();
+        if let Some(team) = team {
+            person.insert(TagName::new("team").unwrap(), TagValue::new(team).unwrap());
+        }
+        table
+            .price_for(
+                "anthropic",
+                model,
+                &kind("input"),
+                day,
+                Some(&contract()),
+                &person,
+            )
+            .map(crate::events::json::money_exact)
+    }
+
+    #[test]
+    fn a_deleted_group_and_a_cleared_catch_all_go_back_to_the_rates_that_apply() {
+        let mut table = table();
+        let group = scope(
+            Some(platform()),
+            &serde_json::json!({"overrides": {"claude-sonnet-4-6": {"input": 2.4, "output": 12, "cacheRead": 0.24, "cacheWrite": 3}}}),
+        );
+        let catch_all = scope(None, &serde_json::json!({"multiplier": 0.85}));
+        let (rows, _) = plan(
+            &table,
+            "anthropic",
+            &contract(),
+            &[group, catch_all.clone()],
+            date!(2026 - 12 - 01),
+        );
+        for row in rows {
+            table.insert(row).unwrap();
+        }
+        assert_eq!(
+            input_price(
+                &table,
+                Some("platform"),
+                "claude-sonnet-4-6",
+                date!(2026 - 12 - 06)
+            )
+            .as_deref(),
+            Some("2.4")
+        );
+
+        // The group is deleted: its people get the catch-all's rates from that day.
+        let (rows, _) = plan(
+            &table,
+            "anthropic",
+            &contract(),
+            &[catch_all],
+            date!(2026 - 12 - 05),
+        );
+        assert!(rows.iter().all(
+            |row| row.valid_from == date!(2026 - 12 - 05) && row.attribute == Some(platform())
+        ));
+        for row in rows {
+            table.insert(row).unwrap();
+        }
+        assert_eq!(
+            input_price(
+                &table,
+                Some("platform"),
+                "claude-sonnet-4-6",
+                date!(2026 - 12 - 04)
+            )
+            .as_deref(),
+            Some("2.4")
+        );
+        assert_eq!(
+            input_price(
+                &table,
+                Some("platform"),
+                "claude-sonnet-4-6",
+                date!(2026 - 12 - 06)
+            )
+            .as_deref(),
+            Some("2.55")
+        );
+        assert_eq!(
+            input_price(
+                &table,
+                Some("platform"),
+                "claude-haiku-4-5",
+                date!(2026 - 12 - 06)
+            )
+            .as_deref(),
+            Some("0.85")
+        );
+
+        // The catch-all goes too: everyone is back at the managed price.
+        let (rows, _) = plan(&table, "anthropic", &contract(), &[], date!(2026 - 12 - 07));
+        for row in rows {
+            table.insert(row).unwrap();
+        }
+        for team in [None, Some("platform")] {
+            assert_eq!(
+                input_price(&table, team, "claude-sonnet-4-6", date!(2026 - 12 - 08)).as_deref(),
+                Some("3")
+            );
+            assert_eq!(
+                input_price(&table, team, "claude-haiku-4-5", date!(2026 - 12 - 08)).as_deref(),
+                Some("1")
+            );
+        }
+        // Nothing more to write.
+        assert!(
+            plan(&table, "anthropic", &contract(), &[], date!(2026 - 12 - 09))
+                .0
+                .is_empty()
+        );
+    }
+
     #[test]
     fn importing_again_writes_nothing_and_a_removed_rate_goes_back_to_the_managed_price() {
         let mut table = table();
@@ -724,6 +913,7 @@ mod tests {
             "anthropic",
             &contract(),
             std::slice::from_ref(&first),
+            date!(2026 - 12 - 05),
         );
         assert_eq!(rows.len(), 6);
         assert!(rows.iter().all(|row| row.attribute == Some(platform())));
@@ -735,6 +925,7 @@ mod tests {
             "anthropic",
             &contract(),
             std::slice::from_ref(&first),
+            date!(2026 - 12 - 05),
         );
         assert!(again.is_empty());
         let removed = Scope {
@@ -742,7 +933,13 @@ mod tests {
             from: date!(2026 - 12 - 20),
             ..first
         };
-        let (back, _) = plan(&table, "anthropic", &contract(), &[removed]);
+        let (back, _) = plan(
+            &table,
+            "anthropic",
+            &contract(),
+            &[removed],
+            date!(2026 - 12 - 05),
+        );
         let priced = priced(&back);
         assert_eq!(
             priced[&("claude-sonnet-4-6".to_owned(), "input".to_owned())],
@@ -775,6 +972,7 @@ mod tests {
             "anthropic",
             &contract(),
             &[scope(None, &serde_json::json!({"multiplier": 0.9}))],
+            date!(2026 - 12 - 05),
         );
         assert_eq!(
             clashes,
@@ -802,6 +1000,7 @@ mod tests {
             "anthropic",
             &contract(),
             &[scope(None, &serde_json::json!({"multiplier": 1}))],
+            date!(2026 - 12 - 05),
         );
         assert!(rows.is_empty() && clashes.is_empty());
     }
