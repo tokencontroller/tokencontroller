@@ -24,7 +24,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::integrations::{bill_connections, tag_sources};
+use crate::integrations::{bill_connections, price_connections, tag_sources};
 use crate::{AppState, Config};
 
 /// This area's routes, relative to `/api/v1`.
@@ -132,6 +132,7 @@ pub async fn request_now(db: &PgPool, job: &str) -> Result<(), sqlx::Error> {
 }
 
 /// The jobs this instance runs, by name: `ticket-sync`, `bill-pulls`,
+/// `price-imports`,
 /// `submit-reminders` and `price-table`; and `exchange-rates` unless
 /// `TC_RATES_REFRESH` is `off`. A build with its own jobs runs them with
 /// [`spawn`].
@@ -147,6 +148,11 @@ pub fn standard(config: &Config) -> Vec<Job> {
             bill_connections::JOB,
             bill_connections::JOB_EVERY,
             bill_connections::run_job,
+        ),
+        Job::new(
+            price_connections::JOB,
+            price_connections::JOB_EVERY,
+            price_connections::run_job,
         ),
         Job::new(
             crate::submissions::JOB,

@@ -469,6 +469,7 @@ fn events(case: &Path) -> Outcome<Vec<Event>> {
                 valid_from: date(&cell(&row, "valid_from")?)?,
                 source: word(&cell(&row, "source")?)?,
                 contract: optional_cell(&row, "contract").map(value).transpose()?,
+                attribute: None,
             }),
         )?;
     }

@@ -30,7 +30,7 @@ Added by anyone or any source, never changed. A wrong one is reversed.
 | 3 | Bill | Amount, currency, first and last day, and one contract tag. For a flat contract, the amount is the fee plus extra usage. See [Bill schema](/reference/bill). |
 | 4 | Tag value | Tag name, key, optional title and description, source id, default tags. Built-in tag names: `project`, `feature`, `client`, `contract`. |
 | 5 | Contract | A tag value of the built-in name `contract`, with its provider, metered or flat, the fee when flat, and its own price rows when it has them. Connecting or uploading a bill creates its contract. |
-| 6 | Price table row | Provider, model, token kind, price per million, valid from, and optionally a contract. See [Price tables](/reference/pricing-tables). |
+| 6 | Price table row | Provider, model, token kind, price per million, valid from, its source (managed, imported or entered by hand), and optionally a contract and an attribute value. See [Price tables](/reference/pricing-tables). |
 | 7 | Attribute value | Like a tag value, for people: team, department, location, with default attributes. |
 | 8 | Estimate | Description, tag set, amount as a probability distribution in dollars (bands with a median), optional markup inside the amount, the estimator that made it. |
 | 9 | Share | Person, project, fraction, from date, to date. |
@@ -94,7 +94,7 @@ Cost accounting. _t(e)_ is the time of message _e_, _p_ the price table, _F_ a f
 
 | | | |
 | --- | --- | --- |
-| (1) | C(e) = Σ over kinds k with a price: tokens_k(e) × p(c(e), provider(e), model(e), k, as of t(e)) | Cost of a message. The contract's own row wins over ours. No provider: priced when every provider in the table charges the same for the model, else not priced yet. No counts: a count error. Never a silent zero. |
+| (1) | C(e) = Σ over kinds k with a price: tokens_k(e) × p(c(e), provider(e), model(e), k, as of t(e)) | Cost of a message. Rows entered by hand win over imported rows, imported over ours; within a source, the contract's own row wins. No provider: priced when every provider in the table charges the same for the model, else not priced yet. No counts: a count error. Never a silent zero. |
 | (2) | T*(s) = the split's tag set closed under defaults, plus the message's contract | Feature brings project, project brings client; the person brings their attributes, team brings department. |
 | (3) | C(F, w) = Σ fraction(s) × C(e(s)) over splits s with F ⊆ T*(s) and t(e) ∈ w | The only formula reports use. F is any set of tags and attributes. |
 | (4) | Σ over the values of one tag name + C(no value) = C(F, w) | The values of one name partition the total. For `contract` this holds per message. Filters on different names are never summed. |

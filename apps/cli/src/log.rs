@@ -260,6 +260,7 @@ pub fn read_price_file(path: &Path) -> Result<Vec<PriceRow>> {
             valid_from,
             source: PriceSource::Organization,
             contract: None,
+            attribute: None,
         });
     }
     Ok(rows)

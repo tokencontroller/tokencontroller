@@ -72,6 +72,11 @@ export type SubmitRequest = Schemas["SubmitRequestView"];
 export type PriceTable = Schemas["PriceTableView"];
 export type PriceRow = Schemas["PriceRowView"];
 export type NewPriceRow = Schemas["NewPriceRow"];
+/** Claude Code's managed settings, connected to import their rates (docs: Price table > From Claude Code's managed settings). */
+export type PriceConnection = Schemas["PriceConnectionView"];
+export type PriceGroup = Schemas["PriceGroupView"];
+export type NewPriceConnection = Schemas["NewPriceConnection"];
+export type PriceClash = Schemas["Clash"];
 
 export type Bill = Schemas["BillView"];
 export type BillInput = Schemas["BillInput"];

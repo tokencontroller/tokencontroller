@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE price_connections SET last_import_started_at = now()\n         WHERE id IN (\n             SELECT id FROM price_connections\n             WHERE last_import_started_at IS NULL\n                OR last_import_started_at <= now() - make_interval(hours => $1)\n                OR import_requested_at >= last_import_started_at\n             ORDER BY last_import_started_at NULLS FIRST\n             LIMIT $2)\n         RETURNING id, organization_id, sealed_key, contract, attribute_name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_connections",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_connections",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sealed_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connections",
+            "name": "sealed_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "contract",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connections",
+            "name": "contract"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attribute_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connections",
+            "name": "attribute_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "106ceab5a7e23f4ac15eaa93d3f0852f6ce2045c4e9f103479cee993e4887880"
+}

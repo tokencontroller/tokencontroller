@@ -2276,6 +2276,233 @@
         }
       }
     },
+    "/api/v1/price-connections": {
+      "get": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "The price sources the organization connected. Org managers only.",
+        "operationId": "list_price_connections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PriceConnectionView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Connect Claude Code's managed settings with an Anthropic Admin API key.\nOrg managers only. The first import starts right away; each RBAC group\nimports once it has an attribute value.",
+        "operationId": "add_price_connection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPriceConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The key, contract or attribute name is missing or wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Claude Code's managed settings are already connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/price-connections/{id}": {
+      "delete": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Disconnect. Org managers only. Imported rows stay, and stop updating.",
+        "operationId": "remove_price_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The price connection",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/price-connections/{id}/groups/{group_id}": {
+      "put": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Pick the attribute value whose people get an RBAC group's rates, or\n`null` to stop importing it. Org managers only. An import starts at once.",
+        "operationId": "map_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The price connection",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "path",
+            "description": "Anthropic's RBAC group id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another group already has that value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/price-connections/{id}/import": {
+      "post": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Read the managed settings now instead of at the next daily import. Org\nmanagers only.",
+        "operationId": "import_now",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The price connection",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The import starts within a minute",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceConnectionView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/price-table": {
       "get": {
         "tags": [
@@ -5243,6 +5470,38 @@
           "failing"
         ]
       },
+      "Clash": {
+        "type": "object",
+        "description": "A rate the import left alone because a row entered by hand applies.",
+        "required": [
+          "group",
+          "model",
+          "kind",
+          "imported",
+          "yours"
+        ],
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "The group's id, or `default` for everyone else."
+          },
+          "imported": {
+            "type": "string",
+            "description": "The imported rate, per million tokens."
+          },
+          "kind": {
+            "type": "string",
+            "example": "input"
+          },
+          "model": {
+            "type": "string"
+          },
+          "yours": {
+            "type": "string",
+            "description": "The rate of the row entered by hand, per million tokens."
+          }
+        }
+      },
       "Component": {
         "type": "object",
         "description": "One part of the service, as status.tokencontroller.com lists them.",
@@ -6163,6 +6422,19 @@
           }
         }
       },
+      "GroupMapping": {
+        "type": "object",
+        "description": "The attribute value for one group.",
+        "properties": {
+          "attribute_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A value of the connection's attribute name, or `null` to stop\nimporting the group."
+          }
+        }
+      },
       "HandOver": {
         "type": "object",
         "description": "Move a service token to another person, who becomes the agent manager\nof its future token entries.",
@@ -6610,6 +6882,42 @@
           }
         }
       },
+      "Mode": {
+        "type": "string",
+        "description": "How Claude Code hands out managed settings.",
+        "enum": [
+          "organization",
+          "rbac_groups"
+        ]
+      },
+      "ModelRatesView": {
+        "type": "object",
+        "description": "One model's rates in a group's `modelPricing`.",
+        "required": [
+          "model",
+          "input",
+          "output",
+          "cache_read",
+          "cache_write"
+        ],
+        "properties": {
+          "cache_read": {
+            "type": "string"
+          },
+          "cache_write": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          }
+        }
+      },
       "NameView": {
         "type": "object",
         "description": "A tag or attribute name on the organization's list.",
@@ -6993,6 +7301,29 @@
           "name": {
             "type": "string",
             "description": "The attribute name, such as `team`."
+          }
+        }
+      },
+      "NewPriceConnection": {
+        "type": "object",
+        "description": "A price source to connect.",
+        "required": [
+          "key",
+          "contract",
+          "attribute_name"
+        ],
+        "properties": {
+          "attribute_name": {
+            "type": "string",
+            "description": "The attribute name whose values say who is in which group, such as\n`team`."
+          },
+          "contract": {
+            "type": "string",
+            "description": "The contract Claude Code's sessions run under."
+          },
+          "key": {
+            "type": "string",
+            "description": "An Admin API key of the Claude Enterprise organization with the scope\n`read:claude_code_managed_settings`."
           }
         }
       },
@@ -7719,6 +8050,134 @@
           "signed_in"
         ]
       },
+      "PriceConnectionView": {
+        "type": "object",
+        "description": "A connected price source, as the web app shows it. The key is never sent\nback.",
+        "required": [
+          "id",
+          "key_hint",
+          "contract",
+          "attribute_name",
+          "status",
+          "groups",
+          "clashes"
+        ],
+        "properties": {
+          "attribute_name": {
+            "type": "string",
+            "description": "The attribute name whose values say who is in which group."
+          },
+          "clashes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Clash"
+            },
+            "description": "Rates the import left alone because a row entered by hand applies."
+          },
+          "contract": {
+            "type": "string",
+            "description": "The contract the imported rows belong to."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceGroupView"
+            }
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key_hint": {
+            "type": "string"
+          },
+          "last_import_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last import failed."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Mode",
+                "description": "The mode Anthropic reported: in `organization` mode nothing imports,\nas the API does not share the organization-wide configuration."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConnectionStatus"
+          }
+        }
+      },
+      "PriceGroupView": {
+        "type": "object",
+        "description": "An RBAC group, or the catch-all, with its rates and its attribute value.",
+        "required": [
+          "group_id",
+          "status",
+          "overrides",
+          "has_pricing",
+          "people"
+        ],
+        "properties": {
+          "attribute_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The attribute value whose people get the group's rates. Always\n`null` for the catch-all, which counts for everyone else."
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Anthropic's RBAC group id, or `default` for everyone else."
+          },
+          "has_pricing": {
+            "type": "boolean",
+            "description": "Whether the group's settings set `modelPricing` at all."
+          },
+          "multiplier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The multiplier, as a decimal string, when the group sets one."
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRatesView"
+            }
+          },
+          "people": {
+            "type": "integer",
+            "description": "People who hold the value today.",
+            "minimum": 0
+          },
+          "settings_updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `deleted` or `unknown`. Only active groups import."
+          }
+        }
+      },
       "PriceRowView": {
         "type": "object",
         "description": "One row as the API shows it.",
@@ -7733,6 +8192,13 @@
           "recorded_at"
         ],
         "properties": {
+          "attribute": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The attribute value a message's person must hold for the row to\ncount, as `name: value`, such as `team: platform`. `null` for\neveryone."
+          },
           "contract": {
             "type": [
               "string",
@@ -7765,7 +8231,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`managed` or `organization`.",
+            "description": "`managed`, `imported` (from Claude Code's managed settings) or\n`organization` (entered by hand).",
             "example": "organization"
           },
           "valid_from": {

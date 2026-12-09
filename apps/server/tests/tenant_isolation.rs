@@ -392,6 +392,7 @@ struct Bravo {
     cli_session: Uuid,
     saved_report: String,
     bill_connection: Uuid,
+    price_connection: Uuid,
     tag_source: Uuid,
     received: String,
     /// Every name, key, text and id of Bravo's.
@@ -754,6 +755,15 @@ async fn bravo_books(app: &Router, boss: &str, b: &mut Bravo) -> TestResult<()> 
     )
     .await?;
     b.bill_connection = id_at(&connection, "/id")?;
+    let prices = must(
+        app,
+        Method::POST,
+        "/api/v1/price-connections",
+        boss,
+        Payload::Json(json!({"key": "sk-ant-api01-bravo-secret", "contract": "anthropic", "attribute_name": "team"})),
+    )
+    .await?;
+    b.price_connection = id_at(&prices, "/id")?;
     let tag_source = must(
         app,
         Method::POST,
@@ -794,6 +804,7 @@ async fn bravo_ids(pool: &PgPool, organization_id: Uuid) -> TestResult<Vec<Strin
     for table in [
         "api_tokens",
         "bill_connections",
+        "price_connections",
         "tag_sources",
         "saved_reports",
         "submit_requests",
@@ -1581,6 +1592,44 @@ fn bill_cases(b: &Bravo) -> Vec<Case> {
     ]
 }
 
+fn price_connection_cases(b: &Bravo) -> Vec<Case> {
+    vec![
+        case(
+            "GET",
+            "/api/v1/price-connections",
+            vec![get("/api/v1/price-connections").expect(OK)],
+        ),
+        case(
+            "POST",
+            "/api/v1/price-connections",
+            vec![
+                post("/api/v1/price-connections")
+                    .json(json!({"key": "sk-ant-api01-alpha-secret", "contract": "alpha-api", "attribute_name": "team"}))
+                    .expect(CREATED),
+            ],
+        ),
+        case(
+            "DELETE",
+            "/api/v1/price-connections/{id}",
+            vec![delete(format!("/api/v1/price-connections/{}", b.price_connection)).expect(NOT_FOUND)],
+        ),
+        case(
+            "POST",
+            "/api/v1/price-connections/{id}/import",
+            vec![post(format!("/api/v1/price-connections/{}/import", b.price_connection)).expect(NOT_FOUND)],
+        ),
+        case(
+            "PUT",
+            "/api/v1/price-connections/{id}/groups/{group_id}",
+            vec![
+                put(format!("/api/v1/price-connections/{}/groups/rbac_group_01Bravo", b.price_connection))
+                    .json(json!({"attribute_key": null}))
+                    .expect(NOT_FOUND),
+            ],
+        ),
+    ]
+}
+
 fn received_cases(b: &Bravo) -> Vec<Case> {
     vec![
         case(
@@ -1853,6 +1902,7 @@ fn all_cases(alpha: &Alpha, bravo: &Bravo) -> Vec<Case> {
     cases.extend(plan_cases(alpha, bravo));
     cases.extend(message_cases(bravo));
     cases.extend(bill_cases(bravo));
+    cases.extend(price_connection_cases(bravo));
     cases.extend(tag_source_cases(bravo));
     cases.extend(report_cases());
     cases.extend(mcp_cases());
@@ -2102,6 +2152,7 @@ async fn bravo_view(app: &Router, bravo: &Bravo) -> TestResult<Vec<String>> {
         "/api/v1/reconciliation".to_owned(),
         "/api/v1/reports/saved".to_owned(),
         "/api/v1/bill-connections".to_owned(),
+        "/api/v1/price-connections".to_owned(),
         "/api/v1/tag-sources".to_owned(),
         "/api/v1/reports/cost?from=2026-10-01&to=2026-10-31&by=feature".to_owned(),
         "/api/v1/reports/deviation?from=2026-10-01&to=2026-10-31".to_owned(),
@@ -2366,7 +2417,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 96, "{documented:?}");
+    assert_eq!(documented.len(), 101, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

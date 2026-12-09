@@ -22,6 +22,8 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{id}` | Your tokens; create one; revoke one. | Anyone for their own, in the web app |
 | `POST /api-tokens/{id}/hand-over` | Move a service token to another member. | Its owner or an org manager, in the web app |
 | `GET /price-table`, `POST /price-table/rows` | The rows in force; add a row of your own or a contract's own price. | Anyone; org manager, in the web app |
+| `GET /price-connections`, `POST /price-connections`, `DELETE /price-connections/{id}` | Claude Code's managed settings: the connection with its groups and clashes; connect with an Admin API key, a contract and an attribute name; disconnect. See [Price table](/account/price-table#claude-code). | Org manager, in the web app |
+| `PUT /price-connections/{id}/groups/{group_id}`, `POST /price-connections/{id}/import` | The attribute value for one RBAC group; read the settings now. | Org manager, in the web app |
 | `POST /reversals` | Reverse any event by id. | Whoever recorded it, whoever holds its capability on its filter, or an org manager |
 
 ## Organization {#organization}
@@ -192,7 +194,7 @@ GET /api/v1/price-table?provider=anthropic&model=claude-sonnet-4-5&as_of=2026-03
 }
 ```
 
-The example organization prices each of its models with one row of its own, so the worked month costs the same on every instance. Rows are sorted by provider, model, `valid_from` and kind. `source` is `managed` (ids `prm_…`) or `organization` (ids `prc_…`); the organization's row wins over a managed row with the same provider, model, kind and `valid_from`. `price_per_million` is in US dollars, written in full without trailing zeros, such as `"0.3"`. `contract` names the contract whose own price this is: such a row counts for that contract's messages only and wins over every other row there.
+The example organization prices each of its models with one row of its own, so the worked month costs the same on every instance. Rows are sorted by provider, model, `valid_from` and kind. `source` is `managed` (ids `prm_…`) or `organization` (ids `prc_…`); the organization's row wins over a managed row with the same provider, model, kind and `valid_from`. `price_per_million` is in US dollars, written in full without trailing zeros, such as `"0.3"`. `contract` names the contract whose own price this is: such a row counts for that contract's messages only and wins over the rows for every contract from the same source. An `organization` row wins over an `imported` one whatever their contracts (ADR 0031).
 
 `POST /price-table/rows` takes `provider`, `model`, `kind`, `price_per_million` and `valid_from`, and optionally `contract`:
 

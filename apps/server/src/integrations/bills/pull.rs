@@ -17,7 +17,7 @@ use super::month::BillMonth;
 use crate::integrations::decimal::money_from_decimal;
 
 /// Pages a pull follows before it gives up on a provider that never stops.
-pub(super) const MAX_PAGES: usize = 200;
+pub(crate) const MAX_PAGES: usize = 200;
 
 /// Why a bill pull failed. The clients never retry: the job runner decides
 /// when to try again.
@@ -56,7 +56,7 @@ impl From<MoneyError> for PullError {
 
 /// Sends a request and reads the JSON answer. `refused` is the plain message
 /// for a key the provider does not accept.
-pub(super) async fn get_json<T: DeserializeOwned>(
+pub(crate) async fn get_json<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
     refused: &str,
 ) -> Result<T, PullError> {

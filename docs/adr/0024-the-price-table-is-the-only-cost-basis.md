@@ -1,6 +1,6 @@
 # The price table is the only cost basis; reported cost is a fact, never a figure
 
-The cost of a message is the sum, over its token kinds that have a price, of its count times the price table row for its provider, model and kind valid on its day; a contract's own row wins over ours (ADR 0028). Nothing else produces a cost: an agent's own cost figure is stored on the message as a fact for comparison and is never shown or summed as the cost. A message without counts is a count error with no cost; a message without a price is "not priced yet" with its token counts; neither is ever zero, and both show in the check.
+The cost of a message is the sum, over its token kinds that have a price, of its count times the price table row for its provider, model and kind valid on its day; a row entered by hand wins over an imported row and an imported row over ours; within a source, a contract's own row wins (ADR 0028, ADR 0031). Nothing else produces a cost: an agent's own cost figure is stored on the message as a fact for comparison and is never shown or summed as the cost. A message without counts is a count error with no cost; a message without a price is "not priced yet" with its token counts; neither is ever zero, and both show in the check.
 
 Price table rows are events (ADR 0022). The managed table is built into every edition from LiteLLM's price list with our own rows on top (ADR 0029); a self-hosted instance may add a CSV file of its own; an organization adds rows and overrides, and the override wins.
 

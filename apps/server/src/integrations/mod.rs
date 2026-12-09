@@ -8,8 +8,10 @@
 pub mod bill_connections;
 pub mod bill_uploads;
 pub mod bills;
+pub mod claude_code_prices;
 pub mod decimal;
 pub mod http;
+pub mod price_connections;
 pub mod secrets;
 pub mod tag_sources;
 pub mod tickets;
@@ -27,6 +29,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(tag_sources::routes())
         .merge(bill_connections::routes())
         .merge(bill_uploads::routes())
+        .merge(price_connections::routes())
 }
 
 /// How a connection's last pull or sync went.

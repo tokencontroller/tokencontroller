@@ -742,14 +742,20 @@ impl State {
             Some(terms) => message.value.model.under(&terms.provider),
             None => message.value.model.clone(),
         };
+        let person = self.values.close_on(
+            &Tags::new(),
+            &message.value.person,
+            date_of(message.value.at),
+        );
         let cost = self
             .prices
-            .cost_of(
+            .cost_for(
                 message.value.tokens.as_ref(),
                 model.provider.as_deref(),
                 &model.model,
                 message.value.at,
                 contract.as_ref(),
+                &person,
             )
             .map_err(|error| FoldError::Money {
                 event: message.id.clone(),
@@ -1365,6 +1371,7 @@ mod tests {
             valid_from: date!(2026 - 01 - 01),
             source: PriceSource::Managed,
             contract: None,
+            attribute: None,
         })
     }
 
@@ -2058,6 +2065,7 @@ mod tests {
                 valid_from: date!(2026 - 01 - 01),
                 source: PriceSource::Managed,
                 contract: None,
+                attribute: None,
             }),
         ));
         assert!(matches!(
@@ -2445,6 +2453,7 @@ mod tests {
                 valid_from: date!(2026 - 03 - 10),
                 source: PriceSource::Organization,
                 contract: None,
+                attribute: None,
             }),
         ));
         let state = State::fold(&events, APRIL, Currency::USD).unwrap();

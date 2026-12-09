@@ -58,12 +58,17 @@ pub struct PriceRowView {
     #[serde(with = "crate::dates::day")]
     #[schema(value_type = String, format = Date)]
     pub valid_from: Date,
-    /// `managed` or `organization`.
+    /// `managed`, `imported` (from Claude Code's managed settings) or
+    /// `organization` (entered by hand).
     #[schema(value_type = String, example = "organization")]
     pub source: PriceSource,
     /// The contract whose own price this is: it wins over every other row,
     /// for that contract's messages only. `null` for the table's own rows.
     pub contract: Option<String>,
+    /// The attribute value a message's person must hold for the row to
+    /// count, as `name: value`, such as `team: platform`. `null` for
+    /// everyone.
+    pub attribute: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub recorded_at: OffsetDateTime,
@@ -80,6 +85,10 @@ impl PriceRowView {
             valid_from: row.valid_from,
             source: row.source,
             contract: row.contract.as_ref().map(ToString::to_string),
+            attribute: row
+                .attribute
+                .as_ref()
+                .map(|attribute| format!("{}: {}", attribute.name, attribute.key)),
             recorded_at: event.recorded_at,
         }
     }
@@ -266,6 +275,7 @@ async fn add_row(
         valid_from: crate::dates::parse(&request.valid_from)?,
         source: PriceSource::Organization,
         contract,
+        attribute: None,
     };
     if fold.prices().contains(&row) {
         return Err(ApiError::Conflict(
@@ -361,6 +371,7 @@ pub fn parse_file(text: &str) -> Result<Vec<PriceRow>, FileError> {
             valid_from,
             source: PriceSource::Managed,
             contract: None,
+            attribute: None,
         });
     }
     Ok(rows)

@@ -158,6 +158,18 @@ impl Values {
         tags
     }
 
+    /// The people who hold an attribute value on `day`, directly.
+    pub fn holders_on<'a>(
+        &'a self,
+        name: &'a TagName,
+        key: &'a TagValue,
+        day: Date,
+    ) -> impl Iterator<Item = &'a TagValue> + 'a {
+        self.people
+            .keys()
+            .filter(move |person| self.attributes_of_on(person, day).get(name) == Some(key))
+    }
+
     /// Whether a key is a value of a tag name.
     #[must_use]
     pub fn is_tag_value(&self, name: &TagName, key: &TagValue) -> bool {
@@ -399,6 +411,15 @@ mod tests {
             values.attributes_of_on(&key("mara"), date!(2026 - 01 - 01)),
             tags(&["team=web"])
         );
+        // Who holds a value follows the same dates.
+        let holds = |team: &str, day| {
+            values
+                .holders_on(&name("team"), &key(team), day)
+                .any(|person| *person == key("mara"))
+        };
+        assert!(holds("data", date!(2026 - 05 - 01)));
+        assert!(!holds("data", date!(2026 - 03 - 15)));
+        assert!(holds("mobile", date!(2026 - 03 - 15)));
         values.remove_person_attribute(&key("mara"), &name("team"));
         assert_eq!(values.attributes_of(&key("mara")), Tags::new());
     }
