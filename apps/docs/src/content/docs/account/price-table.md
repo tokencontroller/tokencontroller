@@ -11,7 +11,7 @@ Your providers may charge different prices for the same model, and you may have 
 | --- | --- |
 | Provider | `anthropic` |
 | Model | `claude-opus-5` |
-| Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, or any other kind a source sends |
+| Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`, or any other kind a source sends |
 | Price per million tokens | `15.00`, in US dollars |
 | Valid from | `2026-09-01` |
 | Contract | Optional. A row for one contract wins over the rows for every contract. |

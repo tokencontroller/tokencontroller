@@ -52,6 +52,17 @@ An administrator adds this to Claude Code's managed settings:
 
 The exporter adds `/v1/metrics` and `/v1/logs` to the endpoint itself. Each model call is one message, from its log event. Of the metrics, counters such as commits and pull requests are kept as activities; the token and cost counters are left out, because the log events already count every call. `OTEL_METRICS_INCLUDE_REPOSITORY` adds the repository, a signal a rule can turn into the project.
 
+### Web searches {#web-search}
+
+Claude Code's web search tool runs each search in a side call to a small model, and the provider charges every search on top of that call's tokens: 0.01 US dollars on Anthropic. Both parts land on the session:
+
+| | Telemetry | Session files (`tc`) |
+| --- | --- | --- |
+| The side call | A message of its own, priced by its tokens, with the signal `query_source` `web_search_tool`. | Not in the file, so not counted. |
+| The searches | A message named `web_search:` and the tool use id, with one `web_search` for each search tool call that succeeded. Claude Code does not report how many searches a call ran. | The same message, with the number of searches Claude Code wrote in the tool result. |
+
+Sent both ways, the session file's count replaces telemetry's, and nothing counts twice. A model call that runs searches itself, through the API's web search tool, carries its own `web_search` count.
+
 ## Codex CLI {#codex}
 
 In `config.toml` (in `CODEX_HOME`, by default `~/.codex`):

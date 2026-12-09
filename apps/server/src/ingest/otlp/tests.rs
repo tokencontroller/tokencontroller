@@ -1906,3 +1906,230 @@ fn the_provider_comes_from_the_route_the_agent_reports() {
     // Nothing is guessed from the model's name.
     assert_eq!(call(text("team", "web")).0, None);
 }
+
+// Claude Code's web search tool (ADR 0030), as Claude Code 2.1.340 logs it:
+// the call that asks for the search, the side call that runs it with the
+// subsystem `web_search_tool`, then the tool result.
+
+const SEARCH_SESSION: &str = "6e0f3af0-f69d-499b-8ed0-11264389b03c";
+
+fn search_call(time: u64, request_id: &str, model: &str, source: &str) -> LogRecord {
+    log(
+        time,
+        "claude_code.api_request",
+        vec![
+            text("event.name", "api_request"),
+            text("session.id", SEARCH_SESSION),
+            text("user.email", "Ana.Silva@acme.example"),
+            text("user.account_uuid", "ca725561-36bb-4bd6"),
+            text("anthropic.provider", "firstParty"),
+            text("model", model),
+            int("input_tokens", 14448),
+            int("output_tokens", 679),
+            int("cache_read_tokens", 0),
+            int("cache_creation_tokens", 0),
+            int("cost_usd_micros", 11784),
+            text("request_id", request_id),
+            text("query_source", source),
+        ],
+    )
+}
+
+fn search_result(time: u64, tool_use_id: &str, success: &str) -> LogRecord {
+    log(
+        time,
+        "claude_code.tool_result",
+        vec![
+            text("event.name", "tool_result"),
+            text("session.id", SEARCH_SESSION),
+            text("user.email", "Ana.Silva@acme.example"),
+            text("user.account_uuid", "ca725561-36bb-4bd6"),
+            text("anthropic.provider", "firstParty"),
+            text("tool_name", "WebSearch"),
+            text("tool_use_id", tool_use_id),
+            text("success", success),
+            text("duration_ms", "4770"),
+            text("request_id", "req_parent"),
+        ],
+    )
+}
+
+fn claude_code_logs(log_records: Vec<LogRecord>) -> ExportLogsServiceRequest {
+    logs_request(
+        vec![text("service.name", "claude-code")],
+        "com.anthropic.claude_code.events",
+        log_records,
+    )
+}
+
+#[test]
+fn a_web_search_counts_one_search_at_the_side_calls_model() {
+    let extracted = extract_from_logs(&claude_code_logs(vec![
+        search_call(
+            1_796_810_222_000_000_000,
+            "req_parent",
+            "claude-sonnet-5-5",
+            "sdk",
+        ),
+        search_call(
+            1_796_810_226_850_000_000,
+            "req_side",
+            "claude-haiku-5-5",
+            "web_search_tool",
+        ),
+        search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+    ]));
+    assert_eq!(extracted.messages.len(), 3);
+    let side = extracted.messages.get(1).unwrap();
+    // The side call is a call of the session, priced by its tokens.
+    assert_eq!(side.message_id, "req_side");
+    assert_eq!(side.session_id, SEARCH_SESSION);
+    assert_eq!(
+        side.attributes.get("query_source").map(String::as_str),
+        Some("web_search_tool")
+    );
+    let searches = extracted.messages.get(2).unwrap();
+    assert_eq!(searches.message_id, "web_search:toolu_01XL");
+    assert_eq!(searches.session_id, SEARCH_SESSION);
+    assert_eq!(searches.model, "claude-haiku-5-5");
+    assert_eq!(searches.provider.as_deref(), Some("anthropic"));
+    assert_eq!(
+        searches.tokens,
+        TokenCounts::new().with(tokencontroller_core::TokenKind::WEB_SEARCH, 1)
+    );
+    assert_eq!(searches.reported_cost, None);
+    assert_eq!(searches.occurred_at, datetime!(2026-12-09 09:57:06.862 UTC));
+    assert_eq!(
+        searches.person_email.as_deref(),
+        Some("ana.silva@acme.example")
+    );
+    assert_eq!(
+        searches.person_account_id.as_deref(),
+        Some("ca725561-36bb-4bd6")
+    );
+    assert_eq!(
+        searches.attributes.get("tool_use_id").map(String::as_str),
+        Some("toolu_01XL")
+    );
+    assert!(!searches.attributes.contains_key("user.account_uuid"));
+    // The tool result stays an activity too.
+    assert_eq!(kinds(&extracted), ["claude_code.tool_result"]);
+    // A retried export gives the same message.
+    assert_eq!(
+        extract_from_logs(&claude_code_logs(vec![
+            search_call(
+                1_796_810_222_000_000_000,
+                "req_parent",
+                "claude-sonnet-5-5",
+                "sdk"
+            ),
+            search_call(
+                1_796_810_226_850_000_000,
+                "req_side",
+                "claude-haiku-5-5",
+                "web_search_tool",
+            ),
+            search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+        ])),
+        extracted
+    );
+}
+
+#[test]
+fn a_web_search_without_its_side_call_takes_the_asking_calls_model_or_none() {
+    let parent_only = extract_from_logs(&claude_code_logs(vec![
+        search_call(
+            1_796_810_222_000_000_000,
+            "req_parent",
+            "claude-sonnet-5-5",
+            "sdk",
+        ),
+        // A side call after the result belongs to a later search.
+        search_call(
+            1_796_810_230_000_000_000,
+            "req_later",
+            "claude-haiku-5-5",
+            "web_search_tool",
+        ),
+        search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+    ]));
+    assert_eq!(
+        parent_only.messages.get(2).unwrap().model,
+        "claude-sonnet-5-5"
+    );
+
+    // A side call of an earlier search, before this tool ran (4,770 ms
+    // before its result), belongs to that search.
+    let earlier_search = extract_from_logs(&claude_code_logs(vec![
+        search_call(
+            1_796_810_200_000_000_000,
+            "req_earlier",
+            "claude-haiku-4-5",
+            "web_search_tool",
+        ),
+        search_call(
+            1_796_810_222_000_000_000,
+            "req_parent",
+            "claude-sonnet-5-5",
+            "sdk",
+        ),
+        search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+    ]));
+    assert_eq!(
+        earlier_search.messages.get(2).unwrap().model,
+        "claude-sonnet-5-5"
+    );
+    let earlier_without_parent = extract_from_logs(&claude_code_logs(vec![
+        search_call(
+            1_796_810_200_000_000_000,
+            "req_earlier",
+            "claude-haiku-4-5",
+            "web_search_tool",
+        ),
+        search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+    ]));
+    assert_eq!(
+        earlier_without_parent.messages.get(1).unwrap().model,
+        "unknown"
+    );
+
+    let alone = extract_from_logs(&claude_code_logs(vec![search_result(
+        1_796_810_226_862_000_000,
+        "toolu_01XL",
+        "true",
+    )]));
+    let searches = alone.messages.first().unwrap();
+    assert_eq!(searches.model, "unknown");
+    assert_eq!(searches.provider.as_deref(), Some("anthropic"));
+    assert_eq!(searches.repository, None);
+}
+
+#[test]
+fn a_failed_or_other_tool_result_counts_no_search() {
+    let failed = extract_from_logs(&claude_code_logs(vec![search_result(
+        1_796_810_226_862_000_000,
+        "toolu_01XL",
+        "false",
+    )]));
+    assert!(failed.messages.is_empty());
+    let mut other = search_result(1_796_810_226_862_000_000, "toolu_01XL", "true");
+    for attribute in &mut other.attributes {
+        if attribute.key == "tool_name" {
+            *attribute = text("tool_name", "WebFetch");
+        }
+    }
+    assert!(
+        extract_from_logs(&claude_code_logs(vec![other]))
+            .messages
+            .is_empty()
+    );
+    let mut no_id = search_result(1_796_810_226_862_000_000, " ", "true");
+    no_id
+        .attributes
+        .retain(|attribute| attribute.key != "session.id");
+    assert!(
+        extract_from_logs(&claude_code_logs(vec![no_id]))
+            .messages
+            .is_empty()
+    );
+}

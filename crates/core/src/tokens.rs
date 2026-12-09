@@ -1,8 +1,8 @@
 //! Token counts by kind, as agents report them per message.
 //!
 //! A token kind is an open name: `input`, `output`, `cache_read`,
-//! `cache_write`, `cache_write_5m`, `cache_write_1h` today, and whatever a
-//! provider prices next. Only kinds with a price row are summed; an unknown
+//! `cache_write`, `cache_write_5m`, `cache_write_1h` and `web_search` today,
+//! and whatever a provider prices next. Only kinds with a price row are summed; an unknown
 //! kind is listed and leaves the rest of the message priced (ADR 0028).
 
 use std::borrow::Cow;
@@ -36,6 +36,9 @@ impl TokenKind {
     pub const CACHE_WRITE: Self = Self(Cow::Borrowed("cache_write"));
     pub const CACHE_WRITE_5M: Self = Self(Cow::Borrowed("cache_write_5m"));
     pub const CACHE_WRITE_1H: Self = Self(Cow::Borrowed("cache_write_1h"));
+    /// Web searches a call ran, one per search: a provider charges each one
+    /// apart from the tokens (ADR 0030).
+    pub const WEB_SEARCH: Self = Self(Cow::Borrowed("web_search"));
 
     /// The kinds every agent reports today, in the order the docs list them.
     pub const COMMON: [Self; 4] = [
