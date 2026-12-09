@@ -143,7 +143,16 @@ DELETE FROM files;
 DELETE FROM session_keys;
 ";
 
-const SCHEMA_VERSION: i64 = 4;
+/// Web searches a call ran, priced as the kind `web_search` (ADR 0030),
+/// from the call's usage and from Claude Code's web search tool results.
+/// Every file is read again to fill it.
+const SCHEMA_V5: &str = "
+ALTER TABLE messages ADD COLUMN web_search INTEGER NOT NULL DEFAULT 0;
+DELETE FROM files;
+DELETE FROM session_keys;
+";
+
+const SCHEMA_VERSION: i64 = 5;
 
 /// Sessions `tc record` was told about are kept in `meta` under this prefix.
 const RECORDED: &str = "recorded:";
@@ -268,6 +277,9 @@ impl Store {
         }
         if version < 4 {
             transaction.execute_batch(SCHEMA_V4)?;
+        }
+        if version < 5 {
+            transaction.execute_batch(SCHEMA_V5)?;
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
@@ -503,7 +515,8 @@ impl Store {
         let mut statement = self.connection.prepare(
             "SELECT m.harness, m.session_id, m.message_id, m.request_id, m.at_ms, m.model,
                     m.input, m.output, m.cache_write_5m, m.cache_write_1h, m.cache_read,
-                    m.reported_cost_nanos, m.branch, m.directory, m.repository, s.subagent_type
+                    m.reported_cost_nanos, m.branch, m.directory, m.repository, s.subagent_type,
+                    m.web_search
              FROM messages m
              JOIN sessions n ON n.harness = m.harness AND n.session_id = m.session_id
              LEFT JOIN subagents s
@@ -527,6 +540,7 @@ impl Store {
                             cache_write_5m: to_u64(row.get(8)?),
                             cache_write_1h: to_u64(row.get(9)?),
                             cache_read: to_u64(row.get(10)?),
+                            web_search: to_u64(row.get(16)?),
                         },
                         reported_cost: row.get(11)?,
                         branch: row.get(12)?,
@@ -666,14 +680,15 @@ impl Batch<'_> {
             t.execute(
                 "INSERT INTO messages (harness, message_key, session_id, message_id, request_id, at_ms,
                     model, input, output, cache_write_5m, cache_write_1h, cache_read,
-                    reported_cost_nanos, branch, directory, repository, agent_id, sidechain)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                    reported_cost_nanos, branch, directory, repository, agent_id, sidechain, web_search)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
                  ON CONFLICT (harness, message_key) DO UPDATE SET
                     session_id = excluded.session_id, message_id = excluded.message_id,
                     request_id = excluded.request_id, at_ms = excluded.at_ms, model = excluded.model,
                     input = excluded.input, output = excluded.output,
                     cache_write_5m = excluded.cache_write_5m, cache_write_1h = excluded.cache_write_1h,
-                    cache_read = excluded.cache_read, reported_cost_nanos = excluded.reported_cost_nanos,
+                    cache_read = excluded.cache_read, web_search = excluded.web_search,
+                    reported_cost_nanos = excluded.reported_cost_nanos,
                     branch = excluded.branch, directory = excluded.directory,
                     repository = excluded.repository, agent_id = excluded.agent_id, sidechain = 0
                  WHERE messages.sidechain = 1 AND excluded.sidechain = 0",
@@ -696,6 +711,7 @@ impl Batch<'_> {
                     message.repository,
                     message.agent_id,
                     message.sidechain,
+                    to_i64(message.tokens.web_search),
                 ],
             )?;
         }
@@ -1070,6 +1086,49 @@ mod tests {
         let store = Store::with(connection).unwrap();
         assert!(!store.file_unchanged("/f", 1, 2).unwrap());
         assert!(store.session_signals().unwrap().is_empty());
+    }
+
+    #[test]
+    fn web_searches_are_kept_and_old_files_are_read_again_for_them() {
+        let mut store = Store::in_memory().unwrap();
+        let mut searched = message("web_search:toolu_1", "s1", 2, false, 0);
+        searched.tokens.web_search = 2;
+        let contents = FileContents {
+            messages: vec![message("msg_1", "s1", 1, false, 7), searched],
+            ..FileContents::default()
+        };
+        add(&mut store, "/f", &contents, &[]);
+        store.create_sessions(0, &mut Scope::new(&[]), &[]).unwrap();
+        let messages = store.counted_messages().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages.first().unwrap().tokens.web_search, 0);
+        assert_eq!(messages.get(1).unwrap().tokens.web_search, 2);
+        assert_eq!(messages.get(1).unwrap().tokens.input, 0);
+
+        let connection = Connection::open_in_memory().unwrap();
+        for step in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4] {
+            connection.execute_batch(step).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO files (path, harness, size, modified_ms) VALUES ('/f', 'claude-code', 1, 2);
+                 INSERT INTO messages (harness, message_key, session_id, message_id, at_ms, model,
+                    input, output, cache_write_5m, cache_write_1h, cache_read, sidechain)
+                 VALUES ('claude-code', 'msg_1', 's1', 'req_1', 1, 'm', 1, 2, 0, 0, 0, 0);",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 4).unwrap();
+        let store = Store::with(connection).unwrap();
+        assert!(!store.file_unchanged("/f", 1, 2).unwrap());
+        let kept: i64 = store
+            .connection
+            .query_row(
+                "SELECT web_search FROM messages WHERE message_key = 'msg_1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 0);
     }
 
     #[test]

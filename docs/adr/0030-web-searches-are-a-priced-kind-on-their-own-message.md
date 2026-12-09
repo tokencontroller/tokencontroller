@@ -1,0 +1,15 @@
+# Web searches are a priced kind, on a message of their own
+
+Builds on ADR 0018, ADR 0028 and ADR 0029. Providers charge for a web search apart from the tokens around it: Anthropic, Bedrock and Vertex 10 US dollars per 1,000 searches, others their own price. Claude Code's web search tool runs each search in a side call to a small model (Claude Haiku today), so the cost of one search is that side call's tokens plus the search fee. Before this decision the side call counted only through telemetry, and the fee counted nowhere: a session that searched cost more on the provider's bill than in Token Controller.
+
+- **`web_search` is a token kind.** Its count is the number of searches a call ran. Its price per million is the price of a million searches, so 0.01 US dollars a search is `10000`. The price comes from LiteLLM's `search_context_cost_per_query` (the medium size; Anthropic charges one price for every size). Where two LiteLLM entries of one model differ on it, the model has no search price and its searches are listed as not priced yet; its token prices stay. Our override rows add it for the Claude models LiteLLM lacks.
+- **A call that searched itself counts its searches.** A session file line whose usage has `server_tool_use.web_search_requests` carries them as `web_search` on that call.
+- **Claude Code's web search tool gets a message of its own**, named `web_search:` and the tool use ID, the one ID both routes can see (ADR 0018):
+  - `tc` reads the number of searches from the tool result (`toolUseResult.searchCount`) and gives the message the model of the call that asked for the search. The side call itself is not in the session file, so a session sent only by `tc` misses its tokens, about a fifth of a cent per search.
+  - Telemetry has the side call as a call of its own (`query_source` `web_search_tool`, kept as a signal), priced by its tokens. No event says how many searches it ran, so each web search tool result that succeeded counts one search, at the side call's model, else the asking call's, else an unknown model that is not priced yet.
+  - Sent by both, the session file's message replaces telemetry's, so the exact count wins and nothing counts twice.
+- **The agent's reported cost stays a fact (ADR 0024).** Claude Code's `cost_usd` includes the search fee, but the cost is still counts times the price table.
+
+## Why
+
+In the session we checked, the search fee was more than five times the tokens of the side call that ran it, so leaving it out made every searching session look cheaper than the bill. Token kinds were made open for exactly this (ADR 0028): a fee per unit is a count times a price, with no new field, formula or report. Naming the message after the tool use, not after the side call, is what lets the two routes join, since the session file never sees the side call's request ID. Counting one search per tool call in telemetry is a floor, and in the sessions we checked one call ran one search; guessing more from the reported cost would make the reported cost a figure.

@@ -76,6 +76,7 @@ impl RawUsage {
             cache_write_5m: self.cache_write,
             cache_write_1h: 0,
             cache_read: self.cached_input,
+            web_search: 0,
         }
     }
 }

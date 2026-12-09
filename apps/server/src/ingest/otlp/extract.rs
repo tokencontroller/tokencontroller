@@ -15,6 +15,8 @@ use time::OffsetDateTime;
 use super::fields::Fields;
 use super::harness::{self, Endpoint};
 use super::privacy::{body_carries_prompt_text, carries_prompt_text, without_prompt_text};
+use tokencontroller_core::TokenKind;
+
 use crate::ingest::model::{TelemetryActivity, TelemetryHarness, TelemetryMessage, TokenCounts};
 
 /// Where the person who made a call is named, in order.
@@ -65,6 +67,13 @@ const SESSION_ATTRIBUTES: &[&str] = &[
 /// stay on the message as signals too.
 const PROVIDER_ATTRIBUTES: &[&str] = &["anthropic.provider", "auth_type", "gen_ai.provider.name"];
 
+/// How `Claude Code` names its web search tool, the subsystem of the side
+/// call that runs the search, and the prefix of the message that carries
+/// the searches (ADR 0030). `tc` names the same searches the same way.
+const WEB_SEARCH_TOOL: &str = "WebSearch";
+const WEB_SEARCH_SOURCE: &str = "web_search_tool";
+const WEB_SEARCH_PREFIX: &str = "web_search:";
+
 /// What an export request holds once content text was removed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
@@ -99,6 +108,7 @@ pub fn extract_from_logs(request: &ExportLogsServiceRequest) -> Extracted {
             }
         }
     }
+    extracted.add_web_searches();
     extracted
 }
 
@@ -201,6 +211,76 @@ fn counter(
 }
 
 impl Extracted {
+    /// `Claude Code`'s web search tool runs its searches in a side call, which
+    /// arrives as a call of its own and is priced by its tokens. The provider
+    /// charges each search apart, and no event says how many ran. Each tool
+    /// result of a web search that succeeded counts one search, as a message
+    /// of its own named after the tool use, so a session file that holds the
+    /// exact count replaces it (ADR 0030). It takes the model of the side
+    /// call in the same export, else of the call that asked for the search;
+    /// with neither, the model is unknown and the search is not priced yet.
+    fn add_web_searches(&mut self) {
+        let searches: Vec<TelemetryMessage> = self
+            .activities
+            .iter()
+            .filter_map(|activity| self.web_search(activity))
+            .collect();
+        self.messages.extend(searches);
+    }
+
+    fn web_search(&self, activity: &TelemetryActivity) -> Option<TelemetryMessage> {
+        let attribute = |name: &str| activity.attributes.get(name).map(String::as_str);
+        if activity.harness != TelemetryHarness::ClaudeCode
+            || attribute("tool_name") != Some(WEB_SEARCH_TOOL)
+            || attribute("success") != Some("true")
+        {
+            return None;
+        }
+        let tool_use_id = attribute("tool_use_id").filter(|id| !id.trim().is_empty())?;
+        let session_id = activity.session_id.as_deref()?;
+        let in_session = |message: &&TelemetryMessage| message.session_id == session_id;
+        let side_call = self
+            .messages
+            .iter()
+            .filter(in_session)
+            .filter(|message| {
+                message.attributes.get("query_source").map(String::as_str)
+                    == Some(WEB_SEARCH_SOURCE)
+                    && message.occurred_at <= activity.occurred_at
+            })
+            .max_by_key(|message| message.occurred_at);
+        let asking_call = || {
+            let request_id = attribute("request_id")?;
+            self.messages
+                .iter()
+                .filter(in_session)
+                .find(|message| message.message_id == request_id)
+        };
+        let call = side_call.or_else(asking_call);
+        let mut attributes = activity.attributes.clone();
+        let person_account_id = ACCOUNT_ATTRIBUTES
+            .iter()
+            .find_map(|key| attributes.remove(*key));
+        Some(TelemetryMessage {
+            harness: activity.harness,
+            provider: call.and_then(|call| call.provider.clone()).or_else(|| {
+                PROVIDER_ATTRIBUTES
+                    .iter()
+                    .find_map(|key| reported_provider(key, attributes.get(*key)?))
+            }),
+            session_id: session_id.to_owned(),
+            message_id: format!("{WEB_SEARCH_PREFIX}{tool_use_id}"),
+            model: call.map_or_else(|| harness::NO_MODEL.to_owned(), |call| call.model.clone()),
+            occurred_at: activity.occurred_at,
+            tokens: TokenCounts::new().with(TokenKind::WEB_SEARCH, 1),
+            reported_cost: None,
+            person_email: activity.person_email.clone(),
+            person_account_id,
+            repository: call.and_then(|call| call.repository.clone()),
+            attributes,
+        })
+    }
+
     fn add(&mut self, record: &Record<'_>) {
         let (outcome, removed) = record.outcome();
         if removed {

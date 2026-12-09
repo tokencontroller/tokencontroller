@@ -12,6 +12,14 @@
 //!   the main copy wins over the `isSidechain` copy.
 //! - Advisor calls inside a response (`usage.iterations` of type
 //!   `advisor_message`) are separate model calls with their own model.
+//! - Web searches are priced apart from tokens, as the kind `web_search`
+//!   (ADR 0030). A call that searched itself counts its
+//!   `usage.server_tool_use.web_search_requests`. Claude Code's `WebSearch`
+//!   tool runs the search in a side call the file does not hold; its tool
+//!   result names the number of searches (`toolUseResult.searchCount`). Those
+//!   searches become a message of their own, named after the tool use
+//!   (`web_search:toolu_…`), the name telemetry gives the same searches, with
+//!   the model of the call that asked for them.
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +30,10 @@ use super::{
     FileContents, Message, Prompt, SIGNED_IN_ORGANIZATION, cost_nanos, home_dir, timestamp_ms,
 };
 use crate::tokens::Tokens;
+
+/// How the message for a web search tool call's searches is named, before
+/// the tool use ID. Telemetry names the same searches the same way.
+const WEB_SEARCH_PREFIX: &str = "web_search:";
 
 /// The folders Claude Code keeps its transcripts in: every folder named in
 /// `CLAUDE_CONFIG_DIR` (comma-separated), or `~/.config/claude` and
@@ -123,6 +135,14 @@ struct Usage {
     cache_creation: Option<CacheCreation>,
     #[serde(default)]
     iterations: Vec<Iteration>,
+    server_tool_use: Option<ServerToolUse>,
+}
+
+/// Tools the provider ran inside the call and charges apart.
+#[derive(Deserialize, Default, Clone, Copy)]
+struct ServerToolUse {
+    #[serde(default)]
+    web_search_requests: u64,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +168,9 @@ impl Usage {
             cache_write_5m: split.ephemeral_5m_input_tokens,
             cache_write_1h: split.ephemeral_1h_input_tokens,
             cache_read: self.cache_read_input_tokens,
+            web_search: self
+                .server_tool_use
+                .map_or(0, |used| used.web_search_requests),
         }
     }
 }
@@ -157,6 +180,8 @@ pub fn parse(text: &str) -> FileContents {
     let mut contents = FileContents::default();
     // Tool calls that started a subagent, by tool use ID: the subagent type.
     let mut subagent_calls: Vec<(String, String)> = Vec::new();
+    // Web search tool calls, by tool use ID: the model that asked.
+    let mut search_calls: Vec<(String, String)> = Vec::new();
     for raw in text.lines() {
         let Ok(line) = serde_json::from_str::<Line>(raw) else {
             continue;
@@ -168,6 +193,7 @@ pub fn parse(text: &str) -> FileContents {
             Some("assistant") => {
                 if let Some(message) = &line.message {
                     subagent_calls.extend(subagent_types(message.content.as_ref()));
+                    search_calls.extend(web_search_calls(message));
                 }
                 read_assistant(&line, &session_id, &mut contents.messages);
             }
@@ -176,6 +202,9 @@ pub fn parse(text: &str) -> FileContents {
                     contents
                         .subagents
                         .push((session_id.clone(), agent.0, agent.1));
+                }
+                if let Some(searches) = web_searches(&line, &session_id, &search_calls) {
+                    contents.messages.push(searches);
                 }
                 if line.is_meta || line.is_sidechain {
                     continue;
@@ -352,6 +381,71 @@ fn subagent_types(content: Option<&Value>) -> Vec<(String, String)> {
             Some((id.to_owned(), kind.to_owned()))
         })
         .collect()
+}
+
+/// `WebSearch` tool calls in an assistant response: tool use ID and the
+/// model of the response.
+fn web_search_calls(message: &ApiMessage) -> Vec<(String, String)> {
+    let Some(Value::Array(blocks)) = message.content.as_ref() else {
+        return Vec::new();
+    };
+    let model = message.model.clone().unwrap_or_default();
+    if model.starts_with('<') {
+        return Vec::new();
+    }
+    blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"))
+        .filter(|block| block.get("name").and_then(Value::as_str) == Some("WebSearch"))
+        .filter_map(|block| block.get("id").and_then(Value::as_str))
+        .map(|id| (id.to_owned(), model.clone()))
+        .collect()
+}
+
+/// The searches a `WebSearch` tool result reports, as a message of their
+/// own named after the tool use, priced at the model that asked for them.
+/// A result with no searches, or for no `WebSearch` call in the file, gives
+/// none.
+fn web_searches(line: &Line, session_id: &str, calls: &[(String, String)]) -> Option<Message> {
+    let count = line
+        .tool_use_result
+        .as_ref()?
+        .get("searchCount")?
+        .as_u64()
+        .filter(|count| *count > 0)?;
+    let Some(Value::Array(blocks)) = line.message.as_ref()?.content.as_ref() else {
+        return None;
+    };
+    let tool_use_id = blocks
+        .iter()
+        .find_map(|block| block.get("tool_use_id").and_then(Value::as_str))?;
+    let model = calls
+        .iter()
+        .find(|(id, _)| id == tool_use_id)
+        .map(|(_, model)| model.clone())?;
+    let at_ms = line.timestamp.as_deref().and_then(timestamp_ms)?;
+    let id = format!("{WEB_SEARCH_PREFIX}{tool_use_id}");
+    Some(Message {
+        session_id: session_id.to_owned(),
+        key: id.clone(),
+        id,
+        request_id: None,
+        at_ms,
+        model,
+        tokens: Tokens {
+            web_search: count,
+            ..Tokens::default()
+        },
+        reported_cost: None,
+        branch: line
+            .git_branch
+            .clone()
+            .filter(|branch| !branch.is_empty() && branch != "HEAD"),
+        directory: line.cwd.clone(),
+        repository: None,
+        agent_id: line.agent_id.clone(),
+        sidechain: line.is_sidechain,
+    })
 }
 
 /// A tool result that names the subagent a subagent call started: its ID and
@@ -552,6 +646,81 @@ mod tests {
             contents.messages.get(1).unwrap().agent_id.as_deref(),
             Some("a42")
         );
+    }
+
+    #[test]
+    fn a_call_that_searched_itself_counts_its_searches() {
+        let usage = r#"{"input_tokens":10,"output_tokens":20,"server_tool_use":{"web_search_requests":3,"web_fetch_requests":1}}"#;
+        let contents = parse(&assistant(
+            "msg_1",
+            "req_1",
+            "2026-10-11T09:12:00Z",
+            false,
+            usage,
+        ));
+        let only = contents.messages.first().unwrap();
+        assert_eq!(only.tokens.web_search, 3);
+        assert_eq!(only.tokens.input, 10);
+        let none = parse(&assistant(
+            "msg_2",
+            "req_2",
+            "2026-10-11T09:12:00Z",
+            false,
+            USAGE,
+        ));
+        assert_eq!(none.messages.first().unwrap().tokens.web_search, 0);
+    }
+
+    /// As Claude Code 2.1.340 writes them: the call that asks for a search,
+    /// then the tool result with the number of searches its side call ran.
+    fn web_search_session(search_count: &str) -> String {
+        [
+            r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-09T09:57:01Z","requestId":"req_parent","cwd":"/work/storefront","gitBranch":"KD-214","message":{"id":"msg_1","model":"claude-sonnet-5-5","usage":{"input_tokens":4,"output_tokens":79,"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0}},"content":[{"type":"tool_use","id":"toolu_01XL","name":"WebSearch","input":{"query":"population of Graz"}}]}}"#.to_owned(),
+            format!(
+                r#"{{"type":"user","sessionId":"s1","timestamp":"2026-12-09T09:57:06Z","cwd":"/work/storefront","gitBranch":"KD-214","toolUseResult":{{"query":"population of Graz","durationSeconds":4.7,"searchCount":{search_count}}},"message":{{"role":"user","content":[{{"tool_use_id":"toolu_01XL","type":"tool_result","content":"Web search results"}}]}}}}"#
+            ),
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn a_web_search_tool_result_is_a_message_of_its_searches() {
+        let contents = parse(&web_search_session("2"));
+        assert_eq!(contents.messages.len(), 2);
+        let searches = contents.messages.get(1).unwrap();
+        assert_eq!(searches.id, "web_search:toolu_01XL");
+        assert_eq!(searches.key, "web_search:toolu_01XL");
+        assert_eq!(searches.request_id, None);
+        // Priced at the model that asked: the side call is not in the file.
+        assert_eq!(searches.model, "claude-sonnet-5-5");
+        assert_eq!(
+            searches.tokens,
+            Tokens {
+                web_search: 2,
+                ..Tokens::default()
+            }
+        );
+        assert_eq!(searches.at_ms, 1_796_810_226_000);
+        assert_eq!(searches.branch.as_deref(), Some("KD-214"));
+        assert_eq!(searches.directory.as_deref(), Some("/work/storefront"));
+        // The search is not a prompt.
+        assert!(contents.prompts.is_empty());
+    }
+
+    #[test]
+    fn no_searches_or_no_web_search_call_gives_no_message() {
+        assert_eq!(parse(&web_search_session("0")).messages.len(), 1);
+        assert_eq!(parse(&web_search_session("\"two\"")).messages.len(), 1);
+        let other_tool = web_search_session("1").replace("\"WebSearch\"", "\"WebFetch\"");
+        assert_eq!(parse(&other_tool).messages.len(), 1);
+        let other_id = web_search_session("1").replace(
+            "\"tool_use_id\":\"toolu_01XL\"",
+            "\"tool_use_id\":\"toolu_99\"",
+        );
+        assert_eq!(parse(&other_id).messages.len(), 1);
+        let no_time =
+            web_search_session("1").replace("\"timestamp\":\"2026-12-09T09:57:06Z\",", "");
+        assert_eq!(parse(&no_time).messages.len(), 1);
     }
 
     #[test]

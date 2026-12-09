@@ -43,11 +43,12 @@ A signal named like a tag, such as `project`, is the sender's own assignment. It
 
 ### Token kinds {#token-kinds}
 
-A token kind is an open name. Today: `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`.
+A token kind is an open name. Today: `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`.
 
 | Kind | Priced as |
 | --- | --- |
 | `cache_write` | A cache write of unknown duration, priced as 5 minutes. Where a source also gives `cache_write_5m` and `cache_write_1h` for the same call, those win. |
+| `web_search` | The number of web searches a call ran. A provider charges each search apart from the tokens, such as 0.01 US dollars on Anthropic, so its price per million is the price of a million searches: `10000`. See [web searches](/collect/telemetry#web-search). |
 | A kind with a price row | Its count times its price. |
 | A kind with no price row | Listed on the message, left out of the sum. The rest of the message is still priced. |
 

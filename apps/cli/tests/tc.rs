@@ -449,7 +449,7 @@ fn people_tag_split_and_export_by_hand() {
     // Two parts of each Claude Code message, one of the Codex message.
     assert_eq!(lines.len(), 6, "{csv}");
     assert!(
-        lines[0].starts_with("agent_harness,model,started_at,ended_at,tokens.input,tokens.output,tokens.cache_read,tokens.cache_write,tokens.cache_write_5m,tokens.cache_write_1h,summary,feature,"),
+        lines[0].starts_with("agent_harness,model,started_at,ended_at,tokens.input,tokens.output,tokens.cache_read,tokens.cache_write,tokens.cache_write_5m,tokens.cache_write_1h,tokens.web_search,summary,feature,"),
         "{}",
         lines[0]
     );

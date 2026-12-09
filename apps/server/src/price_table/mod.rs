@@ -530,6 +530,15 @@ mod tests {
             price("claude-opus-4-1", TokenKind::OUTPUT).as_deref(),
             Some("75")
         );
+        // One web search is 0.01 US dollars, so a million are 10,000
+        // (ADR 0030), for the side call's model and the one that asked.
+        for model in ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-4-1"] {
+            assert_eq!(
+                price(model, TokenKind::WEB_SEARCH).as_deref(),
+                Some("10000"),
+                "{model}"
+            );
+        }
     }
 
     #[test]
