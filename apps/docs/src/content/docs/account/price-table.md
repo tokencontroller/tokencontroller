@@ -14,7 +14,7 @@ Your providers may charge different prices for the same model, and you may have 
 | Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`, or any other kind a source sends |
 | Price per million tokens | `15.00`, in US dollars |
 | Valid from | `2026-09-01` |
-| Contract | Optional. A row for one contract wins over the rows for every contract. |
+| Contract | Optional. A row for one contract wins over the rows for every contract from the same source. A row you entered by hand for every contract still wins over an [imported](#claude-code) row of one contract. |
 | Attribute | Optional, such as `team: platform`. The row counts only for messages of people who hold that value on the message's day. Rows [from Claude Code's managed settings](#claude-code) use it. |
 
 A message's cost uses the rows valid on the message's day, kind by kind. A row is a record: a new price is a new row with a later valid-from date, and figures as of an earlier date keep the earlier price. Only kinds with a row are summed; a kind with no row is listed on the message and the rest of it is still priced. `cache_write` is a cache write of unknown duration and is priced as 5 minutes. See [token kinds](/reference/data-model#token-kinds) and the [reference](/reference/pricing-tables).

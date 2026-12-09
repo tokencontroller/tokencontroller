@@ -194,7 +194,7 @@ GET /api/v1/price-table?provider=anthropic&model=claude-sonnet-4-5&as_of=2026-03
 }
 ```
 
-The example organization prices each of its models with one row of its own, so the worked month costs the same on every instance. Rows are sorted by provider, model, `valid_from` and kind. `source` is `managed` (ids `prm_…`) or `organization` (ids `prc_…`); the organization's row wins over a managed row with the same provider, model, kind and `valid_from`. `price_per_million` is in US dollars, written in full without trailing zeros, such as `"0.3"`. `contract` names the contract whose own price this is: such a row counts for that contract's messages only and wins over every other row there.
+The example organization prices each of its models with one row of its own, so the worked month costs the same on every instance. Rows are sorted by provider, model, `valid_from` and kind. `source` is `managed` (ids `prm_…`) or `organization` (ids `prc_…`); the organization's row wins over a managed row with the same provider, model, kind and `valid_from`. `price_per_million` is in US dollars, written in full without trailing zeros, such as `"0.3"`. `contract` names the contract whose own price this is: such a row counts for that contract's messages only and wins over the rows for every contract from the same source. An `organization` row wins over an `imported` one whatever their contracts (ADR 0031).
 
 `POST /price-table/rows` takes `provider`, `model`, `kind`, `price_per_million` and `valid_from`, and optionally `contract`:
 
