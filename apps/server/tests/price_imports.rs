@@ -314,6 +314,27 @@ async fn managed_prices_import_per_group_and_leave_hand_rows_alone(pool: PgPool)
     .await?;
     assert_eq!(mapped.status, StatusCode::OK, "{}", mapped.json);
     assert_eq!(mapped.json["groups"][0]["people"], 1);
+    // One value stands for one group.
+    sqlx::query(
+        "INSERT INTO price_connection_groups (organization_id, connection_id, group_id, position, status)
+         SELECT organization_id, connection_id, 'rbac_group_01Second', 5, 'active'
+         FROM price_connection_groups WHERE connection_id = $1 LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>()?)
+    .execute(&k.state.db)
+    .await?;
+    let twice = send(
+        &k.app,
+        Method::PUT,
+        &format!("/api/v1/price-connections/{id}/groups/rbac_group_01Second"),
+        &k.org_manager,
+        Some(json_body(&json!({"attribute_key": "platform"}))),
+    )
+    .await?;
+    assert_eq!(twice.status, StatusCode::CONFLICT, "{}", twice.json);
+    sqlx::query("DELETE FROM price_connection_groups WHERE group_id = 'rbac_group_01Second'")
+        .execute(&k.state.db)
+        .await?;
     price_connections::import_due(k.state.clone(), &server.uri(), NOW).await?;
     let input = imported(&k, "claude-sonnet-4-6", "input").await?;
     assert!(

@@ -52,3 +52,9 @@ CREATE TABLE price_connection_groups (
     FOREIGN KEY (organization_id, connection_id)
         REFERENCES price_connections (organization_id, id) ON DELETE CASCADE
 );
+
+-- One group per attribute value: Claude Code gives a member one group's
+-- settings, so one value cannot stand for two groups.
+CREATE UNIQUE INDEX price_connection_groups_one_per_value
+    ON price_connection_groups (connection_id, attribute_key)
+    WHERE attribute_key IS NOT NULL;

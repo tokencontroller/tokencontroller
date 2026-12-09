@@ -394,6 +394,20 @@ fn latest<'a>(rows: impl Iterator<Item = &'a PriceRow>) -> BTreeMap<(String, Tok
     out
 }
 
+/// The price of a model and kind among `prices`, or of the kind it is priced
+/// as when it has none (a cache write and a 5-minute cache write), as the
+/// core reads the table.
+fn aliased<'a>(
+    prices: &'a BTreeMap<(String, TokenKind), Dated>,
+    model: &str,
+    kind: &TokenKind,
+) -> Option<&'a Dated> {
+    prices.get(&(model.to_owned(), kind.clone())).or_else(|| {
+        kind.priced_as()
+            .and_then(|alias| prices.get(&(model.to_owned(), alias)))
+    })
+}
+
 /// Every model and kind a scope may need a row for.
 fn targets(
     managed: &BTreeMap<(String, TokenKind), Dated>,
@@ -402,7 +416,18 @@ fn targets(
 ) -> BTreeSet<(String, TokenKind)> {
     let mut out: BTreeSet<(String, TokenKind)> = managed.keys().cloned().collect();
     out.extend(imported.keys().cloned());
-    for model in pricing.overrides.keys() {
+    // An override also covers the dated versions of its model.
+    let overridden: BTreeSet<&String> = pricing
+        .overrides
+        .keys()
+        .chain(
+            managed
+                .keys()
+                .map(|(model, _)| model)
+                .filter(|model| pricing.override_for(model).is_some()),
+        )
+        .collect();
+    for model in overridden {
         for kind in OVERRIDE_KINDS {
             if let Ok(kind) = TokenKind::new(kind) {
                 out.insert((model.clone(), kind));
@@ -493,10 +518,13 @@ pub fn plan(
             && row.attribute.is_none()
             && row.model.starts_with("claude-")
     }));
+    // Rows entered by hand that apply by the import day; a later one wins
+    // from its own day anyway.
     let hand = latest(table.rows().filter(|row| {
         row.source == PriceSource::Organization
             && row.provider == provider
             && row.contract.as_ref().is_none_or(|own| own == contract)
+            && row.valid_from <= today
     }));
     let mut rows = Vec::new();
     let mut clashes = Vec::new();
@@ -524,7 +552,7 @@ pub fn plan(
         let empty = ModelPricing::default();
         let pricing = scope.pricing.as_ref().unwrap_or(&empty);
         for (model, kind) in targets(&managed, &imported, pricing) {
-            let base = managed.get(&(model.clone(), kind.clone()));
+            let base = aliased(&managed, &model, &kind);
             let desired: Option<Dated> =
                 match pricing.override_for(&model).and_then(|r| r.of(&kind)) {
                     Some(rate) => Some((times(rate, pricing.multiplier), scope.from)),
@@ -553,7 +581,7 @@ pub fn plan(
             {
                 continue;
             }
-            if let Some((yours, _)) = hand.get(&key) {
+            if let Some((yours, _)) = aliased(&hand, &model, &kind) {
                 if only_against_catch_all {
                     // The row entered by hand already wins over the catch-all.
                     continue;
@@ -711,6 +739,7 @@ mod tests {
         // The override, times the multiplier, also for the dated version.
         assert_eq!(get("claude-haiku-4-5", "input"), "0.4");
         assert_eq!(get("claude-haiku-4-5-20251001", "output"), "2");
+        assert_eq!(get("claude-haiku-4-5-20251001", "cache_read"), "0.04");
         assert_eq!(get("claude-haiku-4-5", "cache_write_1h"), "0.5");
         // Not Claude, not touched.
         assert!(!priced.keys().any(|(model, _)| model == "gpt-5"));
@@ -955,6 +984,42 @@ mod tests {
         );
         // Kinds the table has no managed price for are left as they were.
         assert_eq!(back.len(), 2);
+    }
+
+    #[test]
+    fn a_hand_cache_write_clashes_with_both_cache_writes_and_a_later_hand_row_does_not() {
+        let mut table = table();
+        let mut yours = managed("claude-haiku-4-5", "cache_write", "1.1");
+        yours.source = PriceSource::Organization;
+        table.insert(yours).unwrap();
+        let mut later = managed("claude-haiku-4-5", "input", "0.5");
+        later.source = PriceSource::Organization;
+        later.valid_from = date!(2027 - 01 - 01);
+        table.insert(later).unwrap();
+        let (rows, clashes) = plan(
+            &table,
+            "anthropic",
+            &contract(),
+            &[scope(
+                None,
+                &serde_json::json!({"overrides": {"claude-haiku-4-5": {"input": 0.8, "output": 4, "cacheRead": 0.08, "cacheWrite": 1}}}),
+            )],
+            date!(2026 - 12 - 05),
+        );
+        let kinds: Vec<_> = clashes
+            .iter()
+            .filter(|clash| clash.model == "claude-haiku-4-5")
+            .map(|clash| clash.kind.as_str())
+            .collect();
+        assert_eq!(kinds, vec!["cache_write", "cache_write_5m"]);
+        let priced = priced(&rows);
+        assert_eq!(
+            priced[&("claude-haiku-4-5".to_owned(), "input".to_owned())],
+            "0.8"
+        );
+        assert!(
+            !priced.contains_key(&("claude-haiku-4-5".to_owned(), "cache_write_5m".to_owned()))
+        );
     }
 
     #[test]

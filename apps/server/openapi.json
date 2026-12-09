@@ -2447,6 +2447,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Another group already has that value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }

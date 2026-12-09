@@ -389,6 +389,7 @@ async fn remove_price_connection(
     responses(
         (status = OK, body = PriceConnectionView),
         (status = BAD_REQUEST, body = ErrorBody),
+        (status = CONFLICT, description = "Another group already has that value", body = ErrorBody),
         (status = NOT_FOUND, body = ErrorBody),
     ),
 )]
@@ -442,7 +443,14 @@ async fn map_group(
         caller.organization_id
     )
     .execute(&state.db)
-    .await?;
+    .await
+    .map_err(|error| match &error {
+        sqlx::Error::Database(db) if db.is_unique_violation() => ApiError::Conflict(format!(
+            "another group already has {attribute_name}: {}; a value stands for one group",
+            key.as_deref().unwrap_or_default()
+        )),
+        _ => ApiError::from(error),
+    })?;
     if updated.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
