@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import type { PriceConnection, PriceGroup } from "@/api/contract";
 import { api } from "@/api/endpoints";
@@ -14,6 +14,15 @@ import { formatDate, formatDateTime, kindName } from "@/lib/format";
 import { refreshAll, useAttributes } from "@/lib/queries";
 
 const DEFAULT_GROUP = "default";
+
+// Connecting, mapping and Import now queue a read that runs within a minute.
+// Until then the connection is read every 5 seconds, so its groups and the
+// new rows show without a reload.
+let watchUntil = 0;
+async function watchImport(): Promise<void> {
+  watchUntil = Date.now() + 120_000;
+  await refreshAll();
+}
 
 /** A group as people know it: Anthropic's API gives ids only, so the short id. */
 function groupName(id: string): string {
@@ -39,9 +48,19 @@ function rates(g: PriceGroup): ReactNode {
 // its rates become imported rows of the contract. Rows entered by hand win
 // and show as clashes.
 export function ClaudeCodePrices(): ReactNode {
-  const connections = useQuery({ queryKey: ["price-connections"], queryFn: api.priceConnections, retry: false });
+  const connections = useQuery({
+    queryKey: ["price-connections"],
+    queryFn: api.priceConnections,
+    retry: false,
+    refetchInterval: () => (Date.now() < watchUntil ? 5_000 : false),
+  });
+  // A finished read brings new rows and clashes: refresh what shows them.
+  const lastImport = connections.data?.[0]?.last_import_at;
+  useEffect(() => {
+    if (lastImport) void refreshAll();
+  }, [lastImport]);
   const [connecting, setConnecting] = useState(false);
-  const run = useMutation({ mutationFn: api.importPrices, onSuccess: async () => { await refreshAll(); notify("Import started"); } });
+  const run = useMutation({ mutationFn: api.importPrices, onSuccess: async () => { await watchImport(); notify("Import started"); } });
   const disconnect = useMutation({ mutationFn: api.disconnectPrices, onSuccess: refreshAll });
   // Only org managers see connections.
   if (connections.error instanceof ApiError && connections.error.status === 403) return null;
@@ -75,7 +94,7 @@ function Connected({ connection: c }: { connection: PriceConnection }): ReactNod
   const map = useMutation({
     mutationFn: ({ group, key }: { group: string; key: string | null }) => api.mapPriceGroup(c.id, group, key),
     onSuccess: async () => {
-      await refreshAll();
+      await watchImport();
       notify("Saved", "The group imports with its next read, within a minute.");
     },
   });
@@ -172,7 +191,7 @@ function ConnectPricesDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const connect = useMutation({
     mutationFn: () => api.connectPrices({ key, contract: chosen, attribute_name: attribute }),
     onSuccess: async () => {
-      await refreshAll();
+      await watchImport();
       setKey("");
       onOpenChange(false);
       notify("Connected", "The first read starts within a minute.");
