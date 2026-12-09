@@ -1,6 +1,6 @@
 -- Price connections: Claude Code's managed settings, read with an Anthropic
 -- Admin API key, whose modelPricing becomes imported price rows of one
--- contract (ADR 0030). Docs: Account > Price table, "From Claude Code's
+-- contract (ADR 0031). Docs: Account > Price table, "From Claude Code's
 -- managed settings".
 
 CREATE TABLE price_connections (

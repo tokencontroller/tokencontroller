@@ -30,7 +30,7 @@ pub enum PriceSource {
     /// self-hosted service brings.
     Managed,
     /// A row imported from a source the organization connected, such as
-    /// Claude Code's managed settings (ADR 0030). It wins over a managed
+    /// Claude Code's managed settings (ADR 0031). It wins over a managed
     /// row and loses to one the organization entered.
     Imported,
     /// A row the organization added or overrode by hand. It wins over a
@@ -54,7 +54,7 @@ pub struct PriceRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<TagValue>,
     /// The attribute value a message's person must hold on the message's
-    /// day for the row to count, such as `team: platform` (ADR 0030).
+    /// day for the row to count, such as `team: platform` (ADR 0031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute: Option<PriceAttribute>,
 }
@@ -277,7 +277,7 @@ impl PriceTable {
     /// person holds it. Among the rows that count, one entered by hand wins
     /// over an imported one, which wins over a managed one; then a
     /// contract's row, then an attribute's row, then the latest valid-from
-    /// date (ADR 0030).
+    /// date (ADR 0031).
     #[must_use]
     pub fn price_for(
         &self,
@@ -365,7 +365,7 @@ impl PriceTable {
 
     /// [`cost_of`](Self::cost_of) for a person whose tags on the message's
     /// day are `person`, so rows limited to an attribute value they hold
-    /// count (ADR 0030).
+    /// count (ADR 0031).
     ///
     /// # Errors
     ///

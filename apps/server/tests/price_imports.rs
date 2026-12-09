@@ -1,6 +1,6 @@
 //! Claude Code's managed prices over HTTP and the price import job, against
 //! a real Postgres database and recorded Managed Settings API answers
-//! (ADR 0030).
+//! (ADR 0031).
 
 use std::sync::Arc;
 

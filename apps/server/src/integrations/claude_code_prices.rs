@@ -1,5 +1,5 @@
 //! Claude Code's `modelPricing` from the Managed Settings API of a Claude
-//! Enterprise organization, and the price rows it becomes (ADR 0030, docs:
+//! Enterprise organization, and the price rows it becomes (ADR 0031, docs:
 //! Account > Price table, "From Claude Code's managed settings").
 //!
 //! [`read`] fetches the mode, the RBAC groups in order and the catch-all,
@@ -395,7 +395,7 @@ fn latest<'a>(rows: impl Iterator<Item = &'a PriceRow>) -> BTreeMap<(String, Tok
 }
 
 /// The imported rows a contract needs so that each scope's people are
-/// priced at its rates, and the clashes left alone (ADR 0030).
+/// priced at its rates, and the clashes left alone (ADR 0031).
 ///
 /// For each Claude model of the provider and each kind: the override's rate,
 /// else the managed price, times the multiplier. A rate already in force

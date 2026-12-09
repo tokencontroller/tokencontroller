@@ -1,5 +1,5 @@
 //! Price connections: Claude Code's managed settings, read with an Anthropic
-//! Admin API key, imported as price rows of one contract (ADR 0030, docs:
+//! Admin API key, imported as price rows of one contract (ADR 0031, docs:
 //! Account > Price table, "From Claude Code's managed settings").
 //!
 //! An org manager connects a key under _Price table_, with the contract the
