@@ -62,6 +62,14 @@ KINDS = {
     "cache_write_1h": "cache_creation_input_token_cost_above_1hr",
 }
 
+# LiteLLM's price of one web search, by search context size. Providers that
+# charge per search (Anthropic: 10 US dollars per 1,000) charge one price for
+# every size; the medium size is the default where they differ. A search is
+# counted as one unit of the kind `web_search` (ADR 0030), so its price per
+# million is a million searches.
+SEARCH_FIELD = "search_context_cost_per_query"
+SEARCH_SIZE = "search_context_size_medium"
+
 MODES = {"chat", "responses", "completion"}
 
 # The first day of a row for a model seen for the first time: prices stand
@@ -103,6 +111,9 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
     seen: dict[tuple[str, str], str] = {}
     dropped: set[tuple[str, str]] = set()
     conflicts = []
+    # Search prices are compared apart: an entry that lists none says
+    # nothing, so it does not drop the model's token prices.
+    searches: dict[tuple[str, str], set[str]] = {}
     for key in sorted(listing):
         entry = listing[key]
         if not isinstance(entry, dict) or entry.get("mode") not in MODES:
@@ -118,6 +129,11 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
                 rows[kind] = price
         if "input" not in rows or "output" not in rows:
             continue
+        search = entry.get(SEARCH_FIELD)
+        if isinstance(search, dict):
+            price = per_million(search.get(SEARCH_SIZE))
+            if price is not None:
+                searches.setdefault((provider, model), set()).add(price)
         # A provider that lists no cache write price charges cache writes as
         # input: the tokens are billed as plain input.
         rows.setdefault("cache_write", rows["input"])
@@ -135,6 +151,13 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
         seen[name] = key
         for kind, price in rows.items():
             prices[(provider, model, kind)] = price
+    for (provider, model), found in sorted(searches.items()):
+        if (provider, model) not in seen or (provider, model) in dropped:
+            continue
+        if len(found) == 1:
+            prices[(provider, model, "web_search")] = next(iter(found))
+        else:
+            conflicts.append(f"{provider}/{model}: web search prices {sorted(found)} differ; left out")
     return prices, conflicts
 
 

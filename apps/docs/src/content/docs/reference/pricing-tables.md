@@ -11,7 +11,7 @@ The price table is the only cost basis: cost is token counts by kind times the r
 | --- | --- |
 | `provider` | Who charges: `anthropic`, `openai`, `google`, `aws_bedrock`, `gcp_vertex`, `azure_foundry`, `github`, `cursor` or `other`. |
 | `model` | The model name as the agent harness reports it, without a provider in front. |
-| `kind` | A [token kind](/reference/data-model#token-kinds), such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m` or `cache_write_1h`. |
+| `kind` | A [token kind](/reference/data-model#token-kinds), such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h` or `web_search`. |
 | `price_per_million` | US dollars per million tokens, as a decimal string. |
 | `valid_from` | The first day the price applies. |
 | `contract` | Optional: the contract whose own price this is. The row counts only for that contract's messages, and its provider must be the contract's. |
@@ -65,6 +65,7 @@ The model is LiteLLM's name without its provider prefix, such as `claude-sonnet-
 | `cache_read_input_token_cost` | `cache_read` |
 | `cache_creation_input_token_cost` | `cache_write`; where LiteLLM has none, the input price, as those providers bill cache writes as input |
 | `cache_creation_input_token_cost_above_1hr` | `cache_write_1h` |
+| `search_context_cost_per_query`, medium size | `web_search`, the price of one search times a million. Where two entries of one model differ, the model gets no search price; its token prices stay. |
 
 LiteLLM gives prices per token; the table holds them per million tokens. A price of zero is left out, so a model LiteLLM lists without a real price stays not priced yet instead of costing nothing.
 

@@ -61,5 +61,6 @@ Session files of Claude Code and Codex, counted the way the open source ccusage 
 | --- | --- | --- |
 | Provider | None; the session file names none. | The provider Codex reports, such as `openai`. |
 | Sign-in | The organization of a claude.ai or Console sign-in, as Claude Code wrote it at session start, as the signal `organization.id`. Nothing for an API key. | Nothing. |
+| Web searches | Each web search tool call as a message of its own, with the number of searches as `web_search`, priced at the model that asked. The small model that ran them is not in the file; [telemetry](/collect/telemetry#web-search) counts it. | Nothing. |
 
 `tc` never puts today's sign-in on a session that started earlier. A message without a provider is priced when every provider in the price table charges the same for its model; see [Price table](/account/price-table#missing).
