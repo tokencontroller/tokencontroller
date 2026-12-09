@@ -400,9 +400,12 @@ fn latest<'a>(rows: impl Iterator<Item = &'a PriceRow>) -> BTreeMap<(String, Tok
 /// For each Claude model of the provider and each kind: the override's rate,
 /// else the managed price, times the multiplier. A rate already in force
 /// among the scope's imported rows is not written again; a scope that never
-/// had imported rows gets none for a rate equal to the managed price. A rate
-/// of a model and kind with a row the organization entered by hand, for the
-/// contract or for every contract, is a clash and is not written.
+/// had imported rows gets none for a rate equal to the managed price, unless
+/// it is a group and the catch-all has an imported row for that model and
+/// kind: Claude Code gives a group's members the group's settings instead of
+/// the catch-all's, so the group needs its own row there. A rate of a model
+/// and kind with a row the organization entered by hand, for the contract or
+/// for every contract, is a clash and is not written.
 #[must_use]
 pub fn plan(
     table: &PriceTable,
@@ -424,7 +427,21 @@ pub fn plan(
     }));
     let mut rows = Vec::new();
     let mut clashes = Vec::new();
-    for scope in scopes {
+    // What the catch-all prices by import, so a group knows where it needs
+    // its own row; the catch-all goes first to fill it.
+    let mut catch_all: BTreeSet<(String, TokenKind)> = latest(table.rows().filter(|row| {
+        row.source == PriceSource::Imported
+            && row.provider == provider
+            && row.contract.as_ref() == Some(contract)
+            && row.attribute.is_none()
+    }))
+    .into_keys()
+    .collect();
+    let ordered = scopes
+        .iter()
+        .filter(|scope| scope.attribute.is_none())
+        .chain(scopes.iter().filter(|scope| scope.attribute.is_some()));
+    for scope in ordered {
         let imported = latest(table.rows().filter(|row| {
             row.source == PriceSource::Imported
                 && row.provider == provider
@@ -456,12 +473,23 @@ pub fn plan(
             };
             let existing = imported.get(&(model.clone(), kind.clone()));
             let same_as_managed = base.is_some_and(|(managed, _)| *managed == price);
+            let key = (model.clone(), kind.clone());
+            let only_against_catch_all = existing.is_none()
+                && (pricing.is_empty() || same_as_managed)
+                && scope.attribute.is_some()
+                && catch_all.contains(&key);
             if existing.is_some_and(|(current, _)| *current == price)
-                || (existing.is_none() && (pricing.is_empty() || same_as_managed))
+                || (existing.is_none()
+                    && (pricing.is_empty() || same_as_managed)
+                    && !only_against_catch_all)
             {
                 continue;
             }
-            if let Some((yours, _)) = hand.get(&(model.clone(), kind.clone())) {
+            if let Some((yours, _)) = hand.get(&key) {
+                if only_against_catch_all {
+                    // The row entered by hand already wins over the catch-all.
+                    continue;
+                }
                 clashes.push(Clash {
                     group: scope.group.clone(),
                     model,
@@ -472,6 +500,9 @@ pub fn plan(
                 continue;
             }
             let valid_from = existing.map_or(from, |(_, since)| from.max(*since));
+            if scope.attribute.is_none() {
+                catch_all.insert(key);
+            }
             rows.push(PriceRow {
                 provider: provider.to_owned(),
                 model,
@@ -620,6 +651,65 @@ mod tests {
                 && row.attribute.is_none()
                 && row.valid_from == date!(2026 - 12 - 01)
         }));
+    }
+
+    #[test]
+    fn a_group_keeps_list_price_where_only_the_catch_all_sets_a_multiplier() {
+        // Claude Code gives a group's members the group's settings instead
+        // of the catch-all's, so the group gets its own row wherever the
+        // catch-all has one, also when the group is listed first.
+        let (rows, clashes) = plan(
+            &table(),
+            "anthropic",
+            &contract(),
+            &[
+                scope(
+                    Some(platform()),
+                    &serde_json::json!({"overrides": {"claude-sonnet-4-6": {"input": 2.4, "output": 12, "cacheRead": 0.24, "cacheWrite": 3}}}),
+                ),
+                Scope {
+                    pricing: None,
+                    ..scope(
+                        Some(PriceAttribute {
+                            name: TagName::new("team").unwrap(),
+                            key: TagValue::new("data").unwrap(),
+                        }),
+                        &serde_json::json!({}),
+                    )
+                },
+                scope(None, &serde_json::json!({"multiplier": 0.85})),
+            ],
+        );
+        assert!(clashes.is_empty());
+        let of = |team: Option<&str>, model: &str, kind: &str| {
+            rows.iter()
+                .find(|row| {
+                    row.attribute.as_ref().map(|a| a.key.as_str()) == team
+                        && row.model == model
+                        && row.kind.as_str() == kind
+                })
+                .map(|row| crate::events::json::money_exact(row.per_million))
+        };
+        assert_eq!(
+            of(None, "claude-haiku-4-5", "input").as_deref(),
+            Some("0.85")
+        );
+        assert_eq!(
+            of(Some("platform"), "claude-haiku-4-5", "input").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            of(Some("platform"), "claude-sonnet-4-6", "input").as_deref(),
+            Some("2.4")
+        );
+        assert_eq!(
+            of(Some("data"), "claude-haiku-4-5", "output").as_deref(),
+            Some("5")
+        );
+        assert_eq!(
+            of(Some("data"), "claude-sonnet-4-6", "input").as_deref(),
+            Some("3")
+        );
     }
 
     #[test]
