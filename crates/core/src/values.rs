@@ -411,6 +411,15 @@ mod tests {
             values.attributes_of_on(&key("mara"), date!(2026 - 01 - 01)),
             tags(&["team=web"])
         );
+        // Who holds a value follows the same dates.
+        let holds = |team: &str, day| {
+            values
+                .holders_on(&name("team"), &key(team), day)
+                .any(|person| *person == key("mara"))
+        };
+        assert!(holds("data", date!(2026 - 05 - 01)));
+        assert!(!holds("data", date!(2026 - 03 - 15)));
+        assert!(holds("mobile", date!(2026 - 03 - 15)));
         values.remove_person_attribute(&key("mara"), &name("team"));
         assert_eq!(values.attributes_of(&key("mara")), Tags::new());
     }
