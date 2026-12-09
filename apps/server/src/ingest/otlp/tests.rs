@@ -2058,6 +2058,41 @@ fn a_web_search_without_its_side_call_takes_the_asking_calls_model_or_none() {
         "claude-sonnet-5-5"
     );
 
+    // A side call of an earlier search, before this tool ran (4,770 ms
+    // before its result), belongs to that search.
+    let earlier_search = extract_from_logs(&claude_code_logs(vec![
+        search_call(
+            1_796_810_200_000_000_000,
+            "req_earlier",
+            "claude-haiku-4-5",
+            "web_search_tool",
+        ),
+        search_call(
+            1_796_810_222_000_000_000,
+            "req_parent",
+            "claude-sonnet-5-5",
+            "sdk",
+        ),
+        search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+    ]));
+    assert_eq!(
+        earlier_search.messages.get(2).unwrap().model,
+        "claude-sonnet-5-5"
+    );
+    let earlier_without_parent = extract_from_logs(&claude_code_logs(vec![
+        search_call(
+            1_796_810_200_000_000_000,
+            "req_earlier",
+            "claude-haiku-4-5",
+            "web_search_tool",
+        ),
+        search_result(1_796_810_226_862_000_000, "toolu_01XL", "true"),
+    ]));
+    assert_eq!(
+        earlier_without_parent.messages.get(1).unwrap().model,
+        "unknown"
+    );
+
     let alone = extract_from_logs(&claude_code_logs(vec![search_result(
         1_796_810_226_862_000_000,
         "toolu_01XL",

@@ -714,6 +714,14 @@ impl Batch<'_> {
                     to_i64(message.tokens.web_search),
                 ],
             )?;
+            // Every copy of a response carries the same usage, so the
+            // highest search count is the call's. This also fills the column
+            // on rows stored before schema v5, which the insert above keeps.
+            t.execute(
+                "UPDATE messages SET web_search = ?3
+                 WHERE harness = ?1 AND message_key = ?2 AND web_search < ?3",
+                params![harness_name, message.key, to_i64(message.tokens.web_search)],
+            )?;
         }
         for (session_id, title) in &contents.titles {
             t.execute(
@@ -1129,6 +1137,34 @@ mod tests {
             )
             .unwrap();
         assert_eq!(kept, 0);
+        // Reading the file again fills the count of the row kept from v4.
+        let mut store = store;
+        let mut reread = message("msg_1", "s1", 1, false, 1);
+        reread.tokens.web_search = 3;
+        let contents = FileContents {
+            messages: vec![reread],
+            ..FileContents::default()
+        };
+        add(&mut store, "/f", &contents, &[]);
+        let filled: i64 = store
+            .connection
+            .query_row(
+                "SELECT web_search FROM messages WHERE message_key = 'msg_1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(filled, 3);
+        // The kept row's tokens stay as they were.
+        let input: i64 = store
+            .connection
+            .query_row(
+                "SELECT input FROM messages WHERE message_key = 'msg_1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(input, 1);
     }
 
     #[test]

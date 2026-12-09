@@ -217,7 +217,8 @@ impl Extracted {
     /// result of a web search that succeeded counts one search, as a message
     /// of its own named after the tool use, so a session file that holds the
     /// exact count replaces it (ADR 0030). It takes the model of the side
-    /// call in the same export, else of the call that asked for the search;
+    /// call in the same export that ran while the tool ran, else of the call
+    /// that asked for the search;
     /// with neither, the model is unknown and the search is not priced yet.
     fn add_web_searches(&mut self) {
         let searches: Vec<TelemetryMessage> = self
@@ -239,6 +240,26 @@ impl Extracted {
         let tool_use_id = attribute("tool_use_id").filter(|id| !id.trim().is_empty())?;
         let session_id = activity.session_id.as_deref()?;
         let in_session = |message: &&TelemetryMessage| message.session_id == session_id;
+        let asking_call = attribute("request_id").and_then(|request_id| {
+            self.messages
+                .iter()
+                .filter(in_session)
+                .find(|message| message.message_id == request_id)
+        });
+        // The side call ran while the tool ran: after the call that asked
+        // and within the tool's duration before its result, so a side call
+        // of an earlier search in the same export is not taken.
+        let ran_from = attribute("duration_ms")
+            .and_then(|duration| duration.parse::<i64>().ok())
+            .and_then(|millis| {
+                activity
+                    .occurred_at
+                    .checked_sub(time::Duration::milliseconds(millis))
+            });
+        let started = [ran_from, asking_call.map(|call| call.occurred_at)]
+            .into_iter()
+            .flatten()
+            .max();
         let side_call = self
             .messages
             .iter()
@@ -247,16 +268,10 @@ impl Extracted {
                 message.attributes.get("query_source").map(String::as_str)
                     == Some(WEB_SEARCH_SOURCE)
                     && message.occurred_at <= activity.occurred_at
+                    && started.is_none_or(|started| message.occurred_at >= started)
             })
             .max_by_key(|message| message.occurred_at);
-        let asking_call = || {
-            let request_id = attribute("request_id")?;
-            self.messages
-                .iter()
-                .filter(in_session)
-                .find(|message| message.message_id == request_id)
-        };
-        let call = side_call.or_else(asking_call);
+        let call = side_call.or(asking_call);
         let mut attributes = activity.attributes.clone();
         let person_account_id = ACCOUNT_ATTRIBUTES
             .iter()
