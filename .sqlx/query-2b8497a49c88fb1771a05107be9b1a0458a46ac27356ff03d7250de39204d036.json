@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT group_id, model_pricing, settings_updated_at, attribute_key, status\n         FROM price_connection_groups WHERE connection_id = $1 ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connection_groups",
+            "name": "group_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model_pricing",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "price_connection_groups",
+            "name": "model_pricing"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "settings_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "price_connection_groups",
+            "name": "settings_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "attribute_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connection_groups",
+            "name": "attribute_key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connection_groups",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "2b8497a49c88fb1771a05107be9b1a0458a46ac27356ff03d7250de39204d036"
+}

@@ -22,6 +22,8 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{id}` | Your tokens; create one; revoke one. | Anyone for their own, in the web app |
 | `POST /api-tokens/{id}/hand-over` | Move a service token to another member. | Its owner or an org manager, in the web app |
 | `GET /price-table`, `POST /price-table/rows` | The rows in force; add a row of your own or a contract's own price. | Anyone; org manager, in the web app |
+| `GET /price-connections`, `POST /price-connections`, `DELETE /price-connections/{id}` | Claude Code's managed settings: the connection with its groups and clashes; connect with an Admin API key, a contract and an attribute name; disconnect. See [Price table](/account/price-table#claude-code). | Org manager, in the web app |
+| `PUT /price-connections/{id}/groups/{group_id}`, `POST /price-connections/{id}/import` | The attribute value for one RBAC group; read the settings now. | Org manager, in the web app |
 | `POST /reversals` | Reverse any event by id. | Whoever recorded it, whoever holds its capability on its filter, or an org manager |
 
 ## Organization {#organization}

@@ -12,6 +12,7 @@ import { notify } from "@/components/ui/toast";
 import { formatDateTime, formatTokens, kindName } from "@/lib/format";
 import { refreshAll, usePersonName } from "@/lib/queries";
 import { today } from "@/lib/today";
+import { ClaudeCodePrices } from "@/components/claude-code-prices";
 
 /**
  * The kinds offered when adding a row. A kind is an open name: the first four
@@ -25,6 +26,7 @@ interface ModelRow {
   provider: string;
   model: string;
   contract: string | null;
+  attribute: string | null;
   valid_from: string;
   source: string;
   rows: PriceRow[];
@@ -33,8 +35,8 @@ interface ModelRow {
 function byModel(rows: PriceRow[]): ModelRow[] {
   const out = new Map<string, ModelRow>();
   for (const r of rows) {
-    const id = [r.provider, r.model, r.contract ?? "", r.valid_from, r.source].join("|");
-    const group = out.get(id) ?? { id, provider: r.provider, model: r.model, contract: r.contract ?? null, valid_from: r.valid_from, source: r.source, rows: [] };
+    const id = [r.provider, r.model, r.contract ?? "", r.attribute ?? "", r.valid_from, r.source].join("|");
+    const group = out.get(id) ?? { id, provider: r.provider, model: r.model, contract: r.contract ?? null, attribute: r.attribute ?? null, valid_from: r.valid_from, source: r.source, rows: [] };
     group.rows.push(r);
     out.set(id, group);
   }
@@ -108,6 +110,7 @@ export function PriceTablePage(): ReactNode {
           <Empty title="Every message has a cost." />
         </Section>
       ) : null}
+      <ClaudeCodePrices />
       <Section
         title="Rows in force"
         flush
@@ -132,7 +135,8 @@ export function PriceTablePage(): ReactNode {
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-small">{g.provider}/{g.model}</span>
                     {g.contract ? <Badge tone="accent">{g.contract}</Badge> : null}
-                    {g.source === "managed" ? null : <Badge tone="accent">your row</Badge>}
+                    {g.attribute ? <Badge tone="accent">{g.attribute}</Badge> : null}
+                    {g.source === "organization" ? <Badge tone="accent">your row</Badge> : g.source === "imported" ? <Badge>imported</Badge> : null}
                   </span>
                 ),
                 csv: (g) => `${g.provider}/${g.model}`,
@@ -146,6 +150,8 @@ export function PriceTablePage(): ReactNode {
               })),
               { key: "from", header: "Valid from", wide: true, cell: (g) => g.valid_from, csv: (g) => g.valid_from },
               { key: "contract", header: "Contract", csvOnly: true, cell: (g) => g.contract, csv: (g) => g.contract },
+              { key: "attribute", header: "Attribute", csvOnly: true, cell: (g) => g.attribute, csv: (g) => g.attribute },
+              { key: "source", header: "Source", csvOnly: true, cell: (g) => g.source, csv: (g) => g.source },
               {
                 key: "act",
                 header: "",

@@ -7,6 +7,7 @@ import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 
 import { addedMocks } from "@/additions/mocks";
 import type {
   CostReport,
+  PriceConnection,
   DeviationReport,
   ForecastReport,
   Member,
@@ -78,6 +79,8 @@ export function resetMockDb(): void {
   save(memory);
 }
 
+/** The model the seed prices, as `seed.ts` names it. */
+const SEED_MODEL = "claude-sonnet-4-5";
 const API = "/api/v1";
 
 function error(status: number, code: string, message: string) {
@@ -150,6 +153,7 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     splits: [],
     bills: [],
     connections: [],
+    priceConnections: [],
     estimates: [],
     accepted: {},
     shares: [],
@@ -883,6 +887,69 @@ export const handlers = [
     const row = { id: nextId(db, "prc"), ...body, contract: contract?.key ?? null, provider: body.provider.trim(), model: body.model.trim(), source: "organization", recorded_at: now() };
     db.prices.push(row);
     return HttpResponse.json(row, { status: 201 });
+  }, "org_manager")),
+
+  // Claude Code's managed prices (docs: Price table > From Claude Code's managed settings)
+  http.get(`${API}/price-connections`, member(({ db }) => HttpResponse.json(db.priceConnections), "org_manager")),
+  http.post(`${API}/price-connections`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { key: string; contract: string; attribute_name: string };
+    if (!body.key.trim()) return error(400, "bad_request", "Add an Admin API key with the read:claude_code_managed_settings scope.");
+    const contract = db.contracts.find((c) => c.key === body.contract.trim());
+    if (!contract) return error(400, "bad_request", `contract: ${body.contract} is not a contract on record`);
+    if (contract.provider !== "anthropic") return error(400, "bad_request", `contract ${contract.key} is with ${contract.provider}, not Anthropic`);
+    if (!db.attributeNames.some((n) => n.name === body.attribute_name)) return error(400, "bad_request", `attribute_name: ${JSON.stringify(body.attribute_name)} is not an attribute name; add it under Attributes first`);
+    if (db.priceConnections.length) return error(409, "conflict", "Claude Code's managed settings are already connected; disconnect them first");
+    // The first read, as the job would give it: two groups and everyone else.
+    const yours = db.prices.find((p) => p.source === "organization" && p.provider === "anthropic" && (!p.contract || p.contract === contract.key));
+    const c: PriceConnection = {
+      id: nextId(db, "prc_con"),
+      key_hint: `…${body.key.slice(-4)}`,
+      contract: contract.key,
+      attribute_name: body.attribute_name,
+      mode: "rbac_groups",
+      last_import_at: now(),
+      status: "ok",
+      message: null,
+      groups: [
+        { group_id: "rbac_group_012rppKaSVsmTo6NqRDXQXNF", status: "active", has_pricing: true, multiplier: null, overrides: [{ model: SEED_MODEL, input: "8", output: "40", cache_read: "0.8", cache_write: "10" }], settings_updated_at: "2026-12-01T10:30:00Z", attribute_key: null, people: 0 },
+        { group_id: "rbac_group_01KdVq7Wn3Xc8FtR2mPzHj4L", status: "active", has_pricing: true, multiplier: "1.2", overrides: [], settings_updated_at: "2026-11-24T08:00:00Z", attribute_key: null, people: 0 },
+        { group_id: "default", status: "active", has_pricing: true, multiplier: "0.85", overrides: [], settings_updated_at: "2026-11-20T09:12:00Z", attribute_key: null, people: 0 },
+      ],
+      clashes: yours ? [{ group: "default", model: yours.model, kind: yours.kind, imported: "8.5", yours: yours.price_per_million }] : [],
+    };
+    db.priceConnections.push(c);
+    for (const p of db.prices.filter((x) => x.source === "managed" && x.provider === "anthropic" && x.model === SEED_MODEL)) {
+      if (c.clashes.some((x) => x.model === p.model && x.kind === p.kind)) continue;
+      db.prices.push({ ...p, id: nextId(db, "prc"), source: "imported", contract: contract.key, attribute: null, valid_from: "2026-11-20", price_per_million: String(Number(p.price_per_million) * 0.85), recorded_at: now() });
+    }
+    return HttpResponse.json(c, { status: 201 });
+  }, "org_manager")),
+  http.delete(`${API}/price-connections/:id`, member(({ db, params }) => {
+    db.priceConnections = db.priceConnections.filter((c) => c.id !== params.id);
+    return new HttpResponse(null, { status: 204 });
+  }, "org_manager")),
+  http.post(`${API}/price-connections/:id/import`, member(({ db, params }) => {
+    const c = db.priceConnections.find((x) => x.id === params.id);
+    if (!c) return error(404, "not_found", "No such connection.");
+    c.last_import_at = now();
+    return HttpResponse.json(c, { status: 202 });
+  }, "org_manager")),
+  http.put(`${API}/price-connections/:id/groups/:group`, member(async ({ db, params, request }) => {
+    const c = db.priceConnections.find((x) => x.id === params.id);
+    const g = c?.groups.find((x) => x.group_id === params.group);
+    if (!c || !g) return error(404, "not_found", "No such group.");
+    const body = (await request.json()) as { attribute_key: string | null };
+    const key = body.attribute_key?.trim() || null;
+    if (key && !db.attributeValues.some((v) => v.name === c.attribute_name && v.key === key)) return error(400, "bad_request", `${c.attribute_name}: ${key} is not a value on record; add it under Attributes first`);
+    g.attribute_key = key;
+    g.people = key ? db.personAttributes.filter((a) => a.name === c.attribute_name && a.key === key).length : 0;
+    if (key && g.overrides.length) {
+      const o = g.overrides[0];
+      if (o) for (const [kind, rate] of [["input", o.input], ["output", o.output], ["cache_read", o.cache_read], ["cache_write", o.cache_write]] as const) {
+        db.prices.push({ id: nextId(db, "prc"), provider: "anthropic", model: o.model, kind, price_per_million: rate, valid_from: "2026-12-01", source: "imported", contract: c.contract, attribute: `${c.attribute_name}: ${key}`, recorded_at: now() });
+      }
+    }
+    return HttpResponse.json(c);
   }, "org_manager")),
 
   // Bills and reconciliation

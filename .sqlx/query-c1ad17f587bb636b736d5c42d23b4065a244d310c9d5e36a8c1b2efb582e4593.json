@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM price_connection_groups WHERE connection_id = $1 AND NOT (group_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c1ad17f587bb636b736d5c42d23b4065a244d310c9d5e36a8c1b2efb582e4593"
+}

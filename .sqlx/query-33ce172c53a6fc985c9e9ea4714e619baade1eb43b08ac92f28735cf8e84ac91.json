@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT attribute_name FROM price_connections WHERE organization_id = $1 AND id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attribute_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "price_connections",
+            "name": "attribute_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "33ce172c53a6fc985c9e9ea4714e619baade1eb43b08ac92f28735cf8e84ac91"
+}

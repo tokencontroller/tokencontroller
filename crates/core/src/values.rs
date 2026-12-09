@@ -158,6 +158,18 @@ impl Values {
         tags
     }
 
+    /// The people who hold an attribute value on `day`, directly.
+    pub fn holders_on<'a>(
+        &'a self,
+        name: &'a TagName,
+        key: &'a TagValue,
+        day: Date,
+    ) -> impl Iterator<Item = &'a TagValue> + 'a {
+        self.people
+            .keys()
+            .filter(move |person| self.attributes_of_on(person, day).get(name) == Some(key))
+    }
+
     /// Whether a key is a value of a tag name.
     #[must_use]
     pub fn is_tag_value(&self, name: &TagName, key: &TagValue) -> bool {

@@ -148,6 +148,7 @@ impl Context {
                 valid_from,
                 source: line.source.unwrap_or(PriceSource::Managed),
                 contract: None,
+                attribute: None,
             };
             events.push(Event::new(
                 &format!("price-{index}"),

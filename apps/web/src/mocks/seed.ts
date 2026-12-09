@@ -21,7 +21,7 @@ import type {
   Submission,
   SubmitRequest,
   Tags,
-  TagSource,
+  TagSource, PriceConnection,
 } from "@/api/contract";
 
 export const TODAY = "2026-04-10";
@@ -157,6 +157,8 @@ export interface Db {
   contracts: MockContract[];
   contractAssignments: MockContractAssignment[];
   connections: BillConnection[];
+  /** Claude Code's managed settings, connected for their rates. */
+  priceConnections: PriceConnection[];
   estimates: MockEstimate[];
   /** Tag set (as filter text) to the accepted estimate's id. */
   accepted: Record<string, string>;
@@ -380,6 +382,7 @@ export function createDb(): Db {
     ],
     // Tom puts his spike under the API contract by hand.
     contractAssignments: [{ id: "con_seed_s4", session_id: "seed-s4", contract: "anthropic-api", recorded_at: "2026-03-26T09:00:00Z", by: emails.tom }],
+    priceConnections: [],
     connections: [{ id: "con_anthropic", provider: "anthropic_console", key_hint: "sk-ant-admin…7f3c", status: "ok", last_pull_at: "2026-04-10T04:00:00Z", message: null }],
     estimates: [
       {

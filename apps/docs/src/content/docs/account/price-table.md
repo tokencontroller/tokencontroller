@@ -1,6 +1,6 @@
 ---
 title: "Price table"
-description: "The price table is the only cost basis: the built-in table from LiteLLM's price list with our own rows on top, your own rows for every contract or for one, your own file when self-hosted, and what happens when a message cannot be priced yet."
+description: "The price table is the only cost basis: the built-in table from LiteLLM's price list with our own rows on top, your own rows for every contract or for one, rates imported from Claude Code's managed settings, your own file when self-hosted, and what happens when a message cannot be priced yet."
 ---
 
 Your providers may charge different prices for the same model, and you may have negotiated prices of your own. The price table is the only thing that turns token counts into cost, so every report shows cost at the same prices. A message the table cannot price for certain is shown as not priced yet, with its token counts, never as zero.
@@ -15,6 +15,7 @@ Your providers may charge different prices for the same model, and you may have 
 | Price per million tokens | `15.00`, in US dollars |
 | Valid from | `2026-09-01` |
 | Contract | Optional. A row for one contract wins over the rows for every contract. |
+| Attribute | Optional, such as `team: platform`. The row counts only for messages of people who hold that value on the message's day. Rows [from Claude Code's managed settings](#claude-code) use it. |
 
 A message's cost uses the rows valid on the message's day, kind by kind. A row is a record: a new price is a new row with a later valid-from date, and figures as of an earlier date keep the earlier price. Only kinds with a row are summed; a kind with no row is listed on the message and the rest of it is still priced. `cache_write` is a cache write of unknown duration and is priced as 5 minutes. See [token kinds](/reference/data-model#token-kinds) and the [reference](/reference/pricing-tables).
 
@@ -25,6 +26,30 @@ Every edition, hosted or self-hosted, comes with the same built-in table, the ma
 ## Your own rows {#overrides}
 
 Under _Price table_, an org manager chooses _Add a row_ for a model the built-in table lacks, or for a price you negotiated: the same provider, model and token kind with a valid-from date. Your row wins over the managed row from that date. Leave _Contract_ empty for every contract, or pick one when only that contract has the price, such as a discount on one API account. A wrong row is reversed, never edited.
+
+## From Claude Code's managed settings {#claude-code}
+
+On a Claude Enterprise plan, your admins can set `modelPricing` in Claude Code's [server-managed settings](https://code.claude.com/docs/en/settings-reference#modelpricing), so developers see cost at the rates your organization pays: a multiplier, and rates per model for input, output, cache reads and cache writes. Set it once for everyone or once per group. Token Controller imports those rates as rows of your Claude contract, so a session costs the same in reports as it did on the developer's screen.
+
+1. Your organization's primary owner creates an Admin API key in claude.ai under _Organization settings_, _API_, with the scope `read:claude_code_managed_settings`.
+2. Under _Price table_, an org manager chooses _Connect Claude Code prices_, pastes the key, picks the contract your Claude Code sessions run under, and picks the attribute that says who is in which group, such as `team`.
+3. The connection lists every group with its rates. Pick the attribute value for each group, such as `team: platform`, and make sure its people hold that value under [Attributes](/account/attributes).
+
+Anthropic does not tell other apps who is in which group, so the attribute is how Token Controller knows. A person holds one value per attribute name, so they meet one group, the same as in Claude Code. A group without a value is listed and not imported. The rates of _Everyone else_ apply to every other message under the contract.
+
+Anthropic's API shares group-based configurations only. While your organization gives everyone one organization-wide configuration, the connection imports nothing and says so. To import, switch to group-based configurations; a catch-all with your rates and no groups is enough.
+
+| In Claude Code | In the price table |
+| --- | --- |
+| `overrides` for a model | Rows for `input`, `output`, `cache_read` and every cache write kind of that model and its dated versions, such as `claude-sonnet-4-6-20260115`, times the multiplier |
+| `multiplier` | Every other Claude model of the contract's provider at the built-in price times the multiplier |
+| A group's settings | The same rows with the group's attribute value |
+| A rate that changes | A new row valid from the day the settings changed |
+| A rate removed | The built-in price again, from the day it went |
+
+Imported rows show as _imported_ and are read again once a day; _Import now_ reads them at once. They are never edited by hand. **Your own rows win.** Where you entered a row by hand for the same model and kind, for this contract or for every contract, the import leaves that price alone and lists it under _Clashes_. Reverse your row to let the imported rate count.
+
+The key is stored sealed and only its last four characters are shown. Only `modelPricing` is kept from the settings; nothing else your admins set leaves Anthropic.
 
 ## When a message cannot be priced yet {#missing}
 

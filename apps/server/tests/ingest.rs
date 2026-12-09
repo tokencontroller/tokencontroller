@@ -98,6 +98,7 @@ fn price(model: &str, kind: TokenKind, per_million: &str) -> TestResult<PriceRow
         valid_from: date!(2020 - 01 - 01),
         source: tokencontroller_core::PriceSource::Managed,
         contract: None,
+        attribute: None,
     })
 }
 

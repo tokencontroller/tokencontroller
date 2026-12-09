@@ -7,7 +7,7 @@ mod bill;
 pub mod csv;
 pub mod month;
 pub mod openai;
-mod pull;
+pub(crate) mod pull;
 
 pub use bill::{BillError, BillFigures, BillLine, BillOrigin, BillProvider, PulledBill};
 pub use month::{BillMonth, Charging, MonthError};

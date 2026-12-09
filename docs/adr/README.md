@@ -27,5 +27,6 @@ One file per decision, numbered in the order they were made. Each one says what 
 | 0027 | Database changes come in two releases |
 | 0028 | Costs connect through tags on usage and bills |
 | 0029 | Prices come from LiteLLM's list, with our own rows on top |
+| 0030 | Claude Code's managed prices become rows of the contract, per attribute value |
 
 The Enterprise plan features and our own billing and support tools are built in a private repo (ADR 0020). Decisions about how they plug in and how instances are run are recorded there.

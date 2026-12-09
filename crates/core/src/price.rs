@@ -16,7 +16,7 @@ use time::{Date, OffsetDateTime};
 
 use crate::message::{Message, ModelRef};
 use crate::money::{Currency, Money, MoneyError};
-use crate::tags::TagValue;
+use crate::tags::{TagName, TagValue, Tags};
 use crate::tokens::{TokenCounts, TokenKind};
 
 /// Tokens a price is quoted for.
@@ -29,8 +29,12 @@ pub enum PriceSource {
     /// The managed table the hosted service pulls in, or the file a
     /// self-hosted service brings.
     Managed,
-    /// A row the organization added or overrode. It wins over a managed
-    /// row.
+    /// A row imported from a source the organization connected, such as
+    /// Claude Code's managed settings (ADR 0030). It wins over a managed
+    /// row and loses to one the organization entered.
+    Imported,
+    /// A row the organization added or overrode by hand. It wins over a
+    /// managed or imported row.
     Organization,
 }
 
@@ -49,6 +53,25 @@ pub struct PriceRow {
     /// without a contract, for messages under that contract only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<TagValue>,
+    /// The attribute value a message's person must hold on the message's
+    /// day for the row to count, such as `team: platform` (ADR 0030).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<PriceAttribute>,
+}
+
+/// An attribute value a price row is limited to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PriceAttribute {
+    pub name: TagName,
+    pub key: TagValue,
+}
+
+impl PriceAttribute {
+    /// Whether a person's tags on a day hold this value.
+    #[must_use]
+    pub fn held_in(&self, tags: &Tags) -> bool {
+        tags.get(&self.name) == Some(&self.key)
+    }
 }
 
 const fn managed() -> PriceSource {
@@ -221,7 +244,12 @@ impl PriceTable {
     #[must_use]
     pub fn providers_of(&self, model: &str, on: Date) -> BTreeSet<&str> {
         self.of_model(model)
-            .filter(|row| row.model == model && row.valid_from <= on && row.contract.is_none())
+            .filter(|row| {
+                row.model == model
+                    && row.valid_from <= on
+                    && row.contract.is_none()
+                    && row.attribute.is_none()
+            })
             .map(|row| row.provider.as_str())
             .collect()
     }
@@ -241,10 +269,29 @@ impl PriceTable {
         on: Date,
         contract: Option<&TagValue>,
     ) -> Option<Money> {
-        self.own_price(provider, model, kind, on, contract)
+        self.price_for(provider, model, kind, on, contract, &Tags::new())
+    }
+
+    /// [`price`](Self::price) for a person whose tags on the day are
+    /// `person`: rows limited to an attribute value count only when the
+    /// person holds it. Among the rows that count, one entered by hand wins
+    /// over an imported one, which wins over a managed one; then a
+    /// contract's row, then an attribute's row, then the latest valid-from
+    /// date (ADR 0030).
+    #[must_use]
+    pub fn price_for(
+        &self,
+        provider: &str,
+        model: &str,
+        kind: &TokenKind,
+        on: Date,
+        contract: Option<&TagValue>,
+        person: &Tags,
+    ) -> Option<Money> {
+        self.own_price(provider, model, kind, on, contract, person)
             .or_else(|| {
                 kind.priced_as()
-                    .and_then(|alias| self.own_price(provider, model, &alias, on, contract))
+                    .and_then(|alias| self.own_price(provider, model, &alias, on, contract, person))
             })
     }
 
@@ -255,6 +302,7 @@ impl PriceTable {
         kind: &TokenKind,
         on: Date,
         contract: Option<&TagValue>,
+        person: &Tags,
     ) -> Option<Money> {
         self.of_model(model)
             .filter(|row| {
@@ -266,8 +314,19 @@ impl PriceTable {
                         .contract
                         .as_ref()
                         .is_none_or(|own| Some(own) == contract)
+                    && row
+                        .attribute
+                        .as_ref()
+                        .is_none_or(|attribute| attribute.held_in(person))
             })
-            .max_by_key(|row| (row.contract.is_some(), row.source, row.valid_from))
+            .max_by_key(|row| {
+                (
+                    row.source,
+                    row.contract.is_some(),
+                    row.attribute.is_some(),
+                    row.valid_from,
+                )
+            })
             .map(|row| row.per_million)
     }
 
@@ -301,6 +360,25 @@ impl PriceTable {
         at: OffsetDateTime,
         contract: Option<&TagValue>,
     ) -> Result<MessageCost, MoneyError> {
+        self.cost_for(tokens, provider, model, at, contract, &Tags::new())
+    }
+
+    /// [`cost_of`](Self::cost_of) for a person whose tags on the message's
+    /// day are `person`, so rows limited to an attribute value they hold
+    /// count (ADR 0030).
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if the amount does not fit.
+    pub fn cost_for(
+        &self,
+        tokens: Option<&TokenCounts>,
+        provider: Option<&str>,
+        model: &str,
+        at: OffsetDateTime,
+        contract: Option<&TagValue>,
+        person: &Tags,
+    ) -> Result<MessageCost, MoneyError> {
         let Some(tokens) = tokens else {
             return Ok(MessageCost::without(CostLabel::CountError));
         };
@@ -319,7 +397,7 @@ impl PriceTable {
         for (kind, count) in tokens.summed() {
             let mut prices = providers
                 .iter()
-                .map(|provider| self.price(provider, model, kind, on, contract));
+                .map(|provider| self.price_for(provider, model, kind, on, contract, person));
             let Some(price) = prices.next() else {
                 return Ok(MessageCost::without(CostLabel::NotPricedYet));
             };
@@ -427,6 +505,7 @@ mod tests {
             valid_from: from,
             source,
             contract: None,
+            attribute: None,
         }
     }
 
@@ -470,6 +549,120 @@ mod tests {
 
     const MARCH: OffsetDateTime = datetime!(2026-03-10 12:00 UTC);
     const ON: Date = date!(2026 - 03 - 10);
+
+    fn team(key: &str) -> Tags {
+        let mut tags = Tags::new();
+        tags.insert(TagName::new("team").unwrap(), TagValue::new(key).unwrap());
+        tags
+    }
+
+    fn scoped(price: &str, source: PriceSource, team_key: Option<&str>) -> PriceRow {
+        PriceRow {
+            contract: Some(TagValue::new("claude-enterprise").unwrap()),
+            attribute: team_key.map(|key| PriceAttribute {
+                name: TagName::new("team").unwrap(),
+                key: TagValue::new(key).unwrap(),
+            }),
+            ..row(TokenKind::INPUT, price, date!(2026 - 02 - 01), source)
+        }
+    }
+
+    #[test]
+    fn a_row_for_an_attribute_value_counts_only_for_people_who_hold_it() {
+        let mut table = table();
+        table
+            .insert(scoped("2.40", PriceSource::Imported, Some("platform")))
+            .unwrap();
+        let contract = TagValue::new("claude-enterprise").unwrap();
+        let price = |person: &Tags| {
+            table.price_for(
+                "anthropic",
+                SONNET,
+                &TokenKind::INPUT,
+                ON,
+                Some(&contract),
+                person,
+            )
+        };
+        assert_eq!(price(&team("platform")), Some(usd("2.40")));
+        assert_eq!(price(&team("web")), Some(usd("3")));
+        assert_eq!(price(&Tags::new()), Some(usd("3")));
+        let cost = table
+            .cost_for(
+                Some(&input(1_000_000)),
+                Some("anthropic"),
+                SONNET,
+                MARCH,
+                Some(&contract),
+                &team("platform"),
+            )
+            .unwrap();
+        assert_eq!(cost.amount, Some(usd("2.40")));
+        assert_eq!(
+            table
+                .providers_of(SONNET, ON)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["anthropic"]
+        );
+    }
+
+    #[test]
+    fn a_row_entered_by_hand_wins_over_an_imported_row_and_imported_over_managed() {
+        let contract = TagValue::new("claude-enterprise").unwrap();
+        let mut table = table();
+        table
+            .insert(scoped("2.55", PriceSource::Imported, None))
+            .unwrap();
+        table
+            .insert(scoped("2.40", PriceSource::Imported, Some("platform")))
+            .unwrap();
+        let price = |table: &PriceTable, person: &Tags| {
+            table.price_for(
+                "anthropic",
+                SONNET,
+                &TokenKind::INPUT,
+                ON,
+                Some(&contract),
+                person,
+            )
+        };
+        assert_eq!(price(&table, &team("web")), Some(usd("2.55")));
+        assert_eq!(price(&table, &team("platform")), Some(usd("2.40")));
+        // A row for every contract typed in by hand, even an older one,
+        // wins over both imported rows.
+        table
+            .insert(row(
+                TokenKind::INPUT,
+                "2.00",
+                date!(2026 - 01 - 15),
+                PriceSource::Organization,
+            ))
+            .unwrap();
+        assert_eq!(price(&table, &team("platform")), Some(usd("2.00")));
+        assert_eq!(price(&table, &team("web")), Some(usd("2.00")));
+    }
+
+    #[test]
+    fn rows_without_an_attribute_read_as_before() {
+        let text = serde_json::to_value(row(
+            TokenKind::INPUT,
+            "3",
+            date!(2026 - 01 - 01),
+            PriceSource::Imported,
+        ))
+        .unwrap();
+        assert!(text.get("attribute").is_none());
+        assert_eq!(text["source"], "imported");
+        let read: PriceRow = serde_json::from_value(serde_json::json!({
+            "provider": "anthropic", "model": SONNET, "kind": "input",
+            "per_million": {"nanos": 3_000_000_000_i64, "currency": "USD"},
+            "valid_from": "2026-01-01"
+        }))
+        .unwrap();
+        assert_eq!(read.attribute, None);
+        assert_eq!(read.source, PriceSource::Managed);
+    }
 
     #[test]
     fn cost_is_tokens_times_the_price_per_million() {
@@ -671,7 +864,7 @@ mod tests {
             TokenKind::INPUT,
             "2",
             date!(2026 - 02 - 01),
-            PriceSource::Managed,
+            PriceSource::Organization,
         );
         own.contract = Some(deal.clone());
         table.insert(own).unwrap();

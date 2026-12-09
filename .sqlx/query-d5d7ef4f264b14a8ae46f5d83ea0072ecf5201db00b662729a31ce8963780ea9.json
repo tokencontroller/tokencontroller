@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE price_connections SET\n                 last_import_at = CASE WHEN $2::text IS NULL THEN now() ELSE last_import_at END,\n                 last_error = $2,\n                 import_requested_at = CASE WHEN $3 THEN now() ELSE import_requested_at END\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5d7ef4f264b14a8ae46f5d83ea0072ecf5201db00b662729a31ce8963780ea9"
+}

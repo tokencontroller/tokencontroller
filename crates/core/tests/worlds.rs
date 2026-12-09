@@ -136,6 +136,7 @@ fn prices() -> Outcome<Vec<Record>> {
                 valid_from: date!(2026 - 01 - 01),
                 source: PriceSource::Managed,
                 contract: contract.map(value).transpose()?,
+                attribute: None,
             }));
         }
     }
@@ -147,6 +148,7 @@ fn prices() -> Outcome<Vec<Record>> {
         valid_from: date!(2026 - 01 - 01),
         source: PriceSource::Managed,
         contract: None,
+        attribute: None,
     }));
     Ok(rows)
 }

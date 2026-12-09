@@ -791,6 +791,7 @@ mod tests {
             valid_from: time::macros::date!(2026 - 01 - 01),
             source: tokencontroller_core::PriceSource::Managed,
             contract: None,
+            attribute: None,
         };
         let split = Split {
             target: SplitTarget::Session(session.clone()),

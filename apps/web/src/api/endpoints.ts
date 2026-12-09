@@ -13,6 +13,7 @@ import type {
   NewMember,
   NewOrganization,
   NewPersonAttribute,
+  NewPriceConnection,
   NewPriceRow,
   NewRule,
   NewSavedReport,
@@ -187,6 +188,14 @@ export const api = {
   moveCutoff: (cutoff: string) => ok(typed.POST("/api/v1/cutoff", { body: { cutoff } })),
   priceTable: () => ok(typed.GET("/api/v1/price-table")),
   addPriceRow: (body: NewPriceRow) => ok(typed.POST("/api/v1/price-table/rows", { body })),
+  // Claude Code's managed prices (org managers)
+  priceConnections: () => ok(typed.GET("/api/v1/price-connections")),
+  connectPrices: (body: NewPriceConnection) => ok(typed.POST("/api/v1/price-connections", { body })),
+  disconnectPrices: (id: string) => ok(typed.DELETE("/api/v1/price-connections/{id}", path(id))),
+  importPrices: (id: string) => ok(typed.POST("/api/v1/price-connections/{id}/import", path(id))),
+  /** The attribute value whose people get a group's rates; `null` stops importing it. */
+  mapPriceGroup: (id: string, group_id: string, attribute_key: string | null) =>
+    ok(typed.PUT("/api/v1/price-connections/{id}/groups/{group_id}", { params: { path: { id, group_id } }, body: { attribute_key } })),
 
   // Bills and reconciliation (org managers)
   bills: () => json(typed.GET("/api/v1/bills")),

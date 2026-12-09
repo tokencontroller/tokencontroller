@@ -1,0 +1,8 @@
+{
+  "settings": {
+    "permissions": {"deny": ["Bash(curl:*)"]},
+    "modelPricing": {"multiplier": 0.85}
+  },
+  "type": "claude_code_rbac_group_default_managed_settings",
+  "updated_at": "2026-11-20T09:12:00Z"
+}

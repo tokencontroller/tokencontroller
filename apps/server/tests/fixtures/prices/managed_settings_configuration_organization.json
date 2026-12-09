@@ -1,0 +1,7 @@
+{
+  "mode": {"type": "organization"},
+  "mode_updated_at": "2026-10-02T08:00:00Z",
+  "rbac_group_order": [],
+  "rbac_group_order_version": "rgov_01Hd8sK1",
+  "type": "claude_code_managed_settings_configuration"
+}

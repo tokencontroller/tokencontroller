@@ -396,6 +396,7 @@ fn setup_events(setup: OffsetDateTime, nadia: &TagValue) -> anyhow::Result<Vec<E
                 valid_from: date!(2026 - 01 - 01),
                 source: PriceSource::Organization,
                 contract: None,
+                attribute: None,
             }),
         )?);
     }

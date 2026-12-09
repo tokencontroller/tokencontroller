@@ -30,7 +30,7 @@ Added by anyone or any source, never changed. A wrong one is reversed.
 | 3 | Bill | Amount, currency, first and last day, and one contract tag. For a flat contract, the amount is the fee plus extra usage. See [Bill schema](/reference/bill). |
 | 4 | Tag value | Tag name, key, optional title and description, source id, default tags. Built-in tag names: `project`, `feature`, `client`, `contract`. |
 | 5 | Contract | A tag value of the built-in name `contract`, with its provider, metered or flat, the fee when flat, and its own price rows when it has them. Connecting or uploading a bill creates its contract. |
-| 6 | Price table row | Provider, model, token kind, price per million, valid from, and optionally a contract. See [Price tables](/reference/pricing-tables). |
+| 6 | Price table row | Provider, model, token kind, price per million, valid from, its source (managed, imported or entered by hand), and optionally a contract and an attribute value. See [Price tables](/reference/pricing-tables). |
 | 7 | Attribute value | Like a tag value, for people: team, department, location, with default attributes. |
 | 8 | Estimate | Description, tag set, amount as a probability distribution in dollars (bands with a median), optional markup inside the amount, the estimator that made it. |
 | 9 | Share | Person, project, fraction, from date, to date. |

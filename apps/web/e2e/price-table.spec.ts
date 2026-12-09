@@ -25,3 +25,26 @@ test("an org manager adds a price for a model not priced yet", async ({ page }) 
   await expect(row.getByText("15.00").filter({ visible: true })).toBeVisible();
   await expect(missing.getByText("anthropic/claude-nova-2")).toHaveCount(0);
 });
+
+// Docs: Price table > From Claude Code's managed settings. An org manager
+// connects an Admin API key, picks the contract and the attribute that says
+// who is in which group, and maps a group to a team. Imported rows show as
+// imported; a row entered by hand wins and shows as a clash.
+test("an org manager imports Claude Code's managed prices", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Price table");
+  await page.getByRole("button", { name: "Connect Claude Code prices" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Claude Code prices" });
+  await dialog.getByLabel("Admin API key").fill("sk-ant-api01-kestrel-7f3c");
+  await dialog.getByLabel("Contract").selectOption("anthropic-api");
+  await dialog.getByLabel("Who is in which group").selectOption("team");
+  await dialog.getByRole("button", { name: "Connect" }).click();
+  const groups = page.getByRole("table", { name: "Groups in Claude Code's managed settings" });
+  await expect(groups.getByText("Everyone else").filter({ visible: true })).toBeVisible();
+  await expect(groups.getByText("All Claude models × 0.85").filter({ visible: true })).toBeVisible();
+  await groups.getByLabel("team for Group …DXQXNF").filter({ visible: true }).selectOption("web");
+  await expect(groups.getByText("3 people today").filter({ visible: true })).toBeVisible();
+  const table = page.getByRole("table", { name: "Price table" });
+  await expect(table.getByText("team: web").first()).toBeVisible();
+  await expect(table.getByText("imported").first()).toBeVisible();
+});

@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "error": {
+    "type": "not_found_error",
+    "message": "RBAC group not found",
+    "details": {"error_code": "rbac_group_not_found"}
+  }
+}

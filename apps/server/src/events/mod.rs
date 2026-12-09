@@ -307,6 +307,7 @@ async fn managed_rows(state: &AppState) -> Result<Vec<Event>, ApiError> {
             valid_from: row.valid_from,
             source: PriceSource::Managed,
             contract: None,
+            attribute: None,
         };
         events.push(managed_row_event(&price, row.loaded_at)?);
     }
@@ -486,6 +487,7 @@ mod tests {
             valid_from: date!(2026 - 01 - 01),
             source: PriceSource::Managed,
             contract: None,
+            attribute: None,
         }
     }
 
