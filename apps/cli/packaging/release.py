@@ -184,10 +184,15 @@ def winget(version: str, sums_path: str, out: str) -> None:
     identifier = "TokenController.tc"
     folder = Path(out)
     folder.mkdir(parents=True, exist_ok=True)
-    head = f"PackageIdentifier: {identifier}\nPackageVersion: {version}\n"
+    ids = f"PackageIdentifier: {identifier}\nPackageVersion: {version}\n"
     tail = "ManifestVersion: 1.28.0\n"
+
+    def header(kind: str) -> str:
+        # wingetcreate refuses a manifest without its schema header line.
+        return f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}.1.28.0.schema.json\n\n{ids}"
+
     (folder / f"{identifier}.yaml").write_text(
-        f"{head}DefaultLocale: en-US\nManifestType: version\n{tail}"
+        f"{header('version')}DefaultLocale: en-US\nManifestType: version\n{tail}"
     )
     installers = "".join(
         f"  - Architecture: {architecture}\n"
@@ -196,12 +201,12 @@ def winget(version: str, sums_path: str, out: str) -> None:
         for target, architecture in WINGET.items()
     )
     (folder / f"{identifier}.installer.yaml").write_text(
-        f"{head}InstallerType: zip\nNestedInstallerType: portable\n"
+        f"{header('installer')}InstallerType: zip\nNestedInstallerType: portable\n"
         f"NestedInstallerFiles:\n  - RelativeFilePath: tc.exe\n    PortableCommandAlias: tc\n"
         f"Installers:\n{installers}ManifestType: installer\n{tail}"
     )
     (folder / f"{identifier}.locale.en-US.yaml").write_text(
-        f"{head}PackageLocale: en-US\nPublisher: Token Controller\n"
+        f"{header('defaultLocale')}PackageLocale: en-US\nPublisher: Token Controller\n"
         f"PublisherUrl: https://tokencontroller.com\nPackageName: tc\n"
         f"PackageUrl: {HOMEPAGE}\nLicense: MIT\n"
         f"LicenseUrl: {REPOSITORY}/blob/main/apps/cli/LICENSE\n"
