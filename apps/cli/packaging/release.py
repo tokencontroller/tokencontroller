@@ -185,7 +185,7 @@ def winget(version: str, sums_path: str, out: str) -> None:
     folder = Path(out)
     folder.mkdir(parents=True, exist_ok=True)
     head = f"PackageIdentifier: {identifier}\nPackageVersion: {version}\n"
-    tail = "ManifestVersion: 1.6.0\n"
+    tail = "ManifestVersion: 1.28.0\n"
     (folder / f"{identifier}.yaml").write_text(
         f"{head}DefaultLocale: en-US\nManifestType: version\n{tail}"
     )
@@ -205,6 +205,7 @@ def winget(version: str, sums_path: str, out: str) -> None:
         f"PublisherUrl: https://tokencontroller.com\nPackageName: tc\n"
         f"PackageUrl: {HOMEPAGE}\nLicense: MIT\n"
         f"LicenseUrl: {REPOSITORY}/blob/main/apps/cli/LICENSE\n"
+        f"PrivacyUrl: https://tokencontroller.com/privacy\n"
         f"ShortDescription: {yaml_string(SUMMARY)}\nMoniker: tc\n"
         f"Tags:\n  - ai-agents\n  - cost-accounting\n  - tokens\n"
         f"ManifestType: defaultLocale\n{tail}"
