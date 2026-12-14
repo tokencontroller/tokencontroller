@@ -42,7 +42,7 @@ jobs:
           # wingetcreate stops with "The forked repository could not be synced"
           # when the fork of microsoft/winget-pkgs is behind. Sync it first.
           if [ -z "$GH_TOKEN" ]; then exit 0; fi
-          login="$(gh api user --jq .login)"
+          login="$(gh api user --jq .login)" || { echo "Could not read the token account, fork not synced."; exit 0; }
           gh api -X POST "repos/$login/winget-pkgs/merge-upstream" -f branch=master || echo "Fork not synced, wingetcreate will say why."
       - name: Submit it to winget
         env:
