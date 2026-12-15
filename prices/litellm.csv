@@ -876,6 +876,10 @@ aws_bedrock,global.openai.gpt-6.2-sol,cache_read,0.1,2025-01-01
 aws_bedrock,global.openai.gpt-6.2-sol,cache_write,2.5,2025-01-01
 aws_bedrock,global.openai.gpt-6.2-sol,input,2,2025-01-01
 aws_bedrock,global.openai.gpt-6.2-sol,output,10,2025-01-01
+aws_bedrock,global.openai.gpt-6.3-astra,cache_read,0.4,2025-01-01
+aws_bedrock,global.openai.gpt-6.3-astra,cache_write,10,2025-01-01
+aws_bedrock,global.openai.gpt-6.3-astra,input,8,2025-01-01
+aws_bedrock,global.openai.gpt-6.3-astra,output,40,2025-01-01
 aws_bedrock,global.openai.gpt-daybreak-blue-5.6-sol,cache_read,0.4,2025-01-01
 aws_bedrock,global.openai.gpt-daybreak-blue-5.6-sol,cache_write,5,2025-01-01
 aws_bedrock,global.openai.gpt-daybreak-blue-5.6-sol,input,4,2025-01-01
@@ -900,6 +904,10 @@ aws_bedrock,global.zai.glm-5.3,cache_read,0.312,2025-01-01
 aws_bedrock,global.zai.glm-5.3,cache_write,2.1,2025-01-01
 aws_bedrock,global.zai.glm-5.3,input,1.68,2025-01-01
 aws_bedrock,global.zai.glm-5.3,output,5.28,2025-01-01
+aws_bedrock,global.zai.glm-5.4,cache_read,0.26,2025-01-01
+aws_bedrock,global.zai.glm-5.4,cache_write,1.75,2025-01-01
+aws_bedrock,global.zai.glm-5.4,input,1.4,2025-01-01
+aws_bedrock,global.zai.glm-5.4,output,4.4,2025-01-01
 aws_bedrock,google.gemma-3-12b-it,cache_write,0.09,2025-01-01
 aws_bedrock,google.gemma-3-12b-it,input,0.09,2025-01-01
 aws_bedrock,google.gemma-3-12b-it,output,0.29,2025-01-01
@@ -1550,6 +1558,10 @@ aws_bedrock,us.openai.gpt-6.2-sol,cache_read,0.11,2025-01-01
 aws_bedrock,us.openai.gpt-6.2-sol,cache_write,2.75,2025-01-01
 aws_bedrock,us.openai.gpt-6.2-sol,input,2.2,2025-01-01
 aws_bedrock,us.openai.gpt-6.2-sol,output,11,2025-01-01
+aws_bedrock,us.openai.gpt-6.3-astra,cache_read,0.44,2025-01-01
+aws_bedrock,us.openai.gpt-6.3-astra,cache_write,11,2025-01-01
+aws_bedrock,us.openai.gpt-6.3-astra,input,8.8,2025-01-01
+aws_bedrock,us.openai.gpt-6.3-astra,output,44,2025-01-01
 aws_bedrock,us.openai.gpt-daybreak-blue-5.6-sol,cache_read,0.44,2025-01-01
 aws_bedrock,us.openai.gpt-daybreak-blue-5.6-sol,cache_write,5.5,2025-01-01
 aws_bedrock,us.openai.gpt-daybreak-blue-5.6-sol,input,4.4,2025-01-01
@@ -1580,6 +1592,10 @@ aws_bedrock,us.zai.glm-5.3,cache_read,0.3432,2025-01-01
 aws_bedrock,us.zai.glm-5.3,cache_write,2.31,2025-01-01
 aws_bedrock,us.zai.glm-5.3,input,1.848,2025-01-01
 aws_bedrock,us.zai.glm-5.3,output,5.808,2025-01-01
+aws_bedrock,us.zai.glm-5.4,cache_read,0.286,2025-01-01
+aws_bedrock,us.zai.glm-5.4,cache_write,1.925,2025-01-01
+aws_bedrock,us.zai.glm-5.4,input,1.54,2025-01-01
+aws_bedrock,us.zai.glm-5.4,output,4.84,2025-01-01
 aws_bedrock,writer.palmyra-vision-7b,cache_write,0.15,2025-01-01
 aws_bedrock,writer.palmyra-vision-7b,input,0.15,2025-01-01
 aws_bedrock,writer.palmyra-vision-7b,output,0.6,2025-01-01
@@ -3597,6 +3613,11 @@ openai,gpt-6.2-sol-healthcare,cache_write,2.5,2025-01-01
 openai,gpt-6.2-sol-healthcare,input,2,2025-01-01
 openai,gpt-6.2-sol-healthcare,output,10,2025-01-01
 openai,gpt-6.2-sol-healthcare,web_search,10000,2025-01-01
+openai,gpt-6.3-astra,cache_read,0.4,2025-01-01
+openai,gpt-6.3-astra,cache_write,10,2025-01-01
+openai,gpt-6.3-astra,input,8,2025-01-01
+openai,gpt-6.3-astra,output,40,2025-01-01
+openai,gpt-6.3-astra,web_search,10000,2025-01-01
 openai,gpt-audio,cache_write,2.5,2025-01-01
 openai,gpt-audio,input,2.5,2025-01-01
 openai,gpt-audio,output,10,2025-01-01
