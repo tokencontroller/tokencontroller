@@ -415,6 +415,13 @@ impl Setup {
         };
         let rate =
             crate::bills::rates::between(&state.db, fold.currency(), currency, window.to).await?;
+        // A CSV file has no place for the note, so a download without the
+        // rate is refused rather than given in another currency unsaid.
+        if crate::reports::csv::wants_csv(query.format.as_deref())
+            && let Err(error) = &rate
+        {
+            return Err(ApiError::Conflict(error.to_string()));
+        }
         let (currency, rate, missing_rate) = currency_and_rate(fold.currency(), currency, rate);
         let share = match query.view.as_deref().map(str::trim) {
             None | Some("" | "money") => false,
