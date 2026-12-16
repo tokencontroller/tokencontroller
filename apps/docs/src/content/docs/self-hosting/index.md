@@ -15,6 +15,10 @@ Self-hosted Token Controller is the same product as the hosted Team plan, from t
 
 ## Getting started {#steps}
 
+:::caution[The 1.0 image is older than these pages]
+The `:1.0` image was built before the data model these pages describe, and its screens and commands differ. The hosted service runs `:main`. Until a new 1.0 image is published, expect differences, and set up email before the first sign-up: the first person signs in by email link only.
+:::
+
 <ol class="steps">
   <li><b>Start Postgres and the service.</b><p>See <a href="#docker">Docker</a> below.</p></li>
   <li><b>Set your public URL, email and price table.</b><p>The price table is built in; add your own prices if you have them. See <a href="/self-hosting/configuration">Configuration</a>.</p></li>
