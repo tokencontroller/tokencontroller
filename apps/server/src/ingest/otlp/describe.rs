@@ -70,8 +70,11 @@ fn message_json(message: &TelemetryMessage) -> Value {
             "cache_read": message.tokens.get(&tokencontroller_core::TokenKind::CACHE_READ),
         },
         "reported_cost": message.reported_cost,
-        "person_email": message.person_email,
-        "person_account_id": message.person_account_id,
+        "person_ids": message
+            .person_ids
+            .iter()
+            .map(|id| json!({ "attribute": id.attribute, "value": id.value }))
+            .collect::<Vec<_>>(),
         "provider": message.provider,
         "repository": message.repository,
         "attributes": message.attributes,

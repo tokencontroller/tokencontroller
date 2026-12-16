@@ -54,6 +54,10 @@ pub struct MemberView {
     /// `{"team": "web"}` or `{"client": "acme"}`.
     #[schema(value_type = Vec<TagsSchema>)]
     pub filters: Vec<BTreeMap<String, String>>,
+    /// Other emails and account ids their agents may report, such as a
+    /// claude.ai login. Telemetry that names any of them, ignoring case, is
+    /// theirs. Lowercased, in alphabetical order.
+    pub other_ids: Vec<String>,
     pub status: MemberStatus,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -108,6 +112,10 @@ pub struct MemberChange {
     #[serde(default)]
     #[schema(value_type = Option<Vec<TagsSchema>>)]
     pub filters: Option<Vec<BTreeMap<String, String>>>,
+    /// Other emails and account ids their agents may report, at most 20.
+    /// Replaces the earlier ones; an empty list removes them. Each may name
+    /// only this member.
+    pub other_ids: Option<Vec<String>>,
 }
 
 /// What an invite link shows before sign-in.
@@ -140,6 +148,7 @@ pub(super) async fn list(
     let log = Log::load(state, organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let today = tokencontroller_core::price::date_of(OffsetDateTime::now_utc());
+    let mut other_ids = super::other_ids::of_members(&state.db, organization_id).await?;
     rows.into_iter()
         .map(|row| {
             let status = match (row.removed_at, row.joined_at) {
@@ -156,6 +165,7 @@ pub(super) async fn list(
                     .map(json::tags_map)
                     .collect(),
                 role: grants::role_of(&log, row.id),
+                other_ids: other_ids.remove(&row.id).unwrap_or_default(),
                 email: row.email,
                 name: row.name,
                 status,
@@ -527,8 +537,8 @@ async fn send_invite(
     Ok(())
 }
 
-/// Change a member's name, email, role or filters. A new role or new
-/// filters replace the grants the old ones gave. Org managers only.
+/// Change a member's name, email, role, filters or other ids. A new role or
+/// new filters replace the grants the old ones gave. Org managers only.
 #[utoipa::path(
     patch,
     path = "/members/{id}",
@@ -537,7 +547,7 @@ async fn send_invite(
     request_body = MemberChange,
     responses(
         (status = OK, body = MemberView),
-        (status = CONFLICT, description = "The organization would have no org manager", body = crate::error::ErrorBody),
+        (status = CONFLICT, description = "The organization would have no org manager, or an other id already names another member", body = crate::error::ErrorBody),
         (status = NOT_FOUND, body = crate::error::ErrorBody),
     ),
 )]
@@ -587,7 +597,15 @@ pub(super) async fn update_member(
         None if regrant => Some(Vec::new()),
         None => None,
     };
+    let other_ids = change
+        .other_ids
+        .as_deref()
+        .map(|ids| super::other_ids::clean(ids, email.as_deref().unwrap_or(&current.email)))
+        .transpose()?;
     let mut tx = state.db.begin().await?;
+    if let Some(ids) = &other_ids {
+        super::other_ids::set(&mut tx, member.organization_id, id, ids).await?;
+    }
     sqlx::query!(
         r#"UPDATE people SET
              name = coalesce($3, name),

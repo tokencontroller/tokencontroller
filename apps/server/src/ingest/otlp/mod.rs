@@ -21,7 +21,9 @@ mod wire;
 mod tests;
 
 pub use describe::describe;
-pub use extract::{Extracted, extract_from_logs, extract_from_metrics, extract_from_traces};
+pub use extract::{
+    Extracted, PERSON_ATTRIBUTES, extract_from_logs, extract_from_metrics, extract_from_traces,
+};
 pub use privacy::{
     PROMPT_TEXT_ATTRIBUTES, PROMPT_TEXT_EVENTS, is_content_text_name, strip_logs, strip_metrics,
     strip_traces,

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT person_id, other_id FROM person_other_ids\n           WHERE organization_id = $1\n           ORDER BY other_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "person_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "person_other_ids",
+            "name": "person_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "other_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "person_other_ids",
+            "name": "other_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "92f87489f571712f757181f4bc73d1cbf1af3a542d9c00e9d5df9c22410722a6"
+}

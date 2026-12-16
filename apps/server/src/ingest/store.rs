@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::entry::CheckedTokenEntry;
-use super::model::{TelemetryActivity, TelemetryMessage};
+use super::model::{PersonId, TelemetryActivity, TelemetryMessage};
 use super::quota;
 use crate::AppState;
 use crate::error::ApiError;
@@ -465,8 +465,11 @@ pub async fn store_received_entries(
         .collect())
 }
 
-/// The attributes of a telemetry message that are names on the
-/// organization's lists, as tags.
+/// The attributes of a telemetry message that are tag names of the
+/// organization, as tags: the sender's own assignment (ADR 0028). An
+/// attribute name such as `team` is never taken: a person's attributes
+/// come only from what the organization recorded for them, so nobody picks
+/// their own team by sending one. It stays a signal.
 async fn telemetry_tags(
     db: &sqlx::PgPool,
     organization_id: Uuid,
@@ -474,7 +477,7 @@ async fn telemetry_tags(
 ) -> Result<Tags, ApiError> {
     let mut tags = Tags::new();
     for (name, value) in &message.attributes {
-        if tags::kind_of(db, organization_id, name).await?.is_some()
+        if tags::kind_of(db, organization_id, name).await? == Some(tags::Kind::Tag)
             && let (Ok(name), Ok(value)) = (
                 tokencontroller_core::TagName::new(name),
                 TagValue::new(value),
@@ -490,13 +493,13 @@ async fn telemetry_tags(
 /// on the record as a resource signal.
 fn telemetry_record(
     message: &TelemetryMessage,
-    person: TagValue,
+    person: &Person,
     tags: Tags,
     received: Option<&str>,
 ) -> Result<Message, ApiError> {
     let mut signals = tokencontroller_core::Signals {
         repository: message.repository.clone(),
-        resource: message.attributes.clone(),
+        resource: person.with_ids(&message.attributes, &message.person_ids),
         ..Default::default()
     };
     without_content_text(&mut signals);
@@ -505,7 +508,7 @@ fn telemetry_record(
             .map_err(|error| ApiError::BadRequest(error.to_string()))?,
         message_id: MessageId::new(&message.message_id)
             .map_err(|error| ApiError::BadRequest(error.to_string()))?,
-        person,
+        person: person.value.clone(),
         model: message.provider.as_deref().map_or_else(
             || ModelRef::unreported(&message.model),
             |provider| ModelRef::new(provider, &message.model),
@@ -527,11 +530,11 @@ fn telemetry_record(
 /// received record read again, adds it once.
 fn telemetry_activity(
     activity: &TelemetryActivity,
-    person: TagValue,
+    person: &Person,
     received: Option<&str>,
 ) -> Result<(String, Activity), ApiError> {
     let mut signals = tokencontroller_core::Signals {
-        resource: activity.attributes.clone(),
+        resource: person.with_ids(&activity.attributes, &activity.person_ids),
         ..Default::default()
     };
     without_content_text(&mut signals);
@@ -547,7 +550,7 @@ fn telemetry_activity(
         activity.kind.clone(),
         activity.session_id.clone().unwrap_or_default(),
         activity.occurred_at.unix_timestamp_nanos().to_string(),
-        person.to_string(),
+        person.value.to_string(),
         serde_json::to_string(&activity.attributes).unwrap_or_default(),
     ] {
         hasher.update(part.as_bytes());
@@ -560,13 +563,69 @@ fn telemetry_activity(
         Activity {
             kind: activity.kind.clone(),
             session_id,
-            person,
+            person: person.value.clone(),
             at: activity.occurred_at,
             agent_harness: activity.harness.name().to_owned(),
             signals,
             received: received.map(str::to_owned),
         },
     ))
+}
+
+/// The person of a telemetry message whose agent names no member: not the
+/// organization token's creator, who did not make the call. Reports show
+/// it as its own person, so cost per person stays honest. It is no email,
+/// so no member can have it.
+pub const NO_PERSON: &str = "no person";
+
+/// The member a record's agent names: the first of its person ids, in the
+/// order of `otlp::PERSON_ATTRIBUTES`, that is a member's email or one of
+/// their other ids, ignoring case. Returns the member's email.
+#[must_use]
+pub fn person_named<'p>(people: &'p BTreeMap<String, String>, ids: &[PersonId]) -> Option<&'p str> {
+    ids.iter()
+        .find_map(|id| people.get(&id.value.to_lowercase()))
+        .map(String::as_str)
+}
+
+/// Who a telemetry record belongs to, and whether a member was found.
+struct Person {
+    value: TagValue,
+    found: bool,
+}
+
+impl Person {
+    fn of(people: &BTreeMap<String, String>, ids: &[PersonId]) -> Result<Self, ApiError> {
+        Ok(match person_named(people, ids) {
+            Some(email) => Self {
+                value: events::person(email)?,
+                found: true,
+            },
+            None => Self {
+                value: events::person(NO_PERSON)?,
+                found: false,
+            },
+        })
+    }
+
+    /// The record's signals. A record that named no member keeps the ids
+    /// its agent sent as signals, so an org manager can see whom to add
+    /// them to; a member's record does not repeat them.
+    fn with_ids(
+        &self,
+        attributes: &BTreeMap<String, String>,
+        ids: &[PersonId],
+    ) -> BTreeMap<String, String> {
+        let mut signals = attributes.clone();
+        if !self.found {
+            for id in ids {
+                signals
+                    .entry(id.attribute.clone())
+                    .or_insert_with(|| id.value.clone());
+            }
+        }
+        signals
+    }
 }
 
 /// What a telemetry batch did.
@@ -592,8 +651,9 @@ pub struct Telemetry {
 
 /// Stores the model calls of a telemetry batch as message events. A call
 /// already on record, under the same session and message id, is counted
-/// once and left as it is. The person is the member the harness names by
-/// email, else the organization token's creator.
+/// once and left as it is. The person is the member the harness names (see
+/// [`person_named`]), else [`NO_PERSON`]: never the organization token's
+/// creator, who did not make the call.
 ///
 /// # Errors
 ///
@@ -603,13 +663,11 @@ pub struct Telemetry {
 pub async fn store_telemetry(
     state: &AppState,
     organization_id: Uuid,
-    fallback: &TagValue,
     messages: Vec<TelemetryMessage>,
 ) -> Result<TelemetryOutcome, ApiError> {
     store_received_telemetry(
         state,
         organization_id,
-        fallback,
         Telemetry {
             messages,
             ..Telemetry::default()
@@ -628,7 +686,6 @@ pub async fn store_telemetry(
 pub async fn store_received_telemetry(
     state: &AppState,
     organization_id: Uuid,
-    fallback: &TagValue,
     telemetry: Telemetry,
 ) -> Result<TelemetryOutcome, ApiError> {
     let Telemetry {
@@ -641,24 +698,10 @@ pub async fn store_received_telemetry(
     let limit = quota::limit_unless(state, organization_id, reread).await?;
     quota::check(state, organization_id, limit.as_ref(), 0).await?;
     let log = Log::load(state, organization_id).await?;
-    let members: BTreeSet<String> = sqlx::query_scalar!(
-        "SELECT email FROM people WHERE organization_id = $1",
-        organization_id
-    )
-    .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .collect();
+    let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
     let now = OffsetDateTime::now_utc();
     let mut outcome = TelemetryOutcome::default();
     let mut new_events = Vec::new();
-    let person_of = |email: Option<&str>| match email
-        .map(str::to_lowercase)
-        .filter(|email| members.contains(email))
-    {
-        Some(email) => events::person(&email),
-        None => Ok(fallback.clone()),
-    };
     let mut rows = Vec::new();
     let mut known_by_session: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let empty = BTreeMap::new();
@@ -676,9 +719,9 @@ pub async fn store_received_telemetry(
             outcome.known_messages = outcome.known_messages.saturating_add(1);
             continue;
         }
-        let person = person_of(message.person_email.as_deref())?;
+        let person = Person::of(&people, &message.person_ids)?;
         let tags = telemetry_tags(&state.db, organization_id, &message).await?;
-        let record = telemetry_record(&message, person, tags, received)?;
+        let record = telemetry_record(&message, &person, tags, received)?;
         let event = Event::new(
             &events::new_id(prefix::MESSAGE),
             now.saturating_add(time::Duration::microseconds(
@@ -697,8 +740,8 @@ pub async fn store_received_telemetry(
     }
     let mut activity_ids = BTreeSet::new();
     for activity in &activities {
-        let person = person_of(activity.person_email.as_deref())?;
-        let (id, record) = telemetry_activity(activity, person, received)?;
+        let person = Person::of(&people, &activity.person_ids)?;
+        let (id, record) = telemetry_activity(activity, &person, received)?;
         if log.find(&id).is_some() || !activity_ids.insert(id.clone()) {
             continue;
         }

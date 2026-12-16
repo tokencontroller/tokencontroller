@@ -1117,6 +1117,83 @@ async fn an_org_manager_changes_a_members_email(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_org_manager_adds_the_other_ids_a_members_agents_report(pool: PgPool) {
+    let app = app(&pool);
+    let (_, org_manager) = organization(&pool, "Kestrel Digital", "n.varga@kestrel.example")
+        .await
+        .unwrap();
+    let invited = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        Auth::Cookie(&org_manager),
+        Some(json!({"email": "m.ortner@kestrel.example", "name": "Mara Ortner"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_eq!(invited.json["member"]["other_ids"], json!([]));
+    let mara = format!(
+        "/api/v1/members/{}",
+        invited.json["member"]["id"].as_str().unwrap()
+    );
+    let change = |ids: Value| {
+        send(
+            &app,
+            Method::PATCH,
+            &mara,
+            Auth::Cookie(&org_manager),
+            Some(json!({ "other_ids": ids })),
+        )
+    };
+
+    // Her claude.ai login and the account id her agent reports, as typed.
+    let added = change(json!([
+        " Mara.Home@Example.com ",
+        "ACCOUNT-7f3a",
+        "mara.home@example.com"
+    ]))
+    .await
+    .unwrap();
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text);
+    assert_eq!(
+        added.json["other_ids"],
+        json!(["account-7f3a", "mara.home@example.com"])
+    );
+    assert_eq!(added.json["email"], "m.ortner@kestrel.example");
+
+    // Another member's email names that member, never her.
+    let taken = change(json!(["n.varga@kestrel.example"])).await.unwrap();
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.text);
+    let spaced = change(json!(["mara home"])).await.unwrap();
+    assert_eq!(spaced.status, StatusCode::BAD_REQUEST);
+
+    let members = send(
+        &app,
+        Method::GET,
+        "/api/v1/members",
+        Auth::Cookie(&org_manager),
+        None,
+    )
+    .await
+    .unwrap();
+    let listed: Vec<&Value> = members
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|member| member["email"] == "m.ortner@kestrel.example")
+        .collect();
+    assert_eq!(
+        listed[0]["other_ids"],
+        json!(["account-7f3a", "mara.home@example.com"])
+    );
+
+    let cleared = change(json!([])).await.unwrap();
+    assert_eq!(cleared.json["other_ids"], json!([]));
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn the_last_org_manager_stays(pool: PgPool) {
     let app = app(&pool);
     let (organization_id, org_manager) =

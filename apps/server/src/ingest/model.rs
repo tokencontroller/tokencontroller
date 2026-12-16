@@ -48,6 +48,26 @@ impl TelemetryHarness {
     }
 }
 
+/// One way an agent named the person behind a record: the attribute and
+/// its value, such as `user.email` and `mara@kestrel.example`. The person
+/// of a message is the member whose email or other address is the first
+/// of these values, ignoring case (`ingest::store`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonId {
+    pub attribute: String,
+    pub value: String,
+}
+
+impl PersonId {
+    #[must_use]
+    pub fn new(attribute: &str, value: &str) -> Self {
+        Self {
+            attribute: attribute.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+}
+
 /// One model call seen through telemetry, before it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelemetryMessage {
@@ -65,10 +85,10 @@ pub struct TelemetryMessage {
     pub tokens: TokenCounts,
     /// The cost the agent harness reported for this call, if any.
     pub reported_cost: Option<Money>,
-    /// Who made the call: the email address the harness reports, if any.
-    pub person_email: Option<String>,
-    /// The harness's own account or user ID, if any.
-    pub person_account_id: Option<String>,
+    /// Who made the call, as the harness names them: every identity
+    /// attribute it sent, in the order the person is looked up (see
+    /// [`PersonId`]).
+    pub person_ids: Vec<PersonId>,
     /// The repository, such as `github.com/acme/storefront`, if reported.
     pub repository: Option<String>,
     /// Resource and event attributes, by name, that may become tags. Only
@@ -85,8 +105,9 @@ pub struct TelemetryActivity {
     pub kind: String,
     pub session_id: Option<String>,
     pub occurred_at: OffsetDateTime,
-    /// Who it was: the email address the harness reports, if any.
-    pub person_email: Option<String>,
+    /// Who it was, as the harness names them, in the order the person is
+    /// looked up.
+    pub person_ids: Vec<PersonId>,
     /// Everything else, by name, as text. Never content text.
     pub attributes: std::collections::BTreeMap<String, String>,
 }

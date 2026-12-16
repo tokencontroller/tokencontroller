@@ -17,18 +17,26 @@ use super::harness::{self, Endpoint};
 use super::privacy::{body_carries_prompt_text, carries_prompt_text, without_prompt_text};
 use tokencontroller_core::TokenKind;
 
-use crate::ingest::model::{TelemetryActivity, TelemetryHarness, TelemetryMessage, TokenCounts};
+use crate::ingest::model::{
+    PersonId, TelemetryActivity, TelemetryHarness, TelemetryMessage, TokenCounts,
+};
 
-/// Where the person who made a call is named, in order.
-const EMAIL_ATTRIBUTES: &[&str] = &["user.email", "cursor.user.email"];
-
-/// Where the account of the person who made a call is named, in order.
-const ACCOUNT_ATTRIBUTES: &[&str] = &[
-    "user.account_uuid",
-    "cursor.user.account_id",
-    "user.id",
+/// Where an agent names the person who made a call, in the order the
+/// person is looked up (docs: Collect > Telemetry push, "Who a message
+/// belongs to"): the email an agent reports for a sign-in, or an admin sets
+/// through `OTEL_RESOURCE_ATTRIBUTES`; `enduser.id`, which Anthropic asks
+/// cloud routes to set; Cursor's email; then the account and install ids
+/// agents send, which match a member only through an address an org
+/// manager added for them.
+pub const PERSON_ATTRIBUTES: &[&str] = &[
+    "user.email",
     "enduser.id",
+    "cursor.user.email",
+    "user.account_uuid",
+    "user.account_id",
+    "cursor.user.account_id",
     "enduser.pseudo.id",
+    "user.id",
 ];
 
 /// Where the repository is named, in order: the OpenTelemetry VCS
@@ -195,9 +203,7 @@ fn counter(
     let occurred_at = unix_nanos(point.time_unix_nano)?;
     let mut fields = Fields::new(resource, &point.attributes);
     let session_id = fields.take_text(SESSION_ATTRIBUTES);
-    let person_email = fields
-        .take_text(EMAIL_ATTRIBUTES)
-        .map(|email| email.to_lowercase());
+    let person_ids = take_person_ids(&mut fields);
     let mut attributes = fields.into_attributes();
     attributes.insert("value".to_owned(), value);
     Some(TelemetryActivity {
@@ -205,7 +211,7 @@ fn counter(
         kind: name.to_owned(),
         session_id,
         occurred_at,
-        person_email,
+        person_ids,
         attributes,
     })
 }
@@ -272,10 +278,7 @@ impl Extracted {
             })
             .max_by_key(|message| message.occurred_at);
         let call = side_call.or(asking_call);
-        let mut attributes = activity.attributes.clone();
-        let person_account_id = ACCOUNT_ATTRIBUTES
-            .iter()
-            .find_map(|key| attributes.remove(*key));
+        let attributes = activity.attributes.clone();
         Some(TelemetryMessage {
             harness: activity.harness,
             provider: call.and_then(|call| call.provider.clone()).or_else(|| {
@@ -289,8 +292,7 @@ impl Extracted {
             occurred_at: activity.occurred_at,
             tokens: TokenCounts::new().with(TokenKind::WEB_SEARCH, 1),
             reported_cost: None,
-            person_email: activity.person_email.clone(),
-            person_account_id,
+            person_ids: activity.person_ids.clone(),
             repository: call.and_then(|call| call.repository.clone()),
             attributes,
         })
@@ -465,16 +467,14 @@ impl<'a> Record<'a> {
         let session_id = fields
             .take_text(SESSION_ATTRIBUTES)
             .or_else(|| trace_id(self.trace_id));
-        let person_email = fields
-            .take_text(EMAIL_ATTRIBUTES)
-            .map(|email| email.to_lowercase());
+        let person_ids = take_person_ids(&mut fields);
         fields.discard(ROUTING_ATTRIBUTES);
         Some(TelemetryActivity {
             harness,
             kind: kind.to_owned(),
             session_id,
             occurred_at,
-            person_email,
+            person_ids,
             attributes: fields.into_attributes(),
         })
     }
@@ -493,10 +493,7 @@ impl<'a> Record<'a> {
         let message_id = call.message_id.unwrap_or_else(|| {
             synthetic_message_id(&session_id, occurred_at, &call.model, &call.tokens)
         });
-        let person_email = fields
-            .take_text(EMAIL_ATTRIBUTES)
-            .map(|email| email.to_lowercase());
-        let person_account_id = fields.take_text(ACCOUNT_ATTRIBUTES);
+        let person_ids = take_person_ids(&mut fields);
         let repository = take_repository(&mut fields);
         let provider = PROVIDER_ATTRIBUTES
             .iter()
@@ -511,8 +508,7 @@ impl<'a> Record<'a> {
             occurred_at,
             tokens: call.tokens,
             reported_cost: call.reported_cost,
-            person_email,
-            person_account_id,
+            person_ids,
             repository,
             attributes: fields.into_attributes(),
         })
@@ -603,6 +599,20 @@ fn synthetic_message_id(
     let digest = hasher.finalize();
     let short: Vec<u8> = digest.iter().copied().take(16).collect();
     format!("otel:{}", hex::encode(short))
+}
+
+/// Every attribute that names the person, taken, in the order of
+/// [`PERSON_ATTRIBUTES`], with spaces at either end removed. Empty values
+/// name nobody.
+fn take_person_ids(fields: &mut Fields<'_>) -> Vec<PersonId> {
+    PERSON_ATTRIBUTES
+        .iter()
+        .filter_map(|key| {
+            let value = fields.take_text(&[key])?;
+            let value = value.trim();
+            (!value.is_empty()).then(|| PersonId::new(key, value))
+        })
+        .collect()
 }
 
 /// The first repository attribute that reads as one, taken.

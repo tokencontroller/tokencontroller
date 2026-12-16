@@ -438,7 +438,6 @@ async fn receive(
         store::store_received_telemetry(
             state,
             caller.organization_id,
-            &person,
             Telemetry {
                 messages: extracted.messages,
                 activities: extracted.activities,

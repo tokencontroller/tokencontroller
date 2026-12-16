@@ -409,7 +409,7 @@ pub async fn reread(state: &AppState, organization_id: Uuid) -> Result<Reread, A
     .fetch_one(&state.db)
     .await?;
     let records = sqlx::query!(
-        "SELECT id, endpoint, content_type, body, received_by FROM received_records
+        "SELECT id, endpoint, content_type, body FROM received_records
          WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
         organization_id,
     )
@@ -429,17 +429,9 @@ pub async fn reread(state: &AppState, organization_id: Uuid) -> Result<Reread, A
         };
         // A record the reader cannot decode stays stored as it is.
         let Ok(extracted) = read else { continue };
-        let Some(fallback) = record
-            .received_by
-            .as_deref()
-            .and_then(|email| tokencontroller_core::TagValue::new(email).ok())
-        else {
-            continue;
-        };
         let outcome = store::store_received_telemetry(
             state,
             organization_id,
-            &fallback,
             Telemetry {
                 messages: extracted.messages,
                 activities: extracted.activities,

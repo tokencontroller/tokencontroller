@@ -393,9 +393,9 @@ impl State {
     /// Matches each message whose id a usage endpoint built to a message of
     /// another source for the same call: same person, same model, the same
     /// counts however finely the cache writes are told, and times within
-    /// [`MATCH_WINDOW`]. It looks inside the message's own session first;
-    /// only a session with no other source's messages looks at the same
-    /// person's other sessions, which the time window keeps to those that
+    /// [`MATCH_WINDOW`]. It looks inside the message's own session first,
+    /// whatever person each source names there; only a session with no
+    /// other source's messages looks at the same person's other sessions, which the time window keeps to those that
     /// overlap it. Session totals are never
     /// used. Each message is matched once, the closest in time first. A
     /// built message with no match keeps counting: it may be a call only
@@ -424,9 +424,14 @@ impl State {
             let best = others
                 .iter()
                 .filter(|other| {
-                    other.person == built.person
-                        && (!own_session || other.session_id == built.session_id)
-                        && other.model.model == built.model.model
+                    // One session is one person's, whoever each source
+                    // names: telemetry may name nobody it knows. Across
+                    // sessions only the same person's are looked at.
+                    (if own_session {
+                        other.session_id == built.session_id
+                    } else {
+                        other.person == built.person
+                    }) && other.model.model == built.model.model
                         && match (&other.model.provider, &built.model.provider) {
                             (Some(a), Some(b)) => a == b,
                             _ => true,
@@ -2965,6 +2970,31 @@ mod tests {
             matched_of(&[elsewhere, lonely]),
             [("tel/otel:g".to_owned(), "c2/turn-1".to_owned())]
         );
+    }
+
+    #[test]
+    fn a_built_id_matches_in_its_session_whoever_each_source_names() {
+        let at = datetime!(2026-03-10 09:00 UTC);
+        let later = |seconds| at.saturating_add(Duration::seconds(seconds));
+        let nobody = |event: Event| {
+            let Record::Message(mut message) = event.record else {
+                panic!("a message")
+            };
+            message.person = key("no person");
+            Event::new(event.id.as_str(), APRIL, Record::Message(message)).unwrap()
+        };
+        // Telemetry that named nobody, beside the session file of the
+        // same session: one call.
+        let file = call("c1", "turn-1", Some("openai"), at, 100);
+        let echo = nobody(call("c1", "otel:a", Some("openai"), later(4), 100));
+        assert_eq!(
+            matched_of(&[file, echo]),
+            [("c1/otel:a".to_owned(), "c1/turn-1".to_owned())]
+        );
+        // In another session it may be anyone's call: not matched.
+        let elsewhere = call("c2", "turn-1", Some("openai"), later(2), 100);
+        let lonely = nobody(call("tel", "otel:g", Some("openai"), later(4), 100));
+        assert!(matched_of(&[elsewhere, lonely]).is_empty());
     }
 
     fn contract_bill(provider: &str, contract: Option<&str>, from: Date, amount: &str) -> Bill {

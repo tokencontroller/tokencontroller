@@ -297,7 +297,7 @@ Every capability on the empty filter, plus adjust and moving the cutoff.
 _Avoid_: Controller, admin, owner
 
 **Person**:
-A human in the organization. Every message has one. A person carries attributes.
+A human in the organization. Every message has one; telemetry that names no member is on "no person". A person carries attributes, and may have other ids, such as a second email, that agents name them by.
 _Avoid_: User, seat
 
 **Organization**:

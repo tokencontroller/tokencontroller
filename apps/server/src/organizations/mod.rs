@@ -11,6 +11,7 @@
 mod audit;
 mod context;
 mod members;
+pub mod other_ids;
 mod provisioning;
 mod role;
 pub mod rules;

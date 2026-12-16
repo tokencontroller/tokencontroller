@@ -137,6 +137,7 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     role: "org_manager",
     attributes: {},
     filters: [],
+    other_ids: [],
     status: "invited",
     invited_at: now(),
     joined_at: null,
@@ -557,6 +558,7 @@ export const handlers = [
         role: body.role ?? "agent_manager",
         attributes: (body.attributes ?? {}),
         filters: [],
+        other_ids: [],
         status: "invited",
         invited_at: now(),
         joined_at: null,
@@ -572,13 +574,20 @@ export const handlers = [
     member(async ({ db, params, request }) => {
       const person = db.people.find((p) => p.id === params.id);
       if (!person) return error(404, "not_found", "No such member.");
-      const change = (await request.json()) as { name?: string | null; role?: Role | null; filters?: Tags[] | null };
+      const change = (await request.json()) as { name?: string | null; role?: Role | null; filters?: Tags[] | null; other_ids?: string[] | null };
       const managers = db.people.filter((p) => p.role === "org_manager" && p.status !== "removed");
       if (change.role && change.role !== "org_manager" && person.role === "org_manager" && managers.length === 1) return error(409, "conflict", "The last org manager cannot change role. Make someone else an org manager first.");
       if (change.role === "people_manager" && !(change.filters ?? person.filters).length) return error(400, "bad_request", "A people manager needs at least one filter, such as team: web or client: acme.");
       if (change.name) person.name = change.name;
       if (change.role) person.role = change.role;
       if (change.filters) person.filters = change.filters;
+      if (change.other_ids) {
+        const others = [...new Set(change.other_ids.map((id) => id.trim().toLowerCase()).filter((id) => id && id !== person.email))].sort();
+        if (others.some((id) => /\s/.test(id))) return error(400, "bad_request", "An other id has no spaces.");
+        const taken = others.find((id) => db.people.some((p) => p.id !== person.id && (p.email === id || p.other_ids.includes(id))));
+        if (taken) return error(409, "conflict", `${taken} already names another member.`);
+        person.other_ids = others;
+      }
       if (person.role !== "people_manager") person.filters = [];
       return HttpResponse.json(person);
     }, "org_manager"),

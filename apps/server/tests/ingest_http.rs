@@ -1005,6 +1005,94 @@ async fn a_reread_adds_what_an_older_reader_passed_over_once(pool: PgPool) {
     assert!(runs.iter().all(|run| run.2 && !run.0.is_empty()));
 }
 
+/// What an administrator does for agents that send no email: an org
+/// manager adds the address an agent reports as one of the member's other
+/// ids, and `OTEL_RESOURCE_ATTRIBUTES` may carry `user.email`. A `team` it
+/// carries too is ignored: a person's team is what the organization
+/// recorded for them.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn telemetry_lands_on_the_member_an_other_id_names_and_never_on_a_team_it_sends(
+    pool: PgPool,
+) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, _) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/attributes/team/values",
+        &kestrel.session,
+        Some(json!({"key": "web"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    let ana: Uuid = sqlx::query_scalar("SELECT id FROM people WHERE organization_id = $1")
+        .bind(kestrel.organization_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, member) = call(
+        &kestrel.app,
+        Method::PATCH,
+        &format!("/api/v1/members/{ana}"),
+        &kestrel.session,
+        Some(json!({"other_ids": ["ana@home.example"]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{member}");
+
+    let text = |key: &str, value: &str| json!({ "key": key, "value": { "stringValue": value } });
+    let mut export = gemini_export();
+    export["resourceLogs"][0]["resource"]["attributes"] = json!([
+        text("service.name", "gemini-cli"),
+        text("user.email", "Ana@Home.example"),
+        text("team", "web"),
+    ]);
+    let mut nobodys = gemini_export();
+    nobodys["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["attributes"][1] =
+        text("session.id", "another-session");
+    for body in [export, nobodys] {
+        let answer = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            serde_json::to_vec(&body).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer.status, StatusCode::OK);
+    }
+
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT payload->'message'->>'session_id', payload->'message'->>'person',
+                payload->'message'->'tags'->>'team', payload->'message'->'signals'->'resource'->>'team'
+         FROM events WHERE organization_id = $1 AND kind = 'message' ORDER BY 1",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                "another-session".to_owned(),
+                "no person".to_owned(),
+                None,
+                None
+            ),
+            (
+                "c0ffee00-1111-4222-8333-444455556666".to_owned(),
+                "ana.silva@acme.example".to_owned(),
+                None,
+                Some("web".to_owned()),
+            ),
+        ]
+    );
+}
+
 /// Posts a token entries body with the `Content-Type` given, or none.
 async fn post_entries(
     kestrel: &Kestrel,
