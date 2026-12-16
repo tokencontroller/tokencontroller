@@ -48,3 +48,15 @@ test("an org manager imports Claude Code's managed prices", async ({ page }) => 
   await expect(table.getByText("team: web").first()).toBeVisible();
   await expect(table.getByText("imported").first()).toBeVisible();
 });
+
+// Docs: Price table > Where the table comes from. The built-in rows show
+// without a search, and a provider narrows them.
+test("the built-in rows show, filtered by provider", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Price table");
+  const table = page.getByRole("table", { name: "Price table" });
+  await expect(table.getByText("openai/gpt-5").filter({ visible: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Provider" }).selectOption("anthropic");
+  await expect(table.getByText("openai/gpt-5")).toHaveCount(0);
+  await expect(table.getByText("anthropic/claude-sonnet-4-5").filter({ visible: true }).first()).toBeVisible();
+});

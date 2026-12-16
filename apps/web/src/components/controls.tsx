@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Filter } from "@/api/contract";
 import { MoneyText } from "@/components/ui/display";
 import { Field, Input } from "@/components/ui/form";
-import { filterFromText, filterToText, formatDateTime, lastMonth } from "@/lib/format";
+import { filterFromText, filterToText, formatDateTime, thisMonth } from "@/lib/format";
 import { fromDecimal } from "@/lib/money";
 import { today } from "@/lib/today";
 
@@ -20,7 +20,7 @@ export interface RangeState {
 }
 
 export function useRange(initial?: Partial<RangeState>): [RangeState, (next: RangeState) => void] {
-  const month = lastMonth(today());
+  const month = thisMonth(today());
   return useState<RangeState>({ from: initial?.from ?? month.from, to: initial?.to ?? month.to, asOf: initial?.asOf ?? "" });
 }
 

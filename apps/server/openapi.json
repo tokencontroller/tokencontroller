@@ -5742,6 +5742,13 @@
             "type": "string",
             "description": "The part of the total under metered contracts, paid per token."
           },
+          "missing_rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report is not in the currency asked for, because its\nexchange rate is not known yet: the amounts are in `currency`."
+          },
           "no_contract": {
             "type": "string",
             "description": "The part of the total with no contract yet."
@@ -5966,6 +5973,13 @@
           "from": {
             "type": "string",
             "format": "date"
+          },
+          "missing_rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report is not in the currency asked for, because its\nexchange rate is not known yet: the amounts are in `currency`."
           },
           "rows": {
             "type": "array",
@@ -6336,6 +6350,13 @@
           "from": {
             "type": "string",
             "format": "date"
+          },
+          "missing_rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report is not in the currency asked for, because its\nexchange rate is not known yet: the amounts are in `currency`."
           },
           "rows": {
             "type": "array",

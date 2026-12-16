@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { signIn } from "./helpers";
+import { showMarch, signIn } from "./helpers";
 
 // Pictures of every screen with the docs' worked month (March 2026 at
 // Kestrel Digital), for people who read the product rather than run it.
@@ -21,8 +21,9 @@ test.describe.configure({ mode: "default" });
 // Tall enough that a docs page's crop (the top 1,100 pixels) is all screen.
 test.use({ viewport: { width: 1360, height: 1100 } });
 
-// Every screen shows the worked month: the app's default range is last
-// month, so the browser lives on 10 April 2026, as the mock build does.
+// Every screen shows the worked month: the overview and reports open on this
+// month, so the browser lives on 10 April 2026, as the mock build does, and
+// the spec picks last month (March) on those screens.
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-04-10T10:00:00Z"));
   if (live) await page.route(/\/api\/v1\/(sessions|messages)(\?|$)/, withRange);
@@ -40,6 +41,12 @@ async function withRange(route: Route): Promise<void> {
   if (!url.searchParams.has("from")) url.searchParams.set("from", "2026-01-01");
   if (!url.searchParams.has("to")) url.searchParams.set("to", "2026-04-10");
   await route.continue({ url: url.toString() });
+}
+
+/** The overview's "Last month", or March in a report's range. */
+async function showWorkedMonth(page: Page, path: string): Promise<void> {
+  if (path === "/") await page.getByRole("button", { name: "Last month" }).click();
+  if (path === "/reports") await showMarch(page);
 }
 
 async function shot(page: Page, name: string, fullPage = true): Promise<void> {
@@ -102,6 +109,7 @@ for (const screen of screens) {
     await signIn(page, screen.who);
     await page.goto(screen.path);
     await page.getByRole("main").waitFor();
+    await showWorkedMonth(page, screen.path);
     await shot(page, screen.name);
   });
 }
@@ -127,6 +135,7 @@ test("31-split-a-session", async ({ page }) => {
 test("08-reports-by-person", async ({ page }) => {
   await signIn(page, "nadia");
   await page.goto("/reports");
+  await showMarch(page);
   await page.getByLabel("Group by").selectOption("person");
   await page.getByRole("table", { name: "Cost report" }).getByText("Mara Ortner").waitFor();
   await shot(page, "08-reports-by-person");
@@ -135,6 +144,7 @@ test("08-reports-by-person", async ({ page }) => {
 test("09-deviation-report", async ({ page }) => {
   await signIn(page, "nadia");
   await page.goto("/reports");
+  await showMarch(page);
   await page.getByLabel("Group by").selectOption("feature");
   await page.getByRole("tab", { name: "Deviation" }).click();
   await page.getByRole("table", { name: "Deviation report" }).waitFor();
@@ -169,8 +179,9 @@ test("21-add-a-bill-with-its-contract", async ({ page }) => {
   await page.goto("/bills");
   await page.getByRole("button", { name: "Add a bill" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Contract").selectOption({ label: "A new contract" });
-  await dialog.getByLabel("Contract key").fill("bedrock-api");
+  await dialog.getByLabel("Pay as you go").check();
+  await dialog.getByRole("combobox", { name: /^Provider/ }).selectOption("aws_bedrock");
+  await dialog.getByLabel("Name of the new contract").fill("Bedrock API");
   await shot(page, "21-add-a-bill-with-its-contract", false);
 });
 
@@ -246,4 +257,16 @@ test("29-review-list-which-contract", async ({ page }) => {
   await page.getByRole("button", { name: "Set", exact: true }).click();
   await expect(page.getByText("Which contract?")).toBeHidden();
   await shot(page, "30-review-list-contract-set");
+});
+
+test("32-first-steps", async ({ page }) => {
+  test.skip(live, "a new organization exists in the mock build only");
+  await page.goto("/sign-in");
+  await page.getByLabel("Work email").fill("founder@new-org.example");
+  await page.getByRole("button", { name: "Email me a link" }).click();
+  await page.getByRole("button", { name: "Open the sign-in link" }).click();
+  await page.getByRole("textbox", { name: "Organization" }).fill("Kestrel Digital");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await page.getByRole("list", { name: "First steps" }).waitFor();
+  await shot(page, "32-first-steps");
 });

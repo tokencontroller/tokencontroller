@@ -152,8 +152,13 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     sessions: [],
     splits: [],
     bills: [],
+    // A new organization has no contracts and no rows of its own yet; the managed price rows stay.
+    contracts: [],
+    contractAssignments: [],
+    prices: db.prices.filter((r) => r.source === "managed"),
     connections: [],
     priceConnections: [],
+    tagSources: [],
     estimates: [],
     accepted: {},
     shares: [],
@@ -350,7 +355,18 @@ function estimateView(db: Db, e: MockEstimate) {
 // Mirrors the core's reconcile (crates/core/src/state.rs, bill.rs): the
 // messages under the bill's contract in its range, and beside the check the
 // same provider's messages with no contract and the part from the fallback.
-function reconciliationOf(db: Db, b: Db["bills"][number]) {
+/**
+ * The reference rates the mock knows, in US dollars per unit, the same on
+ * every day. The service checks a bill in US dollars, so a bill in another
+ * currency has no check until its rate is known (bills/mod.rs `reconcile`).
+ */
+const usdPer: Record<string, number> = { USD: 1, EUR: 1.25, GBP: 1.35, CHF: 1.2 };
+
+function reconciliationOf(db: Db, original: Db["bills"][number]) {
+  const rate = usdPer[original.currency];
+  if (rate === undefined) return null;
+  const convert = (nanos: number) => Math.round(nanos * rate);
+  const b = { ...original, amount: convert(original.amount), fee: original.fee === null ? null : convert(original.fee), extra_usage: original.extra_usage === null ? null : convert(original.extra_usage) };
   const terms = db.contracts.find((c) => c.key === b.contract);
   const provider = terms?.provider ?? b.provider;
   const kind = terms?.kind ?? b.kind;
@@ -957,6 +973,7 @@ export const handlers = [
   http.post(`${API}/bills`, member(async ({ db, me, request }) => {
     const body = (await request.json()) as { provider: string; from: string; to: string; amount: string; currency: string; contract?: string | null; contract_kind?: string | null; fee?: string | null; extra_usage?: string | null };
     if (!body.provider.trim()) return error(400, "bad_request", "Give the provider.");
+    if (!/^[a-z0-9_]+$/.test(body.provider.trim())) return error(400, "bad_request", `${JSON.stringify(body.provider.trim())} is not a provider: use lower-case letters, digits and _, such as anthropic`);
     if (!/^\d+(\.\d+)?$/.test(body.amount)) return error(400, "bad_request", "The amount is a decimal number, such as 1000.00.");
     if (!(body.from <= body.to)) return error(400, "bad_request", "The first day is on or before the last.");
     for (const part of [body.fee, body.extra_usage]) if (part && !/^\d+(\.\d+)?$/.test(part)) return error(400, "bad_request", "Fee and extra usage are decimal numbers, such as 200.00.");
@@ -966,7 +983,8 @@ export const handlers = [
     if (kind === "metered" && (body.fee || body.extra_usage)) return error(400, "bad_request", "Only a flat contract's bill has a fee and extra usage.");
     const contract = billContract(db, provider, body.contract, kind);
     const fee = body.fee ? parseDec(body.fee) : null;
-    ensureContract(db, contract, provider, kind, fee);
+    // A contract a bill creates carries no fee of its own (core: contracts_of_records_and_bills).
+    ensureContract(db, contract, provider, kind, null);
     const bill: MockBill = { id: nextId(db, "bil"), provider, contract, kind, fee, extra_usage: body.extra_usage ? parseDec(body.extra_usage) : null, from: body.from, to: body.to, amount: parseDec(body.amount), currency: body.currency.toUpperCase(), source: "manual", final: true, recorded_at: now(), recorded_by: me.email };
     db.bills = db.bills.filter((b) => !(b.contract === bill.contract && b.from === bill.from && b.to === bill.to));
     db.bills.push(bill);
@@ -1002,7 +1020,7 @@ export const handlers = [
         stored.push(billView(db, current));
         continue;
       }
-      ensureContract(db, contract, b.provider, kind, b.fee);
+      ensureContract(db, contract, b.provider, kind, null);
       const bill: MockBill = { id: nextId(db, "bil"), provider: b.provider, contract, kind, fee: b.fee, extra_usage: b.extra_usage, from: b.from, to: b.to, amount: b.amount, currency: b.currency, source: "csv", final: true, recorded_at: now(), recorded_by: me.email };
       db.bills = db.bills.filter((x) => !same(x));
       db.bills.push(bill);
@@ -1030,7 +1048,10 @@ export const handlers = [
     return HttpResponse.json(c, { status: 202 });
   }, "org_manager")),
   http.get(`${API}/reconciliation`, member(({ db }) =>
-    HttpResponse.json(db.bills.map((b) => ({ bill_id: b.id, provider: b.provider, from: b.from, to: b.to, final: b.final, ...reconciliationOf(db, b) }))),
+    HttpResponse.json(db.bills.flatMap((b) => {
+      const figures = reconciliationOf(db, b);
+      return figures ? [{ bill_id: b.id, provider: b.provider, from: b.from, to: b.to, final: b.final, ...figures }] : [];
+    })),
   "org_manager")),
   http.get(`${API}/contracts`, member(({ db }) => HttpResponse.json(db.contracts.map(contractView)))),
   http.post(`${API}/contract-assignments`, member(async ({ db, me, request }) => {

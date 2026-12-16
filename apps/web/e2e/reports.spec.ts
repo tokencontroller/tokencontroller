@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { openFromMenu, signIn } from "./helpers";
+import { openFromMenu, showMarch, signIn } from "./helpers";
 
-// Docs: Reading reports; Deviation and forecast. March by project: Shop 800
+// Docs: Reading reports; Deviation and forecast. Reports open on this month.
+// March by project: Shop 800
 // and no project 150, adding up to 950; deviation of Shop −567.50.
 test("an org manager reads cost and deviation for March", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "Reports");
+  await showMarch(page);
   const cost = page.getByRole("table", { name: "Cost report" });
   await expect(cost.locator("tr").filter({ hasText: "shop" }).getByText("$800.00").filter({ visible: true })).toBeVisible();
   await expect(cost.locator("tr").filter({ hasText: "no project" }).getByText("$150.00").filter({ visible: true })).toBeVisible();
@@ -34,6 +36,7 @@ test("an org manager reads cost and deviation for March", async ({ page }) => {
 test("an agent manager sees only her own cost", async ({ page }) => {
   await signIn(page, "mara");
   await openFromMenu(page, "Reports");
+  await showMarch(page);
   await page.getByLabel("Group by").selectOption("feature");
   const cost = page.getByRole("table", { name: "Cost report" });
   await expect(cost.locator("tr").filter({ hasText: "KD-1" }).getByText("$580.00").filter({ visible: true })).toBeVisible();
