@@ -70,7 +70,15 @@ where
     Ok(nanos.and_then(|nanos| RateNumber::from_nanos(nanos).ok()))
 }
 
-/// The rate from `from` to `to` on `day`.
+/// The day whose rate stands for `day`: no rate exists yet for a day after
+/// today, so a range that ends later, such as this month, reads today's.
+#[must_use]
+pub fn rate_day(day: Date, today: Date) -> Date {
+    day.min(today)
+}
+
+/// The rate from `from` to `to` on `day`, or on today when `day` is still
+/// ahead.
 ///
 /// # Errors
 ///
@@ -85,6 +93,7 @@ pub async fn between(
     if from == to {
         return Ok(Ok(ExchangeRate::identity(from)));
     }
+    let day = rate_day(day, time::OffsetDateTime::now_utc().date());
     let missing = RateError::Missing { from, to, day };
     let Some(from_per_euro) = per_euro(db, from, day).await? else {
         return Ok(Err(missing));
@@ -299,6 +308,17 @@ mod tests {
         );
         assert_eq!(converter.convert(None, usd(100)).unwrap(), eur(90));
         assert_eq!(converter.rates().len(), 1);
+    }
+
+    #[test]
+    fn a_day_still_ahead_reads_todays_rate() {
+        let today = date!(2026 - 12 - 16);
+        assert_eq!(rate_day(date!(2026 - 12 - 31), today), today);
+        assert_eq!(rate_day(today, today), today);
+        assert_eq!(
+            rate_day(date!(2026 - 11 - 30), today),
+            date!(2026 - 11 - 30)
+        );
     }
 
     #[test]

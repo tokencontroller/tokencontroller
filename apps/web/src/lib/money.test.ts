@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatMoney, formatShare, fromDecimal, money, parseAmount, shareOf, sum, toDecimal, toMinorUnits } from "./money";
+import { formatMoney, formatShare, fromDecimal, money, parseAmount, shareOf, sum, toDecimal, toMinorUnits, toWireDecimal } from "./money";
 
 const usd = (nanos: bigint) => money(nanos, "USD");
 
@@ -43,5 +43,19 @@ describe("money", () => {
     expect(fromDecimal("-41.87", "EUR")).toEqual({ nanos: "-41870000000", currency: "EUR" });
     expect(formatMoney(fromDecimal("1500.00", "USD"))).toBe("$1,500.00");
     expect(() => fromDecimal("about 3", "USD")).toThrow();
+  });
+
+  test("a cost under a cent keeps two digits and never shows as zero", () => {
+    expect(toWireDecimal(usd(0n))).toBe("0.00");
+    expect(toWireDecimal(usd(4_000_000n))).toBe("0.004");
+    expect(toWireDecimal(usd(4_249_000n))).toBe("0.0042");
+    expect(toWireDecimal(usd(31_000n))).toBe("0.000031");
+    expect(toWireDecimal(usd(-3_000_000n))).toBe("-0.003");
+    expect(toWireDecimal(usd(4_999_900n))).toBe("0.005");
+    expect(toWireDecimal(usd(5_000_000n))).toBe("0.01");
+    expect(formatMoney(usd(4_000_000n))).toBe("$0.004");
+    expect(formatMoney(fromDecimal("0.0042", "USD"))).toBe("$0.0042");
+    expect(formatMoney(usd(0n))).toBe("$0.00");
+    expect(formatMoney(usd(-3_000_000n), { signed: true })).toBe("−$0.003");
   });
 });

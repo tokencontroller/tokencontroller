@@ -115,3 +115,11 @@ export function lastMonth(day: string): { from: string; to: string } {
   const last = new Date(Date.UTC(y, m - 1, 0));
   return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
 }
+
+/** The calendar month a day falls in, first to last day. */
+export function thisMonth(day: string): { from: string; to: string } {
+  const [y = 1970, m = 1] = day.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const last = new Date(Date.UTC(y, m, 0));
+  return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
+}

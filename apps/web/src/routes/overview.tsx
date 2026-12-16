@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "@/api/endpoints";
 import { Amount, AsOf } from "@/components/controls";
 import { Badge, LabelBadge } from "@/components/ui/badge";
@@ -8,21 +8,22 @@ import { buttonClass } from "@/components/ui/button";
 import { ErrorBox, Kpi, KpiRow, Loading, Note, PageHeader, Section, linkClass } from "@/components/ui/display";
 import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
-import { describeFilter, formatRange, lastMonth } from "@/lib/format";
+import { Segmented } from "@/components/ui/tabs";
+import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
 import { useMe } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 import { today } from "@/lib/today";
 
-// Docs: How it works. The cost of what you may view over the current bill's
-// range, as of now, with what of it ran on a plan; the checks of the bills
-// of that range; open deviations.
+// Docs: How it works. The cost of what you may view this month (or last), as
+// of now, with what of it ran on a plan; the checks of the bills of that
+// month; open deviations. A new organization first sees its first steps.
 export function OverviewPage(): ReactNode {
   const me = useMe();
   const orgManager = hasRole(me.person, "org_manager");
+  const [month, setMonth] = useState<"this" | "last">("this");
+  const range = month === "this" ? thisMonth(today()) : lastMonth(today());
   const reconciliation = useQuery({ queryKey: ["reconciliation"], queryFn: api.reconciliation, enabled: orgManager });
-  const latest = reconciliation.data?.toSorted((a, b) => b.to.localeCompare(a.to))[0];
-  const range = latest ? { from: latest.from, to: latest.to } : lastMonth(today());
-  const cost = useQuery({ queryKey: ["overview-cost", range], queryFn: () => api.cost({ ...range, by: "label" }), enabled: !orgManager || !reconciliation.isLoading });
+  const cost = useQuery({ queryKey: ["overview-cost", range], queryFn: () => api.cost({ ...range, by: "label" }) });
   const byProject = useQuery({ queryKey: ["overview-deviation", "project", range], queryFn: () => api.deviation({ ...range, by: "project" }), enabled: hasRole(me.person, "people_manager") });
   const byFeature = useQuery({ queryKey: ["overview-deviation", "feature", range], queryFn: () => api.deviation({ ...range, by: "feature" }), enabled: hasRole(me.person, "people_manager") });
   const mine = useQuery({ queryKey: ["overview-deviation", "person", range], queryFn: () => api.deviation({ ...range, filter: { person: me.person.email } }) });
@@ -33,12 +34,19 @@ export function OverviewPage(): ReactNode {
   const toCheck = open.data?.sessions.filter((s) => s.submitted === "open" || s.submitted === "rejected") ?? [];
   const name = me.person.name.split(" ")[0] ?? "";
   const lineOf = (label: string) => cost.data?.rows.find((r) => r.key === label)?.amount ?? "0.00";
-  const checks = latest ? (reconciliation.data ?? []).filter((r) => r.from === latest.from && r.to === latest.to) : [];
+  const checks = (reconciliation.data ?? []).filter((r) => r.from >= range.from && r.to <= range.to);
   const onAPlan = cost.data && Number(cost.data.on_a_plan) > 0 ? cost.data.on_a_plan : null;
   return (
     <>
-      <PageHeader title={name ? `Hello, ${name}` : "Hello"} lead={`${me.organization.name} · ${formatRange(range.from, range.to)}`} meta={cost.data ? <AsOf at={cost.data.as_of} /> : null} />
+      <PageHeader
+        title={name ? `Hello, ${name}` : "Hello"}
+        lead={`${me.organization.name} · ${formatRange(range.from, range.to)}`}
+        meta={cost.data ? <AsOf at={cost.data.as_of} /> : null}
+        actions={<Segmented label="Month" value={month} onValueChange={setMonth} options={[{ value: "this", label: "This month" }, { value: "last", label: "Last month" }]} />}
+      />
+      {orgManager ? <FirstSteps /> : null}
       {cost.error ? <ErrorBox error={cost.error} /> : null}
+      {cost.data?.missing_rate ? <Note tone="exception">{cost.data.missing_rate}</Note> : null}
       {!cost.data ? (
         <Loading />
       ) : (
@@ -58,8 +66,9 @@ export function OverviewPage(): ReactNode {
         </>
       )}
 
-      {orgManager && latest ? (
-        <Section title="Checks" flush hint={`Each bill of ${formatRange(latest.from, latest.to)} under its contract.`} actions={<Link to="/bills" className={linkClass}>Bills</Link>}>
+      {orgManager && reconciliation.data ? (
+        <Section title="Checks" flush hint={`Each bill of ${formatRange(range.from, range.to)} under its contract.`} actions={<Link to="/bills" className={linkClass}>Bills</Link>}>
+          {checks.length ? null : <p className="px-5 pb-4 text-small text-muted">No bill for these days yet.</p>}
           <ul className="flex flex-col text-body" aria-label="Checks">
             {checks.map((r) => (
               <li key={r.bill_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-2.5 first:border-t-0">
@@ -114,5 +123,62 @@ export function OverviewPage(): ReactNode {
       </Section>
       {additions.parts.OverviewNote ? <additions.parts.OverviewNote /> : null}
     </>
+  );
+}
+
+/** One first step: done when the organization's own data says so. */
+interface Step {
+  title: string;
+  detail: string;
+  done: boolean;
+  action: ReactNode;
+}
+
+// Docs: Overview, quick start. Until each step is done from real data, a new
+// organization sees what leads to its first number. Usage, a bill and tags;
+// the panel goes once all three are done.
+function FirstSteps() {
+  const sessions = useQuery({ queryKey: ["first-steps", "sessions"], queryFn: () => api.sessions() });
+  const bills = useQuery({ queryKey: ["bills"], queryFn: api.bills });
+  const tags = useQuery({ queryKey: ["tags"], queryFn: api.tags });
+  if (!sessions.data || !bills.data || !tags.data) return null;
+  const steps: Step[] = [
+    {
+      title: "Send usage",
+      detail: "Connect an agent with the Claude Code mod, tc or telemetry. Telemetry shows up as the agent works; the mod and tc send on submit.",
+      done: sessions.data.sessions.length > 0,
+      action: <a href="https://docs.tokencontroller.com/collect/" target="_blank" rel="noreferrer" className={linkClass}>Choose a collector</a>,
+    },
+    {
+      title: "Add a bill",
+      detail: "Type in a seat plan or upload an invoice. Each bill is checked against its usage.",
+      done: bills.data.length > 0,
+      action: <Link to="/bills" className={linkClass}>Bills</Link>,
+    },
+    {
+      title: "Tag the work",
+      detail: "Add your clients, projects or features, so cost lands on them.",
+      done: tags.data.some((t) => t.name !== "contract" && t.values.length > 0),
+      action: <Link to="/tags" className={linkClass}>Tags</Link>,
+    },
+  ];
+  const done = steps.filter((s) => s.done).length;
+  if (done === steps.length) return null;
+  return (
+    <Section title="First steps" badge={<Badge>{`${String(done)} of ${String(steps.length)} done`}</Badge>}>
+      <ol className="grid gap-3 sm:grid-cols-3" aria-label="First steps">
+        {steps.map((step, i) => (
+          <li key={step.title} className={`flex flex-col gap-1.5 rounded-lg border p-4 ${step.done ? "border-line bg-hover/60" : "border-line-strong"}`}>
+            <span className="flex items-center gap-2 text-body font-medium text-ink">
+              <span className="num text-muted">{i + 1}</span>
+              {step.title}
+              {step.done ? <Badge tone="posted">done</Badge> : null}
+            </span>
+            <span className="text-small text-muted">{step.detail}</span>
+            {step.done ? null : <span className="mt-auto pt-1">{step.action}</span>}
+          </li>
+        ))}
+      </ol>
+    </Section>
   );
 }

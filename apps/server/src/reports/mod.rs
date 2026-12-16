@@ -112,6 +112,9 @@ pub struct CostReport {
     pub by: Option<String>,
     #[schema(example = "USD")]
     pub currency: String,
+    /// Set when the report is not in the currency asked for, because its
+    /// exchange rate is not known yet: the amounts are in `currency`.
+    pub missing_rate: Option<String>,
     /// `money` or `share`.
     pub view: String,
     #[schema(example = "950.00")]
@@ -175,6 +178,9 @@ pub struct DeviationReport {
     pub filter: BTreeMap<String, String>,
     pub by: Option<String>,
     pub currency: String,
+    /// Set when the report is not in the currency asked for, because its
+    /// exchange rate is not known yet: the amounts are in `currency`.
+    pub missing_rate: Option<String>,
     pub rows: Vec<DeviationRow>,
 }
 
@@ -215,6 +221,9 @@ pub struct ForecastReport {
     pub filter: BTreeMap<String, String>,
     pub by: Option<String>,
     pub currency: String,
+    /// Set when the report is not in the currency asked for, because its
+    /// exchange rate is not known yet: the amounts are in `currency`.
+    pub missing_rate: Option<String>,
     pub rows: Vec<ForecastRow>,
 }
 
@@ -354,7 +363,38 @@ struct Setup {
     grouping: Option<Grouping>,
     currency: Currency,
     rate: tokencontroller_core::ExchangeRate,
+    /// Why the report is not in the currency asked for: no rate yet.
+    missing_rate: Option<String>,
     share: bool,
+}
+
+/// A report's currency and rate: the one asked for, or, while its rate is
+/// missing, the fold's own with a note that says why. A missing rate never
+/// blanks a report.
+fn currency_and_rate(
+    fold_currency: Currency,
+    asked: Currency,
+    rate: Result<tokencontroller_core::ExchangeRate, crate::bills::rates::RateError>,
+) -> (Currency, tokencontroller_core::ExchangeRate, Option<String>) {
+    match rate {
+        Ok(rate) => (asked, rate, None),
+        Err(error) => {
+            let day = match &error {
+                crate::bills::rates::RateError::Missing { day, .. } => {
+                    format!(" for {}", crate::dates::text(*day))
+                }
+                _ => String::new(),
+            };
+            let note = format!(
+                "There is no exchange rate from {fold_currency} to {asked}{day} yet, so amounts are in {fold_currency}. The daily rate refresh brings it."
+            );
+            (
+                fold_currency,
+                tokencontroller_core::ExchangeRate::identity(fold_currency),
+                Some(note),
+            )
+        }
+    }
 }
 
 impl Setup {
@@ -373,9 +413,9 @@ impl Setup {
                 crate::organizations::reporting_currency(&state.db, caller.organization_id).await?
             }
         };
-        let rate = crate::bills::rates::between(&state.db, fold.currency(), currency, window.to)
-            .await?
-            .map_err(|error| ApiError::Conflict(error.to_string()))?;
+        let rate =
+            crate::bills::rates::between(&state.db, fold.currency(), currency, window.to).await?;
+        let (currency, rate, missing_rate) = currency_and_rate(fold.currency(), currency, rate);
         let share = match query.view.as_deref().map(str::trim) {
             None | Some("" | "money") => false,
             Some("share") => true,
@@ -394,6 +434,7 @@ impl Setup {
             grouping,
             currency,
             rate,
+            missing_rate,
             share,
         })
     }
@@ -628,6 +669,7 @@ pub async fn cost(
         filter: json::tags_map(&setup.filter.0),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
+        missing_rate: setup.missing_rate.clone(),
         view: if setup.share { "share" } else { "money" }.to_owned(),
         total: setup.money(total)?,
         rows,
@@ -744,6 +786,7 @@ async fn deviation_report(
         filter: json::tags_map(&setup.filter.0),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
+        missing_rate: setup.missing_rate.clone(),
         rows,
     };
     table(
@@ -856,6 +899,7 @@ async fn forecast_report(
         filter: json::tags_map(&setup.filter.0),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
+        missing_rate: setup.missing_rate.clone(),
         rows,
     };
     table(
@@ -1050,6 +1094,29 @@ mod tests {
         assert_eq!(past[2].from, date!(2026 - 03 - 22));
         assert_eq!(past[0].from, date!(2026 - 03 - 02));
         assert!(past.iter().all(|window| window.days() == 10));
+    }
+
+    #[test]
+    fn a_missing_rate_keeps_the_report_in_dollars_with_a_note() {
+        let eur = Currency::new("EUR").unwrap();
+        let missing = crate::bills::rates::RateError::Missing {
+            from: Currency::USD,
+            to: eur,
+            day: date!(2026 - 12 - 16),
+        };
+        let (currency, rate, note) = currency_and_rate(Currency::USD, eur, Err(missing));
+        assert_eq!(currency, Currency::USD);
+        assert_eq!(
+            rate,
+            tokencontroller_core::ExchangeRate::identity(Currency::USD)
+        );
+        let note = note.unwrap();
+        assert!(note.contains("from USD to EUR for 2026-12-16"), "{note}");
+        assert!(note.contains("amounts are in USD"), "{note}");
+
+        let known = tokencontroller_core::ExchangeRate::new(Currency::USD, eur, "0.9").unwrap();
+        let (currency, rate, note) = currency_and_rate(Currency::USD, eur, Ok(known));
+        assert_eq!((currency, rate, note), (eur, known, None));
     }
 
     #[test]

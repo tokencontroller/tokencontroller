@@ -111,6 +111,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         <AsOf at={data.as_of} />
       </div>
       <ContractParts report={data} />
+      <MissingRate note={data.missing_rate} />
       {data.count_errors || data.not_priced_models.length ? (
         <div className="px-5 [&>*]:mb-3"><Note tone="exception">
           Not in the total: {data.count_errors ? `${String(data.count_errors)} count errors` : ""}
@@ -142,6 +143,12 @@ function CostTab({ query }: { query: ReportQuery }) {
       />
     </Section>
   );
+}
+
+/** Why the amounts are not in the reporting currency: its exchange rate is not known yet. */
+function MissingRate({ note }: { note: string | null | undefined }) {
+  if (!note) return null;
+  return <div className="px-5 [&>*]:mb-3"><Note tone="exception">{note}</Note></div>;
 }
 
 /** The messages not priced yet as people read them: "2 messages; 1.5M input; 50k output". */
@@ -181,6 +188,7 @@ function DeviationTab({ query }: { query: ReportQuery }) {
   const data = report.data;
   return (
     <Section title={describeFilter(data.filter)} flush hint={<>Deviation is plan minus cost. Positive is favourable. <AsOf at={data.as_of} /></>}>
+      <MissingRate note={data.missing_rate} />
       <DataTable
         caption="Deviation report"
         stack
@@ -214,6 +222,7 @@ function ForecastTab({ query }: { query: ReportQuery }) {
   const data = report.data;
   return (
     <Section title={describeFilter(data.filter)} flush hint="Where cost is heading in this range, from the cost per day of the three ranges of its length before it. Nothing is stored.">
+      <MissingRate note={data.missing_rate} />
       <DataTable
         caption="Forecast report"
         stack

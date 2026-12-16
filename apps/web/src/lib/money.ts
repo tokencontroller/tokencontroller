@@ -45,6 +45,25 @@ export function toDecimal(amount: Money): string {
   return negative ? `-${major}` : major;
 }
 
+/**
+ * The amount as the service writes it: `toDecimal`, except that an amount
+ * that is not zero but rounds to zero keeps two significant digits, such as
+ * `0.0042`, so a small cost never reads as no cost.
+ */
+export function toWireDecimal(amount: Money): string {
+  const nanos = nanosOf(amount);
+  if (nanos === 0n || toMinorUnits(amount) !== 0n) return toDecimal(amount);
+  const negative = nanos < 0n;
+  const size = negative ? -nanos : nanos;
+  const digits = size.toString().length;
+  const step = digits > 2 ? 10n ** BigInt(digits - 2) : 1n;
+  const whole = size / step;
+  const kept = (size % step) * 2n >= step ? whole + 1n : whole;
+  const text = (kept * step).toString().padStart(10, "0");
+  const decimal = `${text.slice(0, -9)}.${text.slice(-9)}`.replace(/0+$/, "");
+  return negative ? `-${decimal}` : decimal;
+}
+
 /** Parses a typed amount such as `1,500.00` into money. Returns null if it is not a number. */
 export function parseAmount(text: string, currency: string): Money | null {
   const clean = text.replace(/[,\s]/g, "");
@@ -67,19 +86,23 @@ export function fromDecimal(decimal: string, currency: string): Money {
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
+/** Money as people read it, such as `$212.40`; a cost under a cent keeps its digits, such as `$0.0042`. */
 export function formatMoney(amount: Money, options: { signed?: boolean } = {}): string {
-  const key = `${amount.currency}:${options.signed ? "s" : ""}`;
+  const text = toWireDecimal(amount);
+  const small = text !== toDecimal(amount);
+  const key = `${amount.currency}:${options.signed ? "s" : ""}:${small ? "small" : ""}`;
   let formatter = formatters.get(key);
   if (!formatter) {
     formatter = new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: amount.currency,
       signDisplay: options.signed ? "exceptZero" : "auto",
+      ...(small ? { maximumFractionDigits: 9 } : {}),
     });
     formatters.set(key, formatter);
   }
   // Intl takes a decimal string, so no float ever holds the amount.
-  return formatter.format(toDecimal(amount) as unknown as number).replace("-", "−");
+  return formatter.format(text as unknown as number).replace("-", "−");
 }
 
 /** Basis points as a percentage, such as `95%` or `3.1%`. */

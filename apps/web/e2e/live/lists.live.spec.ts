@@ -26,7 +26,10 @@ test("the review list shows the seeded sessions", async ({ page }) => {
 });
 
 test("the overview shows project overhead from the service", async ({ page }) => {
+  // The overview opens on this month; the seed's month is March 2026.
+  await page.clock.setFixedTime(new Date("2026-04-10T10:00:00Z"));
   await signIn(page, "nadia");
+  await page.getByRole("button", { name: "Last month" }).click();
   const overhead = page.getByText("Project overhead", { exact: true }).locator("xpath=../..");
   await expect(overhead).toBeVisible();
   await expect(overhead).not.toContainText("$0.00");

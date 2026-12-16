@@ -90,3 +90,9 @@ export async function fillToMemberLimit(page: Page): Promise<void> {
     }
   });
 }
+
+/** Sets a report's range to the worked month, March 2026. Reports open on this month. */
+export async function showMarch(page: Page): Promise<void> {
+  await page.getByLabel("From").fill("2026-03-01");
+  await page.getByLabel("To", { exact: true }).fill("2026-03-31");
+}
