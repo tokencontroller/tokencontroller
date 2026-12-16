@@ -1,0 +1,4 @@
+id,recorded_at,provider,from,to,amount,contract,contract_kind,fee,extra_usage
+bv,2026-12-02T00:00:00Z,gcp_vertex,2026-11-01,2026-11-30,9.45,,,,
+ba,2026-12-02T00:00:00Z,azure_foundry,2026-11-01,2026-11-30,7.35,,,,
+bb,2026-12-02T00:00:00Z,aws_bedrock,2026-11-01,2026-11-30,109.90,,,100,9.90

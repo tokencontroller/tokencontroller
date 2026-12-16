@@ -1,0 +1,30 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2026-12-05T00:00:00Z,messages,,,,,A1/1,3.85,priced
+2026-12-05T00:00:00Z,messages,,,,,A2/1,3.50,priced
+2026-12-05T00:00:00Z,messages,,,,,B1/1,4.95,priced
+2026-12-05T00:00:00Z,messages,,,,,B2/1,4.95,priced
+2026-12-05T00:00:00Z,messages,,,,,B3/1,4.95,priced
+2026-12-05T00:00:00Z,messages,,,,,B4/1,,not priced yet
+2026-12-05T00:00:00Z,messages,,,,,V1/1,4.95,priced
+2026-12-05T00:00:00Z,messages,,,,,V2/1,4.50,priced
+2026-12-05T00:00:00Z,check,,,,bv,contract,,gcp_vertex metered
+2026-12-05T00:00:00Z,check,,,,bv,bill,9.45,
+2026-12-05T00:00:00Z,check,,,,bv,messages,9.45,
+2026-12-05T00:00:00Z,check,,,,bv,unexplained,0.00,
+2026-12-05T00:00:00Z,check,,,,bv,same provider no contract,0.00,
+2026-12-05T00:00:00Z,check,,,,bv,contract from fallback,9.45,
+2026-12-05T00:00:00Z,check,,,,ba,contract,,azure_foundry metered
+2026-12-05T00:00:00Z,check,,,,ba,bill,7.35,
+2026-12-05T00:00:00Z,check,,,,ba,messages,7.35,
+2026-12-05T00:00:00Z,check,,,,ba,unexplained,0.00,
+2026-12-05T00:00:00Z,check,,,,ba,same provider no contract,0.00,
+2026-12-05T00:00:00Z,check,,,,ba,contract from fallback,7.35,
+2026-12-05T00:00:00Z,check,,,,bb,contract,,aws_bedrock flat
+2026-12-05T00:00:00Z,check,,,,bb,bill,109.90,
+2026-12-05T00:00:00Z,check,,,,bb,messages,14.85,
+2026-12-05T00:00:00Z,check,,,,bb,unexplained,0.00,
+2026-12-05T00:00:00Z,check,,,,bb,fee,100.00,
+2026-12-05T00:00:00Z,check,,,,bb,extra usage,9.90,
+2026-12-05T00:00:00Z,check,,,,bb,covered by the plan,4.95,
+2026-12-05T00:00:00Z,check,,,,bb,same provider no contract,0.00,
+2026-12-05T00:00:00Z,check,,,,bb,contract from fallback,14.85,

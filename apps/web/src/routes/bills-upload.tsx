@@ -217,6 +217,7 @@ export function UploadCsvDialog({ open, onOpenChange }: { open: boolean; onOpenC
               { key: "amount", header: "Amount", align: "right", cell: (b) => <Amount value={b.amount} currency={b.currency} /> },
               { key: "rate", header: "Exchange rate", align: "right", cell: (b) => (b.exchange_rate ? <span className="num">{b.exchange_rate}</span> : <span className="text-muted">filled in</span>) },
               ...(kind ? [{ key: "lines", header: "Lines summed", align: "right" as const, cell: (b: BillCsvBill) => <span className="num">{String(b.lines)}</span> }] : []),
+              ...(kind && bills.some((b) => b.fee) ? [{ key: "fee", header: "Provisioned throughput", align: "right" as const, cell: (b: BillCsvBill) => (b.fee ? <Amount value={b.fee} currency={b.currency} /> : <span className="text-muted">none</span>) }] : []),
               { key: "standing", header: "Against the bill in force", cell: (b) => <StandingCell standing={standingOf(b)} /> },
             ]}
           />

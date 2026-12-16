@@ -1,6 +1,6 @@
 ---
 title: "Price tables"
-description: "Rows of provider, model, token kind, price per million and valid from; which row counts, the managed table from LiteLLM's price list, an organization's rows, a contract's own prices, the file for self-hosting, and when a message is not priced yet."
+description: "Rows of provider, model, token kind, price per million and valid from; which row counts, regional prices, names a cloud gives a model, the managed table from LiteLLM's price list, an organization's rows, a contract's own prices, the file for self-hosting, and when a message is not priced yet."
 ---
 
 The price table is the only cost basis: cost is token counts by kind times the row valid on the message's day. [Price table](/account/price-table) says how to set it up; this page is the lookup.
@@ -10,7 +10,7 @@ The price table is the only cost basis: cost is token counts by kind times the r
 | Column | Meaning |
 | --- | --- |
 | `provider` | Who charges: `anthropic`, `openai`, `google`, `aws_bedrock`, `gcp_vertex`, `azure_foundry`, `github`, `cursor` or `other`. |
-| `model` | The model name as the agent harness reports it, without a provider in front. |
+| `model` | The model name as the agent harness reports it, without a provider in front. A regional price has the region in front, such as `eu/gpt-5.1`; see [Regions](#regions). |
 | `kind` | A [token kind](/reference/data-model#token-kinds), such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h` or `web_search`. |
 | `price_per_million` | US dollars per million tokens, as a decimal string. |
 | `valid_from` | The first day the price applies. |
@@ -24,7 +24,7 @@ For each kind of a message, among the rows for its provider and model that are v
 2. Else the organization's own row.
 3. Else the managed row.
 
-Among rows of the same step, the latest `valid_from` wins. A `cache_write` count with no row of its own takes the `cache_write_5m` price, and the other way round.
+Among rows of the same step, a row for the message's [region](#regions) wins over the model's own row, then the latest `valid_from` wins. A `cache_write` count with no row of its own takes the `cache_write_5m` price, and the other way round.
 
 The provider is the contract's provider when the message has a contract, else the one the sender reported. It is never guessed from the model's name. A message with no provider is priced when every provider in the table charges the same for its model.
 
@@ -36,6 +36,24 @@ The provider is the contract's provider when the message has a contract, else th
 | A file | A self-hosted instance may read a CSV with the first five columns above; see [Configuration](/self-hosting/configuration#price-table). Its rows count as managed rows and replace a built-in row with the same provider, model, kind and valid-from date. |
 | The organization | Rows an org manager adds, for a model the managed table lacks or a price you negotiated. Each is an event in the log: never edited, and a wrong one is reversed. |
 | A contract | An organization's row with a `contract`, for a contract with prices of its own. |
+
+## Regions {#regions}
+
+Clouds charge more in some regions than in others: a Vertex regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global endpoint, and so does an Azure Data Zone deployment in the EU or the US. A message says where it ran with the signal `cloud.region`: a [telemetry resource attribute](/collect/telemetry#regions) or a [token entry signal](/reference/token-entry). Without it, a message is priced at the model's own row, the global price.
+
+For a message in region _r_, each token kind takes the first of these that has a row, under the rules [above](#which):
+
+| Model name | Rows | Example |
+| --- | --- | --- |
+| `r/model` | A price for that region or data zone | `eu/gpt-5.1` on `azure_foundry` for `cloud.region=eu`; `us-gov-east-1/anthropic.claude-sonnet-4-5-20250929-v1:0` on `aws_bedrock` |
+| `regional/model` | One price for every region but `global` | `regional/claude-sonnet-4-5@20250929` on `gcp_vertex` for `cloud.region=europe-west1` |
+| `model` | The model's own price | `claude-sonnet-4-5@20250929` |
+
+`cloud.region=global`, or none, takes the model's own row. A row you entered by hand for the model still wins over a managed row for its region, as your row wins over ours. Bedrock's cross-region inference profiles, such as `eu.anthropic.claude-sonnet-4-5-20250929-v1:0`, carry their price in the model name and need no region.
+
+## Names a cloud gives a model {#names}
+
+Some clouds report a name of yours instead of the model: a Bedrock application inference profile or provisioned model ARN, such as `arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop`, or an Azure deployment name. Such a message is not priced yet until the name has rows. An org manager prices the name as the model it serves, under the same provider ([how](/account/price-table#names)): that adds rows of the organization's own for the name, with every price the model has had. They are ordinary rows, so a later price change of the model does not move them.
 
 ### The managed table {#litellm}
 
@@ -56,7 +74,14 @@ Only text models (LiteLLM's modes `chat`, `responses` and `completion`) with an 
 | `azure`, `azure_ai` | `azure_foundry` |
 | `github_copilot` | `github` |
 
-The model is LiteLLM's name without its provider prefix, such as `claude-sonnet-4-5@20250929` for `vertex_ai/claude-sonnet-4-5@20250929`. Names that still hold a `/` after that (regional or fine-tuned entries) are left out, and so is a name two LiteLLM entries price differently.
+The model is LiteLLM's name without its provider prefix, such as `claude-sonnet-4-5@20250929` for `vertex_ai/claude-sonnet-4-5@20250929`. A regional entry keeps its region in front: Azure's EU and US data zones (`azure/eu/gpt-5.1` becomes `eu/gpt-5.1`) and Bedrock's AWS regions (`bedrock/eu-central-1/…` becomes `eu-central-1/…`). Other names that still hold a `/` (publishers, commitment terms, fine-tuned entries) are left out, and so is a name two LiteLLM entries price differently.
+
+LiteLLM's regional multipliers give rows of their own, every token price times the multiplier:
+
+| LiteLLM field | Rows |
+| --- | --- |
+| `regional_endpoint_uplift_multiplier` on a Vertex model | `regional/model` on `gcp_vertex` |
+| `regional_processing_uplift_multiplier_eu`, `_us` on an OpenAI model | `eu/model` and `us/model` on `openai`, for data residency |
 
 | LiteLLM field | Token kind |
 | --- | --- |

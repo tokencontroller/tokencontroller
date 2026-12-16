@@ -120,6 +120,16 @@ Agents that read `OTEL_RESOURCE_ATTRIBUTES`, such as Claude Code and Copilot CLI
 
 A resource attribute arrives as a [signal](/attribute/rules#signals). When its name is one of your tag names, such as `purpose`, it is the sender's own assignment: it sets that tag on the message and wins over your rules. Any other name stays a signal that a rule can read. A person's team and department come from their [attributes](/account/attributes). Resource attributes are the same for every session on a machine, so they suit a purpose or an environment, not features.
 
+### Regions {#regions}
+
+On Vertex and Azure a model costs more in a region than on the global endpoint, and the agents do not report where they ran. Send it as `cloud.region`, the OpenTelemetry name for it, so messages get the [regional price](/account/price-table#regions):
+
+```sh
+"OTEL_RESOURCE_ATTRIBUTES": "cloud.region=europe-west1"
+```
+
+Use the region Claude Code runs in on Vertex (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
+
 ## What telemetry sees, and what it does not {#sees}
 
 Each model call in telemetry is one message: token counts by kind, model, person, repository, the provider where the agent reports it, and the ids of the session and message. Telemetry does not see the branch, the pull request or a summary. Organizations that only push telemetry get cost on projects, by a rule on the repository, and nobody submits anything. Adding the [mod](/collect/claude-code) or the [CLI](/collect/cli) puts cost on features, with the person's own check.

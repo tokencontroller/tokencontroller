@@ -7,8 +7,11 @@
 //! provider is priced when every provider in the table charges the same for
 //! its model. A message with no counts is a count error; one the table
 //! cannot price is "not priced yet". Neither is ever a silent zero. A kind
-//! with tokens and no price is listed and leaves the rest priced.
+//! with tokens and no price is listed and leaves the rest priced. A message
+//! that says which region it ran in is priced at that region's row where
+//! the table has one ([`regional_names`]).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -83,6 +86,64 @@ impl PriceRow {
     #[must_use]
     pub fn model_ref(&self) -> ModelRef {
         ModelRef::new(&self.provider, &self.model)
+    }
+}
+
+/// The model a message is priced as: who charges for it when the sender
+/// or the contract says, its name, and the region it ran in when the
+/// sender says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Priced<'a> {
+    pub provider: Option<&'a str>,
+    pub model: &'a str,
+    pub region: Option<&'a str>,
+}
+
+impl<'a> Priced<'a> {
+    /// A model under a provider when known, in no region.
+    #[must_use]
+    pub const fn model(provider: Option<&'a str>, model: &'a str) -> Self {
+        Self {
+            provider,
+            model,
+            region: None,
+        }
+    }
+
+    /// The same model in a region.
+    #[must_use]
+    pub const fn in_region(self, region: Option<&'a str>) -> Self {
+        Self { region, ..self }
+    }
+}
+
+/// The name a region's rows give the regions they stand for when a cloud
+/// charges one price in all of them, such as Vertex's regional endpoints.
+pub const ANY_REGION: &str = "regional";
+
+/// The region whose prices are the model's own: the rows without a region
+/// in front.
+pub const GLOBAL_REGION: &str = "global";
+
+/// The names a model's rows go by in a region, most specific first: the
+/// region in front (`eu/gpt-5.1`, `eu-central-1/anthropic.claude-v2:1`),
+/// then [`ANY_REGION`] in front for every region but [`GLOBAL_REGION`]
+/// (`regional/claude-sonnet-4-5@20250929`), then the model itself. A row
+/// under a more specific name wins over one under a less specific name
+/// from the same source, so a region falls back to the global price only
+/// where the table has no row for it.
+#[must_use]
+pub fn regional_names(model: &str, region: Option<&str>) -> Vec<String> {
+    let region = region
+        .map(|region| region.trim().to_ascii_lowercase())
+        .filter(|region| !region.is_empty() && region != GLOBAL_REGION);
+    match region {
+        Some(region) => vec![
+            format!("{region}/{model}"),
+            format!("{ANY_REGION}/{model}"),
+            model.to_owned(),
+        ],
+        None => vec![model.to_owned()],
     }
 }
 
@@ -288,46 +349,70 @@ impl PriceTable {
         contract: Option<&TagValue>,
         person: &Tags,
     ) -> Option<Money> {
-        self.own_price(provider, model, kind, on, contract, person)
+        self.price_named(provider, &[model], kind, on, contract, person)
+    }
+
+    /// [`price_for`](Self::price_for) over the names a model's rows go by
+    /// in a region, most specific first ([`regional_names`]). The source
+    /// decides first, then the contract and the attribute, then the more
+    /// specific name, then the latest valid-from date: a row entered by
+    /// hand for the model wins over a managed row for its region.
+    fn price_named(
+        &self,
+        provider: &str,
+        names: &[&str],
+        kind: &TokenKind,
+        on: Date,
+        contract: Option<&TagValue>,
+        person: &Tags,
+    ) -> Option<Money> {
+        self.own_price(provider, names, kind, on, contract, person)
             .or_else(|| {
                 kind.priced_as()
-                    .and_then(|alias| self.own_price(provider, model, &alias, on, contract, person))
+                    .and_then(|alias| self.own_price(provider, names, &alias, on, contract, person))
             })
     }
 
     fn own_price(
         &self,
         provider: &str,
-        model: &str,
+        names: &[&str],
         kind: &TokenKind,
         on: Date,
         contract: Option<&TagValue>,
         person: &Tags,
     ) -> Option<Money> {
-        self.of_model(model)
-            .filter(|row| {
-                row.provider == provider
-                    && row.model == model
-                    && row.kind == *kind
-                    && row.valid_from <= on
-                    && row
-                        .contract
-                        .as_ref()
-                        .is_none_or(|own| Some(own) == contract)
-                    && row
-                        .attribute
-                        .as_ref()
-                        .is_none_or(|attribute| attribute.held_in(person))
+        names
+            .iter()
+            .enumerate()
+            .flat_map(|(rank, model)| {
+                self.of_model(model)
+                    .filter(move |row| {
+                        row.provider == provider
+                            && row.model == *model
+                            && row.kind == *kind
+                            && row.valid_from <= on
+                            && row
+                                .contract
+                                .as_ref()
+                                .is_none_or(|own| Some(own) == contract)
+                            && row
+                                .attribute
+                                .as_ref()
+                                .is_none_or(|attribute| attribute.held_in(person))
+                    })
+                    .map(move |row| (rank, row))
             })
-            .max_by_key(|row| {
+            .max_by_key(|(rank, row)| {
                 (
                     row.source,
                     row.contract.is_some(),
                     row.attribute.is_some(),
+                    Reverse(*rank),
                     row.valid_from,
                 )
             })
-            .map(|row| row.per_million)
+            .map(|(_, row)| row.per_million)
     }
 
     /// `C(e)` of a message as it was sent, under no contract.
@@ -336,12 +421,13 @@ impl PriceTable {
     ///
     /// [`MoneyError::Overflow`] if the amount does not fit.
     pub fn cost(&self, message: &Message) -> Result<MessageCost, MoneyError> {
-        self.cost_of(
+        self.cost_for(
             message.tokens.as_ref(),
-            message.model.provider.as_deref(),
-            &message.model.model,
+            Priced::model(message.model.provider.as_deref(), &message.model.model)
+                .in_region(message.region()),
             message.at,
             None,
+            &Tags::new(),
         )
     }
 
@@ -360,12 +446,20 @@ impl PriceTable {
         at: OffsetDateTime,
         contract: Option<&TagValue>,
     ) -> Result<MessageCost, MoneyError> {
-        self.cost_for(tokens, provider, model, at, contract, &Tags::new())
+        self.cost_for(
+            tokens,
+            Priced::model(provider, model),
+            at,
+            contract,
+            &Tags::new(),
+        )
     }
 
-    /// [`cost_of`](Self::cost_of) for a person whose tags on the message's
-    /// day are `person`, so rows limited to an attribute value they hold
-    /// count (ADR 0031).
+    /// [`cost_of`](Self::cost_of) for a model in a region, if the message
+    /// says one, and a person whose tags on the message's day are
+    /// `person`, so rows limited to an attribute value they hold count
+    /// (ADR 0031). Each kind takes the row of the region where the table
+    /// has one, else the model's own row ([`regional_names`]).
     ///
     /// # Errors
     ///
@@ -373,8 +467,7 @@ impl PriceTable {
     pub fn cost_for(
         &self,
         tokens: Option<&TokenCounts>,
-        provider: Option<&str>,
-        model: &str,
+        model: Priced<'_>,
         at: OffsetDateTime,
         contract: Option<&TagValue>,
         person: &Tags,
@@ -383,10 +476,19 @@ impl PriceTable {
             return Ok(MessageCost::without(CostLabel::CountError));
         };
         let on = date_of(at);
-        let providers: Vec<&str> = match provider {
-            Some(provider) if self.knows(provider, model, on) => vec![provider],
+        let regional = regional_names(model.model, model.region);
+        let names: Vec<&str> = regional.iter().map(String::as_str).collect();
+        let providers: Vec<&str> = match model.provider {
+            Some(provider) if names.iter().any(|name| self.knows(provider, name, on)) => {
+                vec![provider]
+            }
             Some(_) => Vec::new(),
-            None => self.providers_of(model, on).into_iter().collect(),
+            None => names
+                .iter()
+                .flat_map(|name| self.providers_of(name, on))
+                .collect::<BTreeSet<&str>>()
+                .into_iter()
+                .collect(),
         };
         if providers.is_empty() {
             return Ok(MessageCost::without(CostLabel::NotPricedYet));
@@ -397,7 +499,7 @@ impl PriceTable {
         for (kind, count) in tokens.summed() {
             let mut prices = providers
                 .iter()
-                .map(|provider| self.price_for(provider, model, kind, on, contract, person));
+                .map(|provider| self.price_named(provider, &names, kind, on, contract, person));
             let Some(price) = prices.next() else {
                 return Ok(MessageCost::without(CostLabel::NotPricedYet));
             };
@@ -590,8 +692,7 @@ mod tests {
         let cost = table
             .cost_for(
                 Some(&input(1_000_000)),
-                Some("anthropic"),
-                SONNET,
+                Priced::model(Some("anthropic"), SONNET),
                 MARCH,
                 Some(&contract),
                 &team("platform"),
@@ -604,6 +705,165 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec!["anthropic"]
+        );
+    }
+
+    #[test]
+    fn a_region_gives_its_own_names_first_and_global_gives_none() {
+        assert_eq!(regional_names(SONNET, None), vec![SONNET.to_owned()]);
+        assert_eq!(regional_names(SONNET, Some("")), vec![SONNET.to_owned()]);
+        assert_eq!(
+            regional_names(SONNET, Some(" Global ")),
+            vec![SONNET.to_owned()]
+        );
+        assert_eq!(
+            regional_names(SONNET, Some(" EU ")),
+            vec![
+                format!("eu/{SONNET}"),
+                format!("regional/{SONNET}"),
+                SONNET.to_owned()
+            ]
+        );
+        let priced = Priced::model(Some("anthropic"), SONNET);
+        assert_eq!(priced.region, None);
+        assert_eq!(priced.in_region(Some("eu")).region, Some("eu"));
+        assert_eq!(priced.in_region(Some("eu")).model, SONNET);
+    }
+
+    fn named(model: &str, kind: TokenKind, price: &str, source: PriceSource) -> PriceRow {
+        PriceRow {
+            model: model.to_owned(),
+            ..row(kind, price, date!(2026 - 01 - 01), source)
+        }
+    }
+
+    fn in_region(region: Option<&str>, tokens: TokenCounts) -> Result<MessageCost, MoneyError> {
+        let mut sent = message(Some(tokens), MARCH);
+        if let Some(region) = region {
+            sent.signals
+                .resource
+                .insert(crate::message::REGION_SIGNAL.to_owned(), region.to_owned());
+        }
+        table_with_regions().cost(&sent)
+    }
+
+    /// Sonnet at 3 for input and 15 for output everywhere, 3.3 for input in
+    /// any region but global, 3.6 for input in `us-gov-east-1`.
+    fn table_with_regions() -> PriceTable {
+        let mut table = table();
+        for row in [
+            named(
+                &format!("regional/{SONNET}"),
+                TokenKind::INPUT,
+                "3.3",
+                PriceSource::Managed,
+            ),
+            named(
+                &format!("us-gov-east-1/{SONNET}"),
+                TokenKind::INPUT,
+                "3.6",
+                PriceSource::Managed,
+            ),
+        ] {
+            table.insert(row).unwrap();
+        }
+        table
+    }
+
+    #[test]
+    fn a_regions_row_wins_and_a_kind_without_one_takes_the_models_row() {
+        let tokens = input(1_000_000).with(TokenKind::OUTPUT, 1_000_000);
+        assert_eq!(
+            in_region(None, tokens.clone()).unwrap().amount,
+            Some(usd("18"))
+        );
+        assert_eq!(
+            in_region(Some("global"), tokens.clone()).unwrap().amount,
+            Some(usd("18"))
+        );
+        // Input from the regional row, output from the model's own.
+        assert_eq!(
+            in_region(Some("europe-west1"), tokens.clone())
+                .unwrap()
+                .amount,
+            Some(usd("18.3"))
+        );
+        // The region's own row wins over the regional one.
+        assert_eq!(
+            in_region(Some("us-gov-east-1"), tokens).unwrap().amount,
+            Some(usd("18.6"))
+        );
+    }
+
+    #[test]
+    fn a_row_entered_by_hand_for_the_model_wins_over_a_managed_row_for_its_region() {
+        let mut table = table_with_regions();
+        let eu = Some("europe-west1");
+        let price = |table: &PriceTable| {
+            table.price_named(
+                "anthropic",
+                &[&format!("regional/{SONNET}"), SONNET],
+                &TokenKind::INPUT,
+                ON,
+                None,
+                &Tags::new(),
+            )
+        };
+        assert_eq!(price(&table), Some(usd("3.3")));
+        assert_eq!(regional_names(SONNET, eu).len(), 3);
+        table
+            .insert(named(
+                SONNET,
+                TokenKind::INPUT,
+                "2",
+                PriceSource::Organization,
+            ))
+            .unwrap();
+        assert_eq!(price(&table), Some(usd("2")));
+        // A row entered by hand for the region wins over that.
+        table
+            .insert(named(
+                &format!("regional/{SONNET}"),
+                TokenKind::INPUT,
+                "2.2",
+                PriceSource::Organization,
+            ))
+            .unwrap();
+        assert_eq!(price(&table), Some(usd("2.2")));
+    }
+
+    #[test]
+    fn a_model_known_only_in_a_region_is_priced_there_and_nowhere_else() {
+        let mut table = PriceTable::new(Currency::USD);
+        table
+            .insert(named(
+                "eu/gpt-5.1",
+                TokenKind::INPUT,
+                "1.375",
+                PriceSource::Managed,
+            ))
+            .unwrap();
+        let cost = |provider: Option<&str>, region: Option<&str>| {
+            table
+                .cost_for(
+                    Some(&input(1_000_000)),
+                    Priced::model(provider, "gpt-5.1").in_region(region),
+                    MARCH,
+                    None,
+                    &Tags::new(),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            cost(Some("anthropic"), Some("eu")).amount,
+            Some(usd("1.375"))
+        );
+        assert_eq!(cost(None, Some("eu")).amount, Some(usd("1.375")));
+        assert_eq!(cost(Some("anthropic"), None).label, CostLabel::NotPricedYet);
+        assert_eq!(cost(None, None).label, CostLabel::NotPricedYet);
+        assert_eq!(
+            cost(Some("openai"), Some("eu")).label,
+            CostLabel::NotPricedYet
         );
     }
 

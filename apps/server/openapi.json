@@ -2608,6 +2608,67 @@
         }
       }
     },
+    "/api/v1/price-table/same-as": {
+      "post": {
+        "tags": [
+          "price table"
+        ],
+        "summary": "Price a name a cloud gives a model, such as a Bedrock application\ninference profile ARN or an Azure deployment name, as a model the table\nhas: adds rows of your own for the name with every price that model has\nhad, each token kind from its own valid-from date. The rows are ordinary\nrows of your own: a later price change of the model does not move them,\nand a wrong one is reversed. Org managers only.",
+        "operationId": "price_as_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceAsModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PriceRowView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name already has these prices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/received-records": {
       "get": {
         "tags": [
@@ -5174,6 +5235,14 @@
               "null"
             ],
             "example": "0.9214"
+          },
+          "fee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fee part of the bill: a flat bill's fee as the file gives it, or\nthe provisioned throughput in a cloud's export, which is checked as\na fee, not as usage. `null` when there is none.",
+            "example": "950.40"
           },
           "from": {
             "type": "string",
@@ -8235,6 +8304,28 @@
           "waiting",
           "signed_in"
         ]
+      },
+      "PriceAsModel": {
+        "type": "object",
+        "description": "A name a cloud gives a model, such as a Bedrock application inference\nprofile ARN or an Azure deployment name, to price as a model the table\nhas.",
+        "required": [
+          "provider",
+          "model",
+          "same_as"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "The name messages arrive with, such as\n`arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop`."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "same_as": {
+            "type": "string",
+            "description": "The model whose prices it takes, such as\n`eu.anthropic.claude-sonnet-4-5-20250929-v1:0`, under the same\nprovider."
+          }
+        }
       },
       "PriceConnectionView": {
         "type": "object",

@@ -58,6 +58,9 @@ export function PriceTablePage(): ReactNode {
   const messages = useQuery({ queryKey: ["messages", "all"], queryFn: () => api.messages() });
   const personName = usePersonName();
   const [adding, setAdding] = useState(false);
+  // A name a cloud gives a model, such as a Bedrock inference profile ARN or
+  // an Azure deployment, priced as a model the table has.
+  const [naming, setNaming] = useState<{ provider: string; model: string } | null>(null);
   const [find, setFind] = useState("");
   const [provider, setProvider] = useState("");
   const remove = useMutation({
@@ -86,8 +89,18 @@ export function PriceTablePage(): ReactNode {
   const columnKinds = [...kinds.filter((k, i) => i < 4 || present.has(k)), ...[...present].filter((k) => !kinds.includes(k))];
   return (
     <>
-      <PageHeader title="Price table" lead="Per million tokens, US dollars." actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a row</Button>} />
+      <PageHeader
+        title="Price table"
+        lead="Per million tokens, US dollars."
+        actions={
+          <>
+            <Button onClick={() => setNaming({ provider: "aws_bedrock", model: "" })}>Price a name as a model</Button>
+            <Button variant="primary" onClick={() => setAdding(true)}>Add a row</Button>
+          </>
+        }
+      />
       <AddRowDialog open={adding} onOpenChange={setAdding} />
+      {naming ? <SameAsDialog key={`${naming.provider}/${naming.model}`} start={naming} onClose={() => setNaming(null)} /> : null}
       {missing.length ? (
         <Section title={`${String(missing.length)} messages without a cost`} flush hint="Count errors and models not priced yet have no cost, never zero. A bill's check shows them until the counts or the row arrive.">
           <DataTable
@@ -109,6 +122,17 @@ export function PriceTablePage(): ReactNode {
                 },
               },
               { key: "why", header: "", cell: (m) => <Badge tone="exception">{m.cost_label === "count_error" ? "count error" : "not priced yet"}</Badge> },
+              {
+                key: "act",
+                header: "",
+                align: "right",
+                cell: (m) =>
+                  m.cost_label === "not_priced_yet" && m.provider ? (
+                    <Button size="sm" onClick={() => setNaming({ provider: m.provider ?? "", model: m.model })}>
+                      Price as a model
+                    </Button>
+                  ) : null,
+              },
             ]}
           />
         </Section>
@@ -253,6 +277,60 @@ function AddRowDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button variant="primary" type="submit" disabled={!model || !price || !kind.trim() || add.isPending}>
             Add the row
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+// Docs: Price table > Names a cloud gives a model. Rows of your own for the
+// name, with every price the chosen model has had.
+function SameAsDialog({ start, onClose }: { start: { provider: string; model: string }; onClose: () => void }) {
+  const [provider, setProvider] = useState(start.provider);
+  const [model, setModel] = useState(start.model);
+  const [sameAs, setSameAs] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.priceAsModel({ provider: provider.trim(), model: model.trim(), same_as: sameAs.trim() }),
+    onSuccess: async (rows) => {
+      await refreshAll();
+      notify("Name priced", `${model.trim()} as ${sameAs.trim()}, ${String(rows.length)} rows`);
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title="Price a name as a model"
+      description="For a name a cloud gives a model, such as a Bedrock inference profile ARN or an Azure deployment: your rows for the name take every price the model has had, kind by kind."
+      wide
+    >
+      <form
+        className="grid gap-3 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <Field label="Provider" className="sm:col-span-2">
+          <Input value={provider} onChange={(e) => setProvider(e.target.value)} />
+        </Field>
+        <Field label="Name the messages carry" className="sm:col-span-2">
+          <Input className="font-mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder="arn:aws:bedrock:eu-central-1:…:application-inference-profile/…" />
+        </Field>
+        <Field label="Priced as model" hint="A model of the same provider in the price table" className="sm:col-span-2">
+          <Input className="font-mono" value={sameAs} onChange={(e) => setSameAs(e.target.value)} placeholder="eu.anthropic.claude-sonnet-4-5-20250929-v1:0" />
+        </Field>
+        <div className="sm:col-span-2">
+          <FormError error={save.error} />
+        </div>
+        <div className="flex justify-end gap-2 sm:col-span-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={!provider.trim() || !model.trim() || !sameAs.trim() || save.isPending}>
+            Price the name
           </Button>
         </div>
       </form>

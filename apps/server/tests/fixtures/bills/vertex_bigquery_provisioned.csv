@@ -1,0 +1,3 @@
+billing_account_id,service.id,service.description,sku.id,sku.description,usage_start_time,usage_end_time,project.id,cost,currency,cost_type,credits,invoice.month
+01A2B3-C4D5E6-F7A8B9,C7E2-9256-1C43,Vertex AI,A1B2-C3D4-E5F6,Claude Sonnet 4.5 Input Tokens (Regional),2026-11-02 08:00:00 UTC,2026-11-02 09:00:00 UTC,kestrel-shop,33,EUR,regular,[],202611
+01A2B3-C4D5E6-F7A8B9,C7E2-9256-1C43,Vertex AI,F9E8-D7C6-B5A4,Provisioned Throughput Generative AI Scale Unit (GSU) for Claude Sonnet 4.5,2026-11-01 00:00:00 UTC,2026-12-01 00:00:00 UTC,kestrel-shop,200,EUR,regular,[],202611

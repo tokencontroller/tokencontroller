@@ -369,7 +369,9 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
   const b = { ...original, amount: convert(original.amount), fee: original.fee === null ? null : convert(original.fee), extra_usage: original.extra_usage === null ? null : convert(original.extra_usage) };
   const terms = db.contracts.find((c) => c.key === b.contract);
   const provider = terms?.provider ?? b.provider;
-  const kind = terms?.kind ?? b.kind;
+  // A metered bill with a fee of its own, such as a cloud's provisioned
+  // throughput, is checked as fee plus extra usage.
+  const kind = (terms?.kind ?? b.kind) === "metered" && b.fee !== null ? "flat" : (terms?.kind ?? b.kind);
   const ls = lines(db).filter((l) => l.day >= b.from && l.day <= b.to);
   const own = ls.filter((l) => l.contract?.key === b.contract);
   const messages = costOf(own);
@@ -905,6 +907,25 @@ export const handlers = [
     return HttpResponse.json(row, { status: 201 });
   }, "org_manager")),
 
+  // A name a cloud gives a model, priced as a model the table has (docs:
+  // Price table > Names a cloud gives a model): every price of the model, as
+  // rows of the organization's own.
+  http.post(`${API}/price-table/same-as`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { provider: string; model: string; same_as: string };
+    const provider = body.provider.trim().toLowerCase();
+    const model = body.model.trim();
+    const sameAs = body.same_as.trim();
+    if (!model || !sameAs) return error(400, "bad_request", "Give the name and the model it is priced as.");
+    if (model === sameAs) return error(400, "bad_request", "model and same_as are the same name");
+    const source = db.prices.filter((p) => p.provider === provider && p.model === sameAs && !p.contract && !p.attribute);
+    if (!source.length) return error(400, "bad_request", `${provider}/${sameAs} has no prices; pick a model the price table has`);
+    const fresh = source.filter((p) => !db.prices.some((q) => q.provider === provider && q.model === model && q.kind === p.kind && q.valid_from === p.valid_from && q.price_per_million === p.price_per_million));
+    if (!fresh.length) return error(409, "conflict", `${model} already has the prices of ${sameAs}`);
+    const rows = fresh.map((p) => ({ ...p, id: nextId(db, "prc"), model, contract: null, attribute: null, source: "organization", recorded_at: now() }));
+    db.prices.push(...rows);
+    return HttpResponse.json(rows, { status: 201 });
+  }, "org_manager")),
+
   // Claude Code's managed prices (docs: Price table > From Claude Code's managed settings)
   http.get(`${API}/price-connections`, member(({ db }) => HttpResponse.json(db.priceConnections), "org_manager")),
   http.post(`${API}/price-connections`, member(async ({ db, request }) => {
@@ -1001,7 +1022,7 @@ export const handlers = [
       const { contract } = refused[i] ?? { contract: "" };
       const current = db.bills.find((x) => x.contract === contract && x.from === b.from && x.to === b.to);
       const in_force = current ? { amount: dec(current.amount), currency: current.currency, same: current.amount === b.amount && current.currency === b.currency } : null;
-      return { provider: b.provider, from: b.from, to: b.to, amount: dec(b.amount), currency: b.currency, exchange_rate: b.exchange_rate, lines: b.lines, contract, in_force };
+      return { provider: b.provider, from: b.from, to: b.to, amount: dec(b.amount), currency: b.currency, exchange_rate: b.exchange_rate, lines: b.lines, contract, fee: b.fee === null ? null : dec(b.fee), in_force };
     });
     return HttpResponse.json({ bills, problem: null });
   }, "org_manager")),

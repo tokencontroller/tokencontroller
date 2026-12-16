@@ -21,7 +21,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `GET /submit-requests`, `POST /submit-requests` | The open requests to submit; ask everyone to submit by a day. | Anyone; org manager, in the web app |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{id}` | Your tokens; create one; revoke one. | Anyone for their own, in the web app |
 | `POST /api-tokens/{id}/hand-over` | Move a service token to another member. | Its owner or an org manager, in the web app |
-| `GET /price-table`, `POST /price-table/rows` | The rows in force; add a row of your own or a contract's own price. | Anyone; org manager, in the web app |
+| `GET /price-table`, `POST /price-table/rows`, `POST /price-table/same-as` | The rows in force; add a row of your own or a contract's own price; price a name a cloud gives a model as a model the table has. | Anyone; org manager, in the web app |
 | `GET /price-connections`, `POST /price-connections`, `DELETE /price-connections/{id}` | Claude Code's managed settings: the connection with its groups and clashes; connect with an Admin API key, a contract and an attribute name; disconnect. See [Price table](/account/price-table#claude-code). | Org manager, in the web app |
 | `PUT /price-connections/{id}/groups/{group_id}`, `POST /price-connections/{id}/import` | The attribute value for one RBAC group; read the settings now. | Org manager, in the web app |
 | `POST /reversals` | Reverse any event by id. | Whoever recorded it, whoever holds its capability on its filter, or an org manager |
@@ -205,6 +205,16 @@ POST /api/v1/price-table/rows
 ```
 
 `provider` is one the price table names rows under: `anthropic`, `openai`, `google`, `aws_bedrock`, `gcp_vertex`, `azure_foundry`, `github`, `cursor` or `other`. `kind` is any token kind, such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h` or `reasoning`. `contract` must be a contract on record with the same provider. `201` with the row; `409` when the same row is already in force. A wrong row is reversed by its `id`; managed rows cannot be reversed. The columns are on [Price tables](/reference/pricing-tables).
+
+`POST /price-table/same-as` prices a name a cloud gives a model, such as a Bedrock application inference profile ARN or an Azure deployment name, as a model the table has under the same provider:
+
+```http
+POST /api/v1/price-table/same-as
+
+{ "provider": "aws_bedrock", "model": "arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop", "same_as": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" }
+```
+
+`201` with the rows it added: one of your own for the name for every token kind and valid-from date of the model's rows, at the price that counts for every contract on that day. They are ordinary rows, so a later price change of the model does not move them; reverse them by their `id`. `400` when the model has no prices under the provider; `409` when the name already has them. See [Names a cloud gives a model](/account/price-table#names).
 
 ## Reversals {#reversals}
 

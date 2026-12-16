@@ -66,6 +66,11 @@ pub struct BillCsvBill {
     /// provider's only contract of its kind.
     #[schema(example = "anthropic-api")]
     pub contract: String,
+    /// The fee part of the bill: a flat bill's fee as the file gives it, or
+    /// the provisioned throughput in a cloud's export, which is checked as
+    /// a fee, not as usage. `null` when there is none.
+    #[schema(example = "950.40")]
+    pub fee: Option<String>,
     /// The bill in force for the same provider, contract and range, which
     /// this one restates; `null` for a new bill.
     pub in_force: Option<BillCsvInForce>,
@@ -210,6 +215,7 @@ fn shown(bill: &UploadedBill, standing: &Standing) -> BillCsvBill {
         exchange_rate: bill.exchange_rate.map(|rate| rate.normalize().to_string()),
         lines: bill.lines.len(),
         contract: standing.contract.as_str().to_owned(),
+        fee: bill.fee.map(format_amount),
         in_force: standing.in_force.as_ref().map(|current| BillCsvInForce {
             amount: format_amount(current.value.amount),
             currency: current.value.amount.currency().code(),

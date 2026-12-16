@@ -42,6 +42,7 @@ const CONSOLE_PAGE_2: &str =
     include_str!("fixtures/bills/anthropic_console_cost_report_page_2.json");
 const BILLS_CSV: &str = include_str!("fixtures/bills/bills.csv");
 const BEDROCK_CSV: &str = include_str!("fixtures/bills/bedrock_cur2.csv");
+const BEDROCK_PROVISIONED_CSV: &str = include_str!("fixtures/bills/bedrock_cur2_provisioned.csv");
 
 /// October 2026, so the job pulls September and October.
 const NOW: time::OffsetDateTime = datetime!(2026-10-12 06:00 UTC);
@@ -785,4 +786,52 @@ async fn a_clouds_cost_export_is_one_months_bill(pool: PgPool) {
             .as_array()
             .is_some_and(|lines| !lines.is_empty())
     );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn provisioned_throughput_in_a_cloud_export_is_the_bills_fee(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let previewed = send(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/bills/csv/preview?cloud=bedrock&month=2026-11",
+        &kestrel.org_manager,
+        Some(csv_body(BEDROCK_PROVISIONED_CSV)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        previewed.json["bills"][0]["amount"], "973.40",
+        "{}",
+        previewed.json
+    );
+    assert_eq!(
+        previewed.json["bills"][0]["fee"], "950.40",
+        "{}",
+        previewed.json
+    );
+    let uploaded = send(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/bills/csv?cloud=bedrock&month=2026-11",
+        &kestrel.org_manager,
+        Some(csv_body(BEDROCK_PROVISIONED_CSV)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(uploaded.status, StatusCode::CREATED, "{}", uploaded.json);
+    let bill = &uploaded.json["bills"][0];
+    assert_eq!(bill["provider"], "aws_bedrock");
+    assert_eq!(bill["amount"], "973.40", "{bill}");
+    assert_eq!(bill["fee"], "950.40", "{bill}");
+    assert_eq!(bill["extra_usage"], "23.00", "{bill}");
+    let november = bills(&kestrel, "2026-11-01", "2026-11-30").await.unwrap();
+    let bedrock = november
+        .iter()
+        .find(|bill| bill["provider"] == "aws_bedrock")
+        .unwrap();
+    let check = &bedrock["reconciliation"];
+    // Checked as fee plus extra usage, not as 973.40 no message explains.
+    assert_eq!(check["contract_kind"], "flat", "{bedrock}");
+    assert_eq!(check["unexplained"], "0.00", "{bedrock}");
 }
