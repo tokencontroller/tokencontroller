@@ -55,7 +55,7 @@ jobs:
           folder="manifests/t/TokenController/tc/$version"
           for file in winget/*; do
             name="$(basename "$file")"
-            sha="$(gh api "repos/$login/winget-pkgs/contents/$folder/$name?ref=$BRANCH" --jq .sha 2>/dev/null || true)"
+            sha="$(gh api "repos/$login/winget-pkgs/contents/$folder/$name?ref=$BRANCH" --jq .sha 2>/dev/null)" || sha=""
             args=(-f message="Update $name" -f branch="$BRANCH" -f content="$(base64 -w0 "$file")")
             if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
             gh api -X PUT "repos/$login/winget-pkgs/contents/$folder/$name" "${args[@]}" --jq .commit.sha
