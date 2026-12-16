@@ -2,7 +2,8 @@
 # from the release's SHA256SUMS with the release.py on this branch, attaches
 # winget-manifest.zip to the release again, and submits it with wingetcreate
 # when the WINGET_TOKEN secret exists. release.yml does the same on a tag;
-# this workflow is for when that job failed and the tag must not move.
+# this workflow is for when that job failed and the tag must not move. With
+# pr_branch it updates an open winget-pkgs pull request in place instead.
 name: Submit to winget
 
 on:
@@ -12,6 +13,10 @@ on:
         description: "The release tag, such as v1.0.0"
         required: true
         default: v1.0.0
+      pr_branch:
+        description: "Branch of an open winget-pkgs pull request to update in place, instead of opening a new one"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -35,7 +40,29 @@ jobs:
           python3 apps/cli/packaging/release.py winget "$version" release/SHA256SUMS winget
           7z a winget-manifest.zip ./winget/*
           gh release upload "$TAG" winget-manifest.zip --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Update the open pull request's branch
+        if: inputs.pr_branch != ''
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          BRANCH: ${{ inputs.pr_branch }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          # Writes the three files onto the branch of the pull request a
+          # moderator asked to change, one commit each, through the contents
+          # API. Touches only manifests, so the token needs no workflow scope.
+          version="${TAG#v}"
+          login="$(gh api user --jq .login)"
+          folder="manifests/t/TokenController/tc/$version"
+          for file in winget/*; do
+            name="$(basename "$file")"
+            sha="$(gh api "repos/$login/winget-pkgs/contents/$folder/$name?ref=$BRANCH" --jq .sha 2>/dev/null || true)"
+            args=(-f message="Update $name" -f branch="$BRANCH" -f content="$(base64 -w0 "$file")")
+            if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
+            gh api -X PUT "repos/$login/winget-pkgs/contents/$folder/$name" "${args[@]}" --jq .commit.sha
+          done
+          echo "Updated $login/winget-pkgs:$BRANCH" >> "$GITHUB_STEP_SUMMARY"
       - name: Sync the winget-pkgs fork
+        if: inputs.pr_branch == ''
         env:
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
@@ -45,6 +72,7 @@ jobs:
           login="$(gh api user --jq .login)" || { echo "Could not read the token account, fork not synced."; exit 0; }
           gh api -X POST "repos/$login/winget-pkgs/merge-upstream" -f branch=master || echo "Fork not synced, wingetcreate will say why."
       - name: Submit it to winget
+        if: inputs.pr_branch == ''
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
