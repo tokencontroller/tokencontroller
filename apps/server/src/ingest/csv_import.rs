@@ -284,13 +284,16 @@ fn entry_from_cells(cells: &BTreeMap<&str, &str>) -> Result<NewTokenEntry, Strin
         provider: text(cells, "provider"),
         started_at: time(cells, "started_at")?,
         ended_at: time(cells, "ended_at")?,
-        tokens: TokensInput {
+        tokens: Some(TokensInput {
             input: count(cells, "tokens.input")?,
             output: count(cells, "tokens.output")?,
             cache_write: count(cells, "tokens.cache_write")?,
             cache_read: count(cells, "tokens.cache_read")?,
             other: other_kinds(cells)?,
-        },
+        }),
+        usage: None,
+        usage_format: None,
+        response_id: None,
         reported_cost,
         summary: text(cells, "summary"),
         facts: Facts::default(),
@@ -358,7 +361,7 @@ mod tests {
             first.entry.summary.as_deref(),
             Some("Fixed the cart, and tests")
         );
-        assert_eq!(first.entry.tokens.input, Some(1200));
+        assert_eq!(first.entry.tokens.as_ref().unwrap().input, Some(1200));
         assert_eq!(first.entry.tags["team"], "web");
         assert_eq!(first.tags["feature"], "KD-214");
         assert_eq!(first.reported_cost.unwrap().nanos(), 420_000_000);
@@ -383,7 +386,7 @@ mod tests {
             claude-code;claude-sonnet-5;2026-09-18T09:12:00Z;2026-09-18T09:40:00Z;1 200;0,5\n";
         let rows = parse(file).unwrap();
         let entry = rows[0].result.as_ref().unwrap();
-        assert_eq!(entry.entry.tokens.input, Some(1200));
+        assert_eq!(entry.entry.tokens.as_ref().unwrap().input, Some(1200));
         // A kind left out has no tokens.
         assert_eq!(
             entry.messages[0].tokens,

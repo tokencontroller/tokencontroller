@@ -83,6 +83,9 @@ impl TokensInput {
             counts.set(kind, count.unwrap_or(0));
         }
         for (name, count) in &self.other {
+            if super::usage::PROVIDER_FIELDS.contains(&name.as_str()) {
+                return Err(EntryError(super::usage::provider_field_in_tokens(name)));
+            }
             let kind = tokencontroller_core::TokenKind::new(name)
                 .map_err(|error| EntryError(format!("tokens: {error}")))?;
             let added = counts
@@ -259,8 +262,25 @@ pub struct NewTokenEntry {
     #[schema(value_type = String, format = DateTime)]
     pub ended_at: OffsetDateTime,
     /// Counts by kind. A kind left out has no tokens; no kind at all is a
-    /// count error.
-    pub tokens: TokensInput,
+    /// count error. Send `tokens`, or the provider's `usage` object.
+    #[serde(default)]
+    pub tokens: Option<TokensInput>,
+    /// Instead of `tokens`: the `usage` object of one provider API response,
+    /// pasted as it came, read on the server with `usage_format`.
+    #[serde(default)]
+    #[schema(value_type = Option<super::usage::ProviderUsageSchema>)]
+    pub usage: Option<serde_json::Value>,
+    /// Whose usage object `usage` is: `anthropic` (Messages API) or
+    /// `openai` (Responses or Chat Completions API). Required with `usage`.
+    #[serde(default)]
+    #[schema(value_type = Option<super::usage::UsageFormat>)]
+    pub usage_format: Option<String>,
+    /// The provider's id for the API response, such as Anthropic's
+    /// `msg_…` or `OpenAI`'s `resp_…` or `chatcmpl-…`. It is the message id
+    /// of the call, so sending the same response again counts it once, with
+    /// or without a `session_id`.
+    #[serde(default)]
+    pub response_id: Option<String>,
     /// The agent's own cost figure in US dollars, a fact about the message.
     /// The cost shown is counts × the price table.
     #[serde(default)]
@@ -440,8 +460,10 @@ impl NewTokenEntry {
     /// # Errors
     ///
     /// An [`EntryError`] naming the first field that is wrong.
-    pub fn check(self) -> Result<CheckedTokenEntry, EntryError> {
+    pub fn check(mut self) -> Result<CheckedTokenEntry, EntryError> {
         label("agent_harness", &self.agent_harness)?;
+        optional_label("response_id", self.response_id.as_ref())?;
+        self.tokens = Some(self.read_tokens()?);
         optional_label("agent_name", self.agent_name.as_ref())?;
         label("model", &self.model)?;
         optional_label("feature", self.feature.as_ref())?;
@@ -497,18 +519,59 @@ impl NewTokenEntry {
         })
     }
 
+    /// The entry's counts: `tokens` as sent, or the provider's `usage`
+    /// object read into token kinds.
+    fn read_tokens(&self) -> Result<TokensInput, EntryError> {
+        match (&self.tokens, &self.usage, &self.usage_format) {
+            (Some(_), Some(_), _) => Err(EntryError(
+                "send either tokens or usage, not both".to_owned(),
+            )),
+            (Some(tokens), None, None) => Ok(tokens.clone()),
+            (Some(_) | None, None, Some(_)) => Err(EntryError(
+                "usage_format goes with usage: send the provider's usage object as usage".to_owned(),
+            )),
+            (None, Some(usage), Some(format)) => {
+                if !self.messages.is_empty() {
+                    return Err(EntryError(
+                        "usage is one API response: send each response as its own token entry with its response_id, or send messages with tokens".to_owned(),
+                    ));
+                }
+                super::usage::read(super::usage::UsageFormat::parse(format)?, usage)
+            }
+            (None, Some(_), None) => Err(EntryError(
+                "usage_format is missing: say whose usage object usage is, \"anthropic\" or \"openai\"".to_owned(),
+            )),
+            (None, None, None) => Err(EntryError(
+                "tokens is missing: send the counts by kind as tokens, or the provider's usage object as usage with usage_format".to_owned(),
+            )),
+        }
+    }
+
+    /// The counts as read by [`NewTokenEntry::check`].
+    fn counts(&self) -> Result<Option<TokenCounts>, EntryError> {
+        self.tokens.as_ref().map_or(Ok(None), TokensInput::counts)
+    }
+
     fn check_messages(
         &self,
         reported_cost: Option<Money>,
     ) -> Result<Vec<CheckedMessage>, EntryError> {
         if self.messages.is_empty() {
             return Ok(vec![CheckedMessage {
-                message_id: WHOLE_SESSION_MESSAGE.to_owned(),
+                message_id: self
+                    .response_id
+                    .clone()
+                    .unwrap_or_else(|| WHOLE_SESSION_MESSAGE.to_owned()),
                 model: self.model.clone(),
                 at: self.ended_at,
-                tokens: self.tokens.counts()?,
+                tokens: self.counts()?,
                 reported_cost,
             }]);
+        }
+        if self.response_id.is_some() {
+            return Err(EntryError(
+                "response_id names one API response: give each of the messages its own message_id instead".to_owned(),
+            ));
         }
         if self.messages.len() > MAX_MESSAGES {
             return Err(EntryError(format!(
@@ -547,7 +610,7 @@ impl NewTokenEntry {
                 reported_cost: cost("message reported_cost", message.reported_cost.as_ref())?,
             });
         }
-        if let (Some(sum), Some(tokens)) = (sum, self.tokens.counts()?)
+        if let (Some(sum), Some(tokens)) = (sum, self.counts()?)
             && sum != tokens
         {
             return Err(EntryError(
@@ -701,7 +764,7 @@ mod tests {
             "reported_cost": 0.031,
             "summary": "Answered refund question for order 1182",
             "project": "support",
-            "tags": { "client": "acme", "purpose": "support" },
+            "tags": { "client": "acme" },
             "facts": { "turns": 3, "result": "https://example.com/pr/1" }
         })
     }
@@ -835,6 +898,86 @@ mod tests {
         let mut value = docs_example();
         value.as_object_mut().unwrap().remove("model");
         assert!(checked(value).is_err());
+    }
+
+    #[test]
+    fn a_providers_usage_object_takes_the_place_of_tokens() {
+        let mut value = docs_example();
+        value.as_object_mut().unwrap().remove("tokens");
+        value["usage_format"] = serde_json::json!("openai");
+        value["usage"] = serde_json::json!({
+            "input_tokens": 1840,
+            "input_tokens_details": {"cached_tokens": 1536},
+            "output_tokens": 420,
+            "output_tokens_details": {"reasoning_tokens": 256}
+        });
+        value["response_id"] = serde_json::json!("resp_0a1b2c");
+        let entry = checked(value.clone()).unwrap();
+        assert_eq!(entry.messages.len(), 1);
+        // The provider's response id is the message id, so a retry is the
+        // same message.
+        assert_eq!(entry.messages[0].message_id, "resp_0a1b2c");
+        let tokens = entry.messages[0].tokens.as_ref().unwrap();
+        assert_eq!(tokens.get(&tokencontroller_core::TokenKind::INPUT), 304);
+        assert_eq!(
+            tokens.get(&tokencontroller_core::TokenKind::CACHE_READ),
+            1536
+        );
+        assert_eq!(tokens.get(&tokencontroller_core::TokenKind::OUTPUT), 420);
+        assert_eq!(tokens.iter().filter(|(_, count)| *count > 0).count(), 3);
+
+        let refused = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut broken = value.clone();
+            change(&mut broken);
+            checked(broken).unwrap_err().0
+        };
+        assert_eq!(
+            refused(&|body| body["tokens"] = serde_json::json!({"input": 1})),
+            "send either tokens or usage, not both"
+        );
+        assert!(
+            refused(&|body| {
+                body.as_object_mut().unwrap().remove("usage_format");
+            })
+            .starts_with("usage_format is missing")
+        );
+        assert!(
+            refused(&|body| {
+                body.as_object_mut().unwrap().remove("usage");
+            })
+            .starts_with("usage_format goes with usage")
+        );
+        assert!(
+            refused(&|body| {
+                body.as_object_mut().unwrap().remove("usage");
+                body.as_object_mut().unwrap().remove("usage_format");
+            })
+            .starts_with("tokens is missing")
+        );
+        assert!(
+            refused(&|body| body["usage_format"] = serde_json::json!("azure"))
+                .contains("must be \"anthropic\" or \"openai\"")
+        );
+        assert!(
+            refused(&|body| {
+                body["session_id"] = serde_json::json!("s1");
+                body["messages"] = serde_json::json!([{
+                    "message_id": "m1", "at": "2026-09-18T09:13:00Z", "tokens": {"input": 1}
+                }]);
+            })
+            .starts_with("usage is one API response")
+        );
+    }
+
+    #[test]
+    fn a_providers_field_name_is_no_token_kind() {
+        let mut value = docs_example();
+        value["tokens"] = serde_json::json!({"input_tokens": 2048, "output_tokens": 503});
+        let message = checked(value).unwrap_err().0;
+        assert!(
+            message.contains("is a field of a provider's usage object"),
+            "{message}"
+        );
     }
 
     #[test]
