@@ -734,6 +734,17 @@ async fn a_currency_without_a_rate_shows_dollars_with_a_note(pool: PgPool) {
             assert_eq!(text(&other, "currency"), "USD");
             assert!(!text(&other, "missing_rate").is_empty());
         }
+        // A CSV file has no place for the note: its download is refused.
+        for kind in ["cost", "deviation", "forecast"] {
+            let error = k
+                .get(
+                    &k.nadia,
+                    &format!("/reports/{kind}?{MARCH}&currency=EUR&format=csv"),
+                )
+                .await?
+                .refused(StatusCode::CONFLICT)?;
+            assert!(error.contains("EUR"), "{kind}: {error}");
+        }
         let in_dollars = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}"))
             .await?
