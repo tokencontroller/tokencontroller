@@ -4738,7 +4738,7 @@
         "tags": [
           "token entries"
         ],
-        "summary": "Report token entries: one message or session record, or a list. The\nperson of every message is the token's creator, or you when signed in.\nWhat arrived is stored first as a received record, without content text\nunless the organization keeps it. Each entry becomes message events; a message sent again with the same\nsession id and message id is the same record, and an entry with a\n`local_id` seen before adds nothing. The answer carries each entry's\ncost, label and the tags that are no value on record.",
+        "summary": "Report token entries: one message or session record, or a list. The\nperson of every message is the token's creator, or you when signed in.\nSend the counts by kind as `tokens`, or paste the `usage` object of an\nAnthropic or `OpenAI` response as it came, with `usage_format` and the\nprovider's `response_id`. What arrived is stored first as a received\nrecord, without content text unless the organization keeps it. Each\nentry becomes message events; a message sent again with the same session\nid and message id, or the same `response_id`, is the same record, and an\nentry with a `local_id` seen before adds nothing. The answer carries each\nentry's cost, label and the tags that are no value on record.",
         "operationId": "create_token_entries",
         "requestBody": {
           "content": {
@@ -4761,7 +4761,17 @@
             }
           },
           "400": {
-            "description": "A token entry breaks the schema; no message was made, the received record is kept",
+            "description": "The body is not JSON, or a token entry breaks the schema; the message names the field. No message was made; a body that is JSON is kept as a received record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request has no Content-Type: application/json header",
             "content": {
               "application/json": {
                 "schema": {
@@ -4899,6 +4909,54 @@
         "examples": [
           "0.031"
         ]
+      },
+      "AnthropicCacheCreation": {
+        "type": "object",
+        "description": "Anthropic's `usage.cache_creation`.",
+        "properties": {
+          "ephemeral_1h_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted as `cache_write_1h`.",
+            "minimum": 0
+          },
+          "ephemeral_5m_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted as `cache_write_5m`.",
+            "minimum": 0
+          }
+        }
+      },
+      "AnthropicServerToolUse": {
+        "type": "object",
+        "description": "Anthropic's `usage.server_tool_use`.",
+        "properties": {
+          "web_fetch_requests": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Not counted: a web fetch costs only the tokens it brings in.",
+            "minimum": 0
+          },
+          "web_search_requests": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted as `web_search`, one per search.",
+            "minimum": 0
+          }
+        }
       },
       "ApiToken": {
         "type": "object",
@@ -7642,8 +7700,7 @@
           "agent_harness",
           "model",
           "started_at",
-          "ended_at",
-          "tokens"
+          "ended_at"
         ],
         "properties": {
           "agent_harness": {
@@ -7713,6 +7770,13 @@
             "description": "The agent's own cost figure in US dollars, a fact about the message.\nThe cost shown is counts × the price table.",
             "example": "0.031"
           },
+          "response_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's id for the API response, such as Anthropic's\n`msg_…` or `OpenAI`'s `resp_…` or `chatcmpl-…`. It is the message id\nof the call, so sending the same response again counts it once, with\nor without a `session_id`."
+          },
           "session_id": {
             "type": [
               "string",
@@ -7748,8 +7812,37 @@
             "description": "Any other tags, one value per tag name. They win over rules."
           },
           "tokens": {
-            "$ref": "#/components/schemas/TokensInput",
-            "description": "Counts by kind. A kind left out has no tokens; no kind at all is a\ncount error."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokensInput",
+                "description": "Counts by kind. A kind left out has no tokens; no kind at all is a\ncount error. Send `tokens`, or the provider's `usage` object."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderUsage",
+                "description": "Instead of `tokens`: the `usage` object of one provider API response,\npasted as it came, read on the server with `usage_format`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage_format": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsageFormat",
+                "description": "Whose usage object `usage` is: `anthropic` (Messages API) or\n`openai` (Responses or Chat Completions API). Required with `usage`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -7777,6 +7870,78 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "OpenaiCacheWriteDetails": {
+        "type": "object",
+        "description": "`OpenAI`'s `cache_write_tokens_details`.",
+        "properties": {
+          "ttl_12h_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "ttl_30m_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "OpenaiInputDetails": {
+        "type": "object",
+        "description": "`OpenAI`'s `input_tokens_details` or `prompt_tokens_details`.",
+        "properties": {
+          "cache_write_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Written to the cache: counted as a cache write and taken out of\ninput.",
+            "minimum": 0
+          },
+          "cache_write_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiCacheWriteDetails",
+                "description": "The cache writes by how long they are kept: `ttl_30m_tokens` as\n`cache_write_30m`, `ttl_12h_tokens` as `cache_write_12h`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cached_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Read from the cache: counted as `cache_read` and taken out of input.",
+            "minimum": 0
+          }
+        }
+      },
+      "OpenaiOutputDetails": {
+        "type": "object",
+        "description": "`OpenAI`'s `output_tokens_details` or `completion_tokens_details`.",
+        "properties": {
+          "reasoning_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Already inside the output tokens; not counted again.",
+            "minimum": 0
           }
         }
       },
@@ -8257,6 +8422,141 @@
             "items": {
               "$ref": "#/components/schemas/PriceRowView"
             }
+          }
+        }
+      },
+      "ProviderUsage": {
+        "type": "object",
+        "description": "The usage object as the OpenAPI document shows it: the fields of the\nthree shapes the endpoint reads. Any other field is left as it came and\ndoes not count.",
+        "properties": {
+          "cache_creation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnthropicCacheCreation",
+                "description": "Anthropic: the cache writes by how long they are kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache_creation_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: tokens written to the cache.",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: tokens read from the cache.",
+            "minimum": 0
+          },
+          "completion_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI` Chat Completions: output tokens, reasoning included.",
+            "minimum": 0
+          },
+          "completion_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiOutputDetails",
+                "description": "`OpenAI` Chat Completions: what the completion tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: input tokens that were neither read from nor written to\nthe cache. `OpenAI` Responses: every input token, cached ones\nincluded.",
+            "minimum": 0
+          },
+          "input_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiInputDetails",
+                "description": "`OpenAI` Responses: what the input tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic and `OpenAI` Responses: output tokens, reasoning included.",
+            "minimum": 0
+          },
+          "output_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiOutputDetails",
+                "description": "`OpenAI` Responses: what the output tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI` Chat Completions: every input token, cached ones included.",
+            "minimum": 0
+          },
+          "prompt_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiInputDetails",
+                "description": "`OpenAI` Chat Completions: what the prompt tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server_tool_use": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnthropicServerToolUse",
+                "description": "Anthropic: server tools the call ran."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI`: the sum of the others. Not read.",
+            "minimum": 0
           }
         }
       },
@@ -9442,6 +9742,14 @@
           "description": "Any other kind, by its name: small letters, digits and `_`.",
           "minimum": 0
         }
+      },
+      "UsageFormat": {
+        "type": "string",
+        "description": "Whose usage object `usage` is.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ]
       }
     },
     "securitySchemes": {

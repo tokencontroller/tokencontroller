@@ -43,7 +43,7 @@ A signal named like a tag, such as `project`, is the sender's own assignment. It
 
 ### Token kinds {#token-kinds}
 
-A token kind is an open name. Today: `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`.
+A token kind is an open name. Today: `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`, and from OpenAI's usage objects `cache_write_30m` and `cache_write_12h`. Each kind counts tokens no other kind holds, so they add up: a provider's usage object is read that way on arrival (see [Usage objects](/reference/token-entry#usage)).
 
 | Kind | Priced as |
 | --- | --- |
