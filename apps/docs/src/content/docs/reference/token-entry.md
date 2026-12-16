@@ -30,7 +30,7 @@ Set by Token Controller: person, contract, cost, label, the defaults of the tags
 
 ## Signals {#signals}
 
-These names have a field of their own. Any other name is kept as it came, such as `organization.id`, the organization an agent was signed in to, which the [shipped sign-in rule](/attribute/rules#defaults) reads.
+These names have a field of their own. Any other name is kept as it came, such as `organization.id`, the organization an agent was signed in to, which the [shipped sign-in rule](/attribute/rules#defaults) reads, or `cloud.region`, the region the calls ran in, such as `europe-west1` or `eu`, which prices them at the [region's price](/reference/pricing-tables#regions).
 
 | Signal | Meaning |
 | --- | --- |

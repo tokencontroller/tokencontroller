@@ -1,0 +1,17 @@
+# Regional prices, names a cloud gives a model, and fixed fees on cloud bills
+
+Organizations that buy models only through Bedrock, Vertex and Foundry hit three gaps: their EU prices were the global ones, about 9 percent under the bill; a Bedrock application inference profile ARN or an Azure deployment name was never priced; and provisioned throughput on a cloud's bill showed as what no message explains. Each is closed with what the model already has. No record type and no field is added.
+
+- **A region is a name in front of the model.** The managed table keeps LiteLLM's regional entries with the region in front (`eu/gpt-5.1` for Azure's EU data zone, `eu-central-1/…` for a Bedrock region) and works out rows from LiteLLM's regional multipliers (`regional/<model>` for a Vertex regional or multi-region endpoint, `eu/` and `us/` for OpenAI data residency). A message says where it ran with the signal `cloud.region`, OpenTelemetry's name for it, as a resource attribute or a token entry signal. Each token kind takes the row under `<region>/<model>`, else `regional/<model>` for any region but `global`, else `<model>`. The source of a row still decides first (ADR 0024, ADR 0031), so a row entered by hand for the model wins over a managed row for its region. Without the signal nothing changes.
+- **A name a cloud gives a model gets the organization's own rows.** An org manager prices the name as a model the table has (`POST /price-table/same-as`), which writes ordinary price rows for the name with every price that model has had. The rows do not follow a later price change of the model; a link from name to model that does would be a new record, and the copy is enough until a customer shows otherwise.
+- **A fee on a metered contract's bill is checked like a plan.** A cloud export's provisioned throughput lines (found by "provisioned" in the usage type, SKU or meter) become the bill's `fee`, and the rest its `extra_usage`, on the provider's metered contract. The check of a metered contract's bill that gives a fee is formula 6, fee plus extra usage, and covered is what the provisioned capacity was worth at list prices. The contract stays metered, so a month without provisioned throughput is checked as before and its messages are not "on a plan".
+
+## Why
+
+The telemetry of Claude Code and Codex carries no region, and the cloud exports carry it only on the bill, where it cannot price a message. A signal the sender sets is the one place a message can say it, and OpenTelemetry already has a name for it. Region in the model name needs no change to the price row, the price file or the table screen, and it is how LiteLLM and Bedrock (`eu.anthropic.…`) already name regional prices. Copying prices onto a name reuses the organization's rows, which the table, the reversal and the screen already handle. A bill's fee and extra usage already exist for plans; provisioned throughput is the same thing, a fixed fee beside metered usage.
+
+## Consequences
+
+- About 2,800 more managed rows. The price table indexes rows by model name, so the lookup stays one index read per candidate name.
+- Messages taken in before this change keep their figures unless they carry `cloud.region`, which no shipped collector sets.
+- A Vertex message with `cloud.region` set and a model LiteLLM gives no regional multiplier for still takes the global price; a row of the organization's own under `regional/<model>` fixes it.

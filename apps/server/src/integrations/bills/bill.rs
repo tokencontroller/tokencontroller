@@ -163,6 +163,9 @@ pub struct PulledBill {
     is_final: bool,
     exchange_rate: Option<Decimal>,
     provider_name: Option<String>,
+    /// The part of the gross that is a fixed fee rather than metered usage,
+    /// such as a cloud's provisioned throughput.
+    fixed_fee: Option<Money>,
 }
 
 impl PulledBill {
@@ -216,6 +219,7 @@ impl PulledBill {
             is_final,
             exchange_rate: None,
             provider_name: None,
+            fixed_fee: None,
         })
     }
 
@@ -240,6 +244,32 @@ impl PulledBill {
     pub fn with_exchange_rate(mut self, rate: Decimal) -> Self {
         self.exchange_rate = Some(rate);
         self
+    }
+
+    /// The same bill with a part of its gross that is a fixed fee rather
+    /// than metered usage, such as a cloud's provisioned throughput. Zero
+    /// or less is no fee.
+    #[must_use]
+    pub fn with_fixed_fee(mut self, fee: Money) -> Self {
+        self.fixed_fee = (fee.nanos() > 0).then_some(fee);
+        self
+    }
+
+    /// The fee and extra usage parts of the bill, when part of it is a
+    /// fixed fee: the fee, at most the net, and the rest of the net as
+    /// extra usage, so discounts and credits come off the usage first.
+    /// `(None, None)` for a bill that is all metered usage.
+    #[must_use]
+    pub fn fee_parts(&self) -> (Option<Money>, Option<Money>) {
+        let net = self.figures.net;
+        let Some(fee) = self.fixed_fee else {
+            return (None, None);
+        };
+        let fee = if fee.nanos() > net.nanos() { net } else { fee };
+        match net.checked_sub(fee) {
+            Ok(extra) => (Some(fee), Some(extra)),
+            Err(_) => (None, None),
+        }
     }
 
     /// The same bill under a provider name that has no [`BillProvider`],
@@ -399,6 +429,37 @@ mod tests {
         assert_eq!(
             BillFigures::from_gross(usd(1000), usd(100), usd(50)).unwrap(),
             figures
+        );
+    }
+
+    #[test]
+    fn a_fixed_fee_is_the_fee_part_and_credits_come_off_the_usage() {
+        let figures = BillFigures::from_gross(usd(1000), usd(0), usd(50)).unwrap();
+        let lines = vec![line(usd(900)), line(usd(100))];
+        let plain = bill(figures, lines).unwrap();
+        assert_eq!(plain.fee_parts(), (None, None));
+        assert_eq!(
+            plain.clone().with_fixed_fee(usd(0)).fee_parts(),
+            (None, None)
+        );
+        assert_eq!(
+            plain.clone().with_fixed_fee(usd(-1)).fee_parts(),
+            (None, None)
+        );
+        // 900 of provisioned throughput: 950 net is 900 fee and 50 usage.
+        assert_eq!(
+            plain.clone().with_fixed_fee(usd(900)).fee_parts(),
+            (Some(usd(900)), Some(usd(50)))
+        );
+        // A fee of exactly the net leaves no usage.
+        assert_eq!(
+            plain.clone().with_fixed_fee(usd(950)).fee_parts(),
+            (Some(usd(950)), Some(usd(0)))
+        );
+        // Credits larger than the usage come off the fee too.
+        assert_eq!(
+            plain.with_fixed_fee(usd(1000)).fee_parts(),
+            (Some(usd(950)), Some(usd(0)))
         );
     }
 

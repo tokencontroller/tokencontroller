@@ -36,6 +36,12 @@ For organizations that pay OpenAI for API usage. An organization owner creates a
 
 Any bill can be uploaded as CSV, and this is the way for Bedrock, Vertex and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the cloud's own cost export. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and whether it is new, restates the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
 
+#### Provisioned throughput {#provisioned}
+
+A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throughput, Vertex AI Provisioned Throughput (GSUs) or Azure OpenAI provisioned deployments (PTUs). It is a fixed fee for capacity, not usage by the token, so no message could explain it. Token Controller finds those lines by the word "provisioned" in the usage type, SKU or meter, and makes their sum the bill's `fee`; the rest of the bill is its `extra_usage`. Credits and discounts come off the extra usage first. The bill stays on the provider's metered contract and is [checked](#reconciliation) as fee plus extra usage, like a plan: the cost of its messages minus the extra usage is what the provisioned throughput covered. A month without provisioned throughput is checked as metered, as before.
+
+To see what the provisioned capacity was worth, price the provisioned model's name as the model it serves; see [Names a cloud gives a model](/account/price-table#names).
+
 ### By hand {#manual}
 
 For a seat plan or any bill no API reports, choose _Add a bill_. Pick the contract, or leave _The provider's only contract_, or name a new one with its kind, metered or flat. For a flat contract, give the fee or the extra usage too; either is enough, since the bill is their sum.
@@ -54,6 +60,7 @@ Each bill has one contract, and the check runs on the bill's own date range agai
 | --- | --- |
 | Metered | Bill = cost of the messages with this contract in the range + what the bill has that no message explains |
 | Flat | Bill = fee + extra usage. The cost of its messages minus extra usage is covered by the plan. |
+| Metered, with a fee on the bill | The same as flat, for a cloud's [provisioned throughput](#provisioned): the fee is not what no message explains. |
 
 What no message explains is a line on the bill: usage in the provider's own chat app, or per-call fees the agent does not report. It must be zero or positive. Negative means a message is wrong: a wrong count, a wrong model, a price row that is too high, or a message under the wrong contract. Find it and reverse it.
 

@@ -249,6 +249,9 @@ struct Totals {
     currency: Option<Currency>,
     scope: Option<String>,
     usage: BTreeMap<(Date, Option<String>, String), Money>,
+    /// The usage rows that are provisioned throughput: a fixed fee for
+    /// capacity, not metered by token.
+    provisioned: Vec<Money>,
     discounts: Vec<Money>,
     credits: Vec<Money>,
 }
@@ -286,6 +289,7 @@ pub(super) fn parse(
         currency: None,
         scope: None,
         usage: BTreeMap::new(),
+        provisioned: Vec::new(),
         discounts: Vec::new(),
         credits: Vec::new(),
     };
@@ -315,6 +319,7 @@ pub(super) fn parse(
     let credit = Money::sum(totals.credits, currency)
         .and_then(Money::checked_neg)
         .map_err(too_large)?;
+    let provisioned = Money::sum(totals.provisioned, currency).map_err(too_large)?;
     let lines = totals
         .usage
         .into_iter()
@@ -337,12 +342,16 @@ pub(super) fn parse(
         source_api: cloud.source_api(),
         scope,
     };
-    PulledBill::from_lines(origin, period, lines, discount, credit, true).map_err(|error| {
-        CsvBillError::file(match error {
-            BillError::Money(_) => "The amounts in this export are too large to add up.".to_owned(),
-            other => format!("The export does not add up: {other}."),
+    PulledBill::from_lines(origin, period, lines, discount, credit, true)
+        .map(|bill| bill.with_fixed_fee(provisioned))
+        .map_err(|error| {
+            CsvBillError::file(match error {
+                BillError::Money(_) => {
+                    "The amounts in this export are too large to add up.".to_owned()
+                }
+                other => format!("The export does not add up: {other}."),
+            })
         })
-    })
 }
 
 fn not_an_export(cloud: Cloud) -> CsvBillError {
@@ -411,6 +420,9 @@ impl Row<'_> {
         };
         match charge {
             Charge::Usage => {
+                if self.is_provisioned() {
+                    totals.provisioned.push(cost);
+                }
                 let key = self.line_key(period)?;
                 let sum = match totals.usage.get(&key) {
                     Some(earlier) => earlier.checked_add(cost).map_err(|_| self.too_large())?,
@@ -471,6 +483,25 @@ impl Row<'_> {
                         .any(|word| product.contains(word))
             }
         }
+    }
+
+    /// Whether the row is provisioned throughput, which each cloud names in
+    /// its usage type, SKU or meter: Bedrock Provisioned Throughput, Vertex
+    /// AI Provisioned Throughput, Azure `OpenAI` Provisioned Managed
+    /// deployments.
+    fn is_provisioned(&self) -> bool {
+        [Role::Description, Role::ItemDescription, Role::ProductName]
+            .into_iter()
+            .any(|role| {
+                let text: String = self
+                    .columns
+                    .value(self.record, role)
+                    .chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .map(|c| c.to_ascii_lowercase())
+                    .collect();
+                text.contains("provisioned")
+            })
     }
 
     /// Whether the row belongs to the month: by its invoice month where the
@@ -688,6 +719,12 @@ mod tests {
     const VERTEX_BIGQUERY: &str =
         include_str!("../../../../tests/fixtures/bills/vertex_bigquery_export.csv");
     const FOUNDRY: &str = include_str!("../../../../tests/fixtures/bills/foundry_cost_details.csv");
+    const BEDROCK_PROVISIONED: &str =
+        include_str!("../../../../tests/fixtures/bills/bedrock_cur2_provisioned.csv");
+    const VERTEX_PROVISIONED: &str =
+        include_str!("../../../../tests/fixtures/bills/vertex_bigquery_provisioned.csv");
+    const FOUNDRY_PROVISIONED: &str =
+        include_str!("../../../../tests/fixtures/bills/foundry_cost_provisioned.csv");
 
     fn september() -> BillMonth {
         BillMonth::parse("2026-09").unwrap()
@@ -921,5 +958,62 @@ mod tests {
         for credit in ["PROMOTION", "FREE_TIER", "Promotion", ""] {
             assert_eq!(credit_charge(credit), Charge::Credit, "{credit}");
         }
+    }
+
+    #[test]
+    fn provisioned_throughput_is_the_fee_and_the_rest_is_extra_usage() {
+        let november = BillMonth::parse("2026-11").unwrap();
+        // gross, net, fee, extra usage, in nanos.
+        for (cloud, text, gross, net, fee, extra) in [
+            (
+                Cloud::Bedrock,
+                BEDROCK_PROVISIONED,
+                983_400_000_000_i64,
+                973_400_000_000_i64,
+                950_400_000_000_i64,
+                23_000_000_000_i64,
+            ),
+            (
+                Cloud::Vertex,
+                VERTEX_PROVISIONED,
+                233_000_000_000,
+                233_000_000_000,
+                200_000_000_000,
+                33_000_000_000,
+            ),
+            (
+                Cloud::Foundry,
+                FOUNDRY_PROVISIONED,
+                1_393_750_000_000,
+                1_393_750_000_000,
+                1_380_000_000_000,
+                13_750_000_000,
+            ),
+        ] {
+            let bill = parse(cloud, text, november).unwrap();
+            assert_eq!(bill.gross().nanos(), gross, "{cloud:?}");
+            assert_eq!(bill.net().nanos(), net, "{cloud:?}");
+            let (fee_part, extra_part) = bill.fee_parts();
+            assert_eq!(fee_part.map(Money::nanos), Some(fee), "{cloud:?}");
+            assert_eq!(extra_part.map(Money::nanos), Some(extra), "{cloud:?}");
+            // The provisioned throughput stays a line of the bill.
+            assert!(
+                bill.lines().iter().any(|line| line.amount.nanos() == fee),
+                "{cloud:?}"
+            );
+            let uploaded = super::super::UploadedBill::from_pulled(&bill).unwrap();
+            assert_eq!(uploaded.amount.nanos(), net);
+            assert_eq!(uploaded.fee.map(Money::nanos), Some(fee));
+            assert_eq!(uploaded.extra_usage.map(Money::nanos), Some(extra));
+            assert_eq!(uploaded.contract_kind, None);
+        }
+    }
+
+    #[test]
+    fn a_bill_without_provisioned_throughput_has_no_fee() {
+        let bill = parse(Cloud::Bedrock, BEDROCK, september()).unwrap();
+        assert_eq!(bill.fee_parts(), (None, None));
+        let uploaded = super::super::UploadedBill::from_pulled(&bill).unwrap();
+        assert_eq!((uploaded.fee, uploaded.extra_usage), (None, None));
     }
 }

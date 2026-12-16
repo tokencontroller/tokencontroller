@@ -566,11 +566,12 @@ pub(super) fn new_bill(
         "currency": bill.currency().code(),
     })];
     lines.extend(bill.lines().iter().map(line_json));
+    let (fee, extra_usage) = bill.fee_parts();
     Ok(crate::bills::NewBill {
         contract: None,
         contract_kind: None,
-        fee: None,
-        extra_usage: None,
+        fee,
+        extra_usage,
         provider: bill.provider_name().to_owned(),
         range,
         amount: bill.net(),

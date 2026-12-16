@@ -54,3 +54,13 @@ test("sums a cloud's export into one month's bill", () => {
   expect(parseCloudExport("vertex", report, "2026-03").problem?.message).toMatch(/^This is not a Google Cloud billing export for Vertex AI/);
   expect(readBillCsv(report, "bedrock", null).problem?.message).toBe("Give the month the export is the bill for, such as 2026-03.");
 });
+
+test("provisioned throughput in a cloud's export is the bill's fee", () => {
+  const report = [
+    "line_item_usage_start_date,line_item_line_item_type,line_item_product_code,line_item_usage_type,line_item_unblended_cost,line_item_currency_code",
+    "2026-11-01T00:00:00Z,Usage,AmazonBedrock,EUC1-Claude4.5Sonnet-input-tokens,33.00,USD",
+    "2026-11-01T00:00:00Z,Usage,AmazonBedrock,EUC1-ProvisionedThroughput-Claude4.5Sonnet-ModelUnits,950.40,USD",
+  ].join("\n");
+  const read = parseCloudExport("bedrock", report, "2026-11");
+  expect(read.bills.map((b) => [b.amount, b.fee, b.extra_usage, b.contract_kind])).toEqual([[983.4e9, 950.4e9, 33e9, null]]);
+});

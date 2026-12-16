@@ -22,6 +22,7 @@ import type {
   NewTagSource,
   OrganizationChange,
   PartInput,
+  PriceAsModel,
   Tags,
   TicketMapping,
 } from "./contract";
@@ -188,6 +189,7 @@ export const api = {
   moveCutoff: (cutoff: string) => ok(typed.POST("/api/v1/cutoff", { body: { cutoff } })),
   priceTable: () => ok(typed.GET("/api/v1/price-table")),
   addPriceRow: (body: NewPriceRow) => ok(typed.POST("/api/v1/price-table/rows", { body })),
+  priceAsModel: (body: PriceAsModel) => ok(typed.POST("/api/v1/price-table/same-as", { body })),
   // Claude Code's managed prices (org managers)
   priceConnections: () => ok(typed.GET("/api/v1/price-connections")),
   connectPrices: (body: NewPriceConnection) => ok(typed.POST("/api/v1/price-connections", { body })),

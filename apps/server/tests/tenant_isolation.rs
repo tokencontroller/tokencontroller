@@ -1173,6 +1173,20 @@ fn organization_cases() -> Vec<Case> {
                     .expect(CREATED),
             ],
         ),
+        case(
+            "POST",
+            "/api/v1/price-table/same-as",
+            vec![
+                // Only Bravo has prices for claude-opus-5: Alpha cannot
+                // copy them.
+                post("/api/v1/price-table/same-as")
+                    .json(json!({"provider": "anthropic", "model": "alpha-deployment", "same_as": "claude-opus-5"}))
+                    .expect(BAD_REQUEST),
+                post("/api/v1/price-table/same-as")
+                    .json(json!({"provider": "anthropic", "model": "alpha-deployment", "same_as": "alpha-model"}))
+                    .expect(CREATED),
+            ],
+        ),
     ]
 }
 
@@ -2417,7 +2431,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 101, "{documented:?}");
+    assert_eq!(documented.len(), 102, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

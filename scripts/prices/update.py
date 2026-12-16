@@ -13,6 +13,14 @@ valid from today (UTC), and a model LiteLLM drops keeps its rows. The commit
 read goes into prices/litellm-commit. prices/overrides.csv is ours and is
 never touched here; its rows win over these (apps/server price_table).
 
+Regional prices keep the region in front of the model name, as the price
+table looks them up for a message that says where it ran: LiteLLM's Azure
+data zone entries (`azure/eu/gpt-5.1` becomes `eu/gpt-5.1`), its Bedrock
+in-region entries (`bedrock/eu-central-1/...` becomes `eu-central-1/...`),
+and rows worked out from LiteLLM's regional multipliers: `regional/<model>`
+for a Vertex model whose regional endpoints cost more than the global one,
+`eu/<model>` and `us/<model>` for an OpenAI model with data residency.
+
 Standard library only. Prints what changed.
 """
 
@@ -23,6 +31,7 @@ import datetime
 import decimal
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import urllib.request
@@ -52,6 +61,24 @@ PROVIDERS = {
 
 # The prefix LiteLLM puts in front of some model names, by its provider key.
 PREFIXES = ("vertex_ai/", "gemini/", "azure/", "azure_ai/", "bedrock/", "github_copilot/", "anthropic/", "openai/")
+
+# The regions LiteLLM writes between the prefix and the model name that we
+# keep, by our provider: Azure's data zones, and AWS regions. Anything else
+# there (a publisher, a commitment term, a route) is left out as before.
+AZURE_ZONES = {"eu", "us"}
+AWS_REGION = re.compile(r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$")
+
+# LiteLLM's multipliers for regional prices: the field, and the region name
+# the rows get in front of the model. Vertex charges one price for every
+# regional or multi-region endpoint and less for the global one; OpenAI
+# charges more for data residency in the EU and the US.
+REGIONAL_MULTIPLIERS = {
+    "gcp_vertex": (("regional_endpoint_uplift_multiplier", "regional"),),
+    "openai": (
+        ("regional_processing_uplift_multiplier_eu", "eu"),
+        ("regional_processing_uplift_multiplier_us", "us"),
+    ),
+}
 
 # LiteLLM's field -> our token kind (ADR 0028: kinds are open names).
 KINDS = {
@@ -94,15 +121,52 @@ def per_million(cost: object) -> str | None:
     return text
 
 
-def model_name(key: str) -> str | None:
-    """The model as a harness reports it, or None for names no harness sends."""
+def model_name(key: str, provider: str = "") -> str | None:
+    """The model as a harness reports it, or None for names no harness sends.
+
+    A regional entry keeps its region in front: `eu/gpt-5.1` for Azure's EU
+    data zone, `eu-central-1/anthropic.claude-v2:1` for a Bedrock region.
+    """
     for prefix in PREFIXES:
         if key.startswith(prefix):
             key = key[len(prefix):]
             break
-    if "/" in key or key.startswith("ft:") or not key:
+    if key.startswith("ft:") or not key:
         return None
+    if "/" in key:
+        region, _, rest = key.partition("/")
+        kept = (provider == "azure_foundry" and region in AZURE_ZONES) or (
+            provider == "aws_bedrock" and AWS_REGION.match(region) is not None
+        )
+        if not kept or not rest or "/" in rest or rest.startswith("ft:"):
+            return None
     return key
+
+
+def times(price: str, multiplier: object) -> str | None:
+    """A price per million times a multiplier, at most 9 decimals."""
+    if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float, str)):
+        return None
+    try:
+        factor = decimal.Decimal(str(multiplier))
+    except decimal.InvalidOperation:
+        return None
+    if factor <= 0:
+        return None
+    value = (decimal.Decimal(price) * factor).quantize(decimal.Decimal("0.000000001"), rounding=decimal.ROUND_HALF_UP).normalize()
+    return format(value, "f")
+
+
+def regional(provider: str, model: str, entry: dict, rows: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
+    """The regional names and token prices LiteLLM's multipliers give a model."""
+    found = []
+    for field, region in REGIONAL_MULTIPLIERS.get(provider, ()):
+        if field not in entry or "/" in model:
+            continue
+        scaled = {kind: times(price, entry[field]) for kind, price in rows.items()}
+        if all(price is not None for price in scaled.values()):
+            found.append((f"{region}/{model}", {kind: price for kind, price in scaled.items() if price is not None}))
+    return found
 
 
 def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
@@ -119,8 +183,10 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
         if not isinstance(entry, dict) or entry.get("mode") not in MODES:
             continue
         provider = PROVIDERS.get(entry.get("litellm_provider"))
-        model = model_name(key)
-        if provider is None or model is None:
+        if provider is None:
+            continue
+        model = model_name(key, provider)
+        if model is None:
             continue
         rows = {}
         for kind, field in KINDS.items():
@@ -137,20 +203,21 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
         # A provider that lists no cache write price charges cache writes as
         # input: the tokens are billed as plain input.
         rows.setdefault("cache_write", rows["input"])
-        name = (provider, model)
-        if name in dropped:
-            continue
-        if name in seen:
-            before = {k: v for (p, m, k), v in prices.items() if (p, m) == name}
-            if before != rows:
-                conflicts.append(f"{provider}/{model}: {seen[name]} and {key} differ; left out")
-                for kind in before:
-                    del prices[(provider, model, kind)]
-                dropped.add(name)
-            continue
-        seen[name] = key
-        for kind, price in rows.items():
-            prices[(provider, model, kind)] = price
+        for named, named_rows in [(model, rows), *regional(provider, model, entry, rows)]:
+            name = (provider, named)
+            if name in dropped:
+                continue
+            if name in seen:
+                before = {k: v for (p, m, k), v in prices.items() if (p, m) == name}
+                if before != named_rows:
+                    conflicts.append(f"{provider}/{named}: {seen[name]} and {key} differ; left out")
+                    for kind in before:
+                        del prices[(provider, named, kind)]
+                    dropped.add(name)
+                continue
+            seen[name] = key
+            for kind, price in named_rows.items():
+                prices[(provider, named, kind)] = price
     for (provider, model), found in sorted(searches.items()):
         if (provider, model) not in seen or (provider, model) in dropped:
             continue

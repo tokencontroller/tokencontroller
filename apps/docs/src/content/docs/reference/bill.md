@@ -14,7 +14,7 @@ The fields of a bill, as the bills endpoint and [CSV upload](/account/bills#csv)
 | `contract_kind` | `metered` or `flat`, for a contract this bill creates. Optional; `metered` when left out. |
 | `from`, `to` | The first and last day the bill covers, in UTC. Required. Reconciliation runs on this range. |
 | `amount` | What the provider charged under the contract in the range. Required. For a flat contract, the fee plus extra usage. |
-| `fee`, `extra_usage` | For a flat contract, the two parts of `amount`. Optional; with them the check shows what the plan covered. |
+| `fee`, `extra_usage` | For a flat contract, the two parts of `amount`. Optional; with them the check shows what the plan covered. A metered contract's bill may give them too, for a fixed part of the bill such as a cloud's provisioned throughput: it is then checked as fee plus extra usage. A cloud's cost export fills them in on its own; see [Provisioned throughput](/account/bills#provisioned). |
 | `currency` | Such as `USD`. Required. |
 | `exchange_rate` | To the organization's reporting currency, at the bill's last day. Optional; Token Controller fills it in when left out. |
 | `lines` | The provider's own detail, such as cost per workspace and day. Optional. |

@@ -1,0 +1,9 @@
+id,recorded_at,session,message,person,provider,model,at,input,output,cache_write,cache_read,cache_write_5m,cache_write_1h,kinds,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys,resource
+mv1,2026-11-03T11:00:00Z,V1,1,mara,gcp_vertex,claude-sonnet-4-5@20250929,2026-11-03T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,cloud.region=europe-west1
+mv2,2026-11-03T11:00:00Z,V2,1,tom,gcp_vertex,claude-sonnet-4-5@20250929,2026-11-03T10:30:00Z,1000000,100000,,,,,,claude-code,,,,,,cloud.region=global
+ma1,2026-11-04T11:00:00Z,A1,1,mara,azure_foundry,gpt-5.1,2026-11-04T10:00:00Z,2000000,100000,,,,,,codex-cli,,,,,,cloud.region=eu
+ma2,2026-11-04T11:00:00Z,A2,1,tom,azure_foundry,gpt-5.1,2026-11-04T10:30:00Z,2000000,100000,,,,,,codex-cli,,,,,,
+mb1,2026-11-05T11:00:00Z,B1,1,mara,aws_bedrock,eu.anthropic.claude-sonnet-4-5-20250929-v1:0,2026-11-05T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,cloud.region=eu-central-1
+mb2,2026-11-05T11:00:00Z,B2,1,mara,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop,2026-11-05T10:30:00Z,1000000,100000,,,,,,claude-code,,,,,,
+mb3,2026-11-05T11:00:00Z,B3,1,tom,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd7pt,2026-11-05T11:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+mb4,2026-11-05T11:00:00Z,B4,1,tom,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7new,2026-11-05T11:30:00Z,1000000,,,,,,,claude-code,,,,,,

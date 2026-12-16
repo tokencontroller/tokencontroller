@@ -91,13 +91,15 @@ pub use estimate::{Accept, BASIS_POINTS, Band, Distribution, DistributionError, 
 pub use event::{DateRange, Event, EventId, EventIdError, RangeError, Record};
 pub use extension::{Extension, NoExtension};
 pub use message::{
-    BUILT_ID_PREFIX, IdError, Message, MessageId, ModelRef, SessionFacts, SessionId, Signals,
+    BUILT_ID_PREFIX, IdError, Message, MessageId, ModelRef, REGION_SIGNAL, SessionFacts, SessionId,
+    Signals,
 };
 pub use money::{Currency, ExchangeRate, Money, MoneyError};
 pub use pattern::{PatternError, TextPattern};
 pub use plan::{Share, ShareSum};
 pub use price::{
-    CostLabel, MessageCost, PriceAttribute, PriceRow, PriceSource, PriceTable, date_of,
+    CostLabel, MessageCost, PriceAttribute, PriceRow, PriceSource, PriceTable, Priced, date_of,
+    regional_names,
 };
 pub use rules::{Rule, Scope, Signal, Then};
 pub use split::{AssignedBy, Label, Split, SplitError, SplitPart, SplitTarget};

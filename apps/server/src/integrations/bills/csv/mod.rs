@@ -88,7 +88,8 @@ pub struct UploadedBill {
 
 impl UploadedBill {
     /// A cloud export's bill as an uploaded one: the month's days as the
-    /// range, the net as the amount.
+    /// range, the net as the amount, and its provisioned throughput, if
+    /// any, as the fee beside the extra usage.
     ///
     /// # Errors
     ///
@@ -98,6 +99,7 @@ impl UploadedBill {
         let range = bill.period().range().ok_or_else(|| {
             CsvBillError::file(format!("{} is not a month with days.", bill.period()))
         })?;
+        let (fee, extra_usage) = bill.fee_parts();
         Ok(Self {
             provider: bill.provider_name().to_owned(),
             range,
@@ -107,8 +109,8 @@ impl UploadedBill {
             lines: bill.lines().to_vec(),
             contract: None,
             contract_kind: None,
-            fee: None,
-            extra_usage: None,
+            fee,
+            extra_usage,
         })
     }
 
