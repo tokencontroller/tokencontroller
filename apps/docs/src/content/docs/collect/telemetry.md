@@ -21,7 +21,7 @@ The endpoint stores what it received as a received record, after removing conten
 
 Each model call becomes a message with its token counts by kind, such as input, output, cache read and cache write; kinds are open names (see [token kinds](/reference/data-model#token-kinds)). Every other record, such as a tool run or a commit counter, is kept as an activity with its kind name. Cost comes from the [price table](/account/price-table) for every agent; the cost figure Claude Code sends along is kept as a signal and never shown as the cost.
 
-The person of a message is the member whose email the agent reports, else the person who created the organization token. Every other attribute the agent sends stays on the message as a [signal](/reference/data-model#signals).
+The person of a message is the member whose email the agent reports, else the person who created the organization token. Claude Code reports the email it is signed in with, so that address must be the member's. Codex signed in with an API key, Gemini CLI with an API key, and Copilot CLI report no email: their messages all land on the token's creator, so split them by repository or by agent with [rules](/attribute/rules) rather than by person. Every other attribute the agent sends stays on the message as a [signal](/reference/data-model#signals).
 
 | Agent | Provider it reports | Sign-in it reports |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ A message without a provider is priced when every provider in the price table ch
 
 ## Claude Code {#claude-code}
 
-An administrator adds this to Claude Code's managed settings:
+An administrator adds this to Claude Code's managed settings. On a Claude Team or Enterprise plan, an owner can paste it under claude.ai _Organization settings_ > _Claude Code_ > _Managed settings_, with no file on anyone's machine. One person can try it first in their own `~/.claude/settings.json`.
 
 ```json
 {
@@ -98,7 +98,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://app.tokencontroller.com/api/v1/ingest/otlp
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer tc_org_…"
 ```
 
-Setting the endpoint switches telemetry on. Copilot CLI reports each model call as a trace span, which Token Controller reads. Leave `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` off to send less data; the calls count either way. Session files are not read.
+Setting the endpoint switches telemetry on. Copilot CLI reports each model call as a trace span, which Token Controller reads. Leave `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` (older versions: `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`) off to send less data; the calls count either way. Session files are not read.
 
 ## Cursor Enterprise {#cursor}
 
