@@ -39,7 +39,7 @@ View reads cost per person inside the filter; no mode hides people behind team t
 
 ## The person of a message {#person}
 
-Every message has exactly one person: you for your own sessions, and for a CI agent or other automation the person who created the service token it reports with. That person's attributes travel with the message. To hand an automation over, move its service token to another person; messages from then on carry the new person.
+Every message has exactly one person: you for your own sessions, and for a CI agent or other automation the person who created the service token it reports with. Telemetry names its person by email or by one of the member's other ids, which an org manager adds under _Other ids_ in the table of people; telemetry that names no member is on _no person_ (see [Who a message belongs to](/collect/telemetry#person)). That person's attributes travel with the message. To hand an automation over, move its service token to another person; messages from then on carry the new person.
 
 ## Finance {#finance}
 

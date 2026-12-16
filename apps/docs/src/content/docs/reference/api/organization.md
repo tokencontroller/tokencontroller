@@ -11,7 +11,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `GET /organization/member-limit` | The member count and the plan's limit. | Anyone |
 | `GET /members` | Everyone in the organization. | Anyone |
 | `POST /members` | Invite someone by email. | Org manager, in the web app |
-| `PATCH /members/{id}`, `DELETE /members/{id}` | Change a member's name, email, role or filters; remove a member. | Org manager, in the web app |
+| `PATCH /members/{id}`, `DELETE /members/{id}` | Change a member's name, email, role, filters or other ids; remove a member. | Org manager, in the web app |
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
@@ -65,6 +65,7 @@ POST /api/v1/members
     "role": "agent_manager",
     "attributes": { "team": "web" },
     "filters": [],
+    "other_ids": [],
     "status": "invited",
     "invited_at": "2026-02-01T09:20:00Z",
     "joined_at": null
@@ -73,7 +74,7 @@ POST /api/v1/members
 }
 ```
 
-The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role` or `filters`; a new role or new filters replace the grants the old ones gave. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
 
 ## Grants {#grants}
 
