@@ -1859,7 +1859,7 @@
         "tags": [
           "members"
         ],
-        "summary": "Change a member's name, email, role or filters. A new role or new\nfilters replace the grants the old ones gave. Org managers only.",
+        "summary": "Change a member's name, email, role, filters or other ids. A new role or\nnew filters replace the grants the old ones gave. Org managers only.",
         "operationId": "update_member",
         "parameters": [
           {
@@ -1902,7 +1902,7 @@
             }
           },
           "409": {
-            "description": "The organization would have no org manager",
+            "description": "The organization would have no org manager, or an other id already names another member",
             "content": {
               "application/json": {
                 "schema": {
@@ -6641,6 +6641,16 @@
               "null"
             ]
           },
+          "other_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Other emails and account ids their agents may report, at most 20.\nReplaces the earlier ones; an empty list removes them. Each may name\nonly this member."
+          },
           "role": {
             "oneOf": [
               {
@@ -6704,6 +6714,7 @@
           "role",
           "attributes",
           "filters",
+          "other_ids",
           "status",
           "invited_at"
         ],
@@ -6740,6 +6751,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "other_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other emails and account ids their agents may report, such as a\nclaude.ai login. Telemetry that names any of them, ignoring case, is\ntheirs. Lowercased, in alphabetical order."
           },
           "role": {
             "$ref": "#/components/schemas/Role"

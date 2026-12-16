@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email AS \"id!\" FROM people\n             WHERE organization_id = $1 AND id <> $2 AND email = ANY($3)\n           UNION ALL\n           SELECT other_id FROM person_other_ids\n             WHERE organization_id = $1 AND person_id <> $2 AND other_id = ANY($3)\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4490f0f0e2e45da10d7715ce3c253b80e929a160da9e153061f2b455d35a1953"
+}

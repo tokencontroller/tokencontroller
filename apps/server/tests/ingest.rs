@@ -15,7 +15,7 @@ use tokencontroller_core::{
 };
 use tokencontroller_server::events::{self, Log};
 use tokencontroller_server::ingest::entry::NewTokenEntry;
-use tokencontroller_server::ingest::model::{TelemetryHarness, TelemetryMessage};
+use tokencontroller_server::ingest::model::{PersonId, TelemetryHarness, TelemetryMessage};
 use tokencontroller_server::ingest::store::{self, StoredEntry, TelemetryOutcome};
 use tokencontroller_server::organizations::rules::{NewRule, parse_rule};
 use tokencontroller_server::{AppState, Config, price_table};
@@ -102,6 +102,7 @@ fn price(model: &str, kind: TokenKind, per_million: &str) -> TestResult<PriceRow
     })
 }
 
+/// A Claude Code call Mara made, as telemetry reports it.
 fn call(session: &str, id: &str, at: OffsetDateTime, input: u64) -> TelemetryMessage {
     TelemetryMessage {
         harness: TelemetryHarness::ClaudeCode,
@@ -112,8 +113,7 @@ fn call(session: &str, id: &str, at: OffsetDateTime, input: u64) -> TelemetryMes
         occurred_at: at,
         tokens: TokenCounts::common(input, 0, 0, 0),
         reported_cost: None,
-        person_email: None,
-        person_account_id: None,
+        person_ids: vec![PersonId::new("user.email", "mara@kestrel.example")],
         repository: None,
         attributes: BTreeMap::new(),
     }
@@ -137,13 +137,7 @@ fn entry(value: &serde_json::Value) -> TestResult<NewTokenEntry> {
 }
 
 async fn record(kestrel: &Kestrel, calls: Vec<TelemetryMessage>) -> TestResult<TelemetryOutcome> {
-    Ok(store::store_telemetry(
-        &kestrel.state,
-        kestrel.organization_id,
-        &kestrel.mara,
-        calls,
-    )
-    .await?)
+    Ok(store::store_telemetry(&kestrel.state, kestrel.organization_id, calls).await?)
 }
 
 async fn submit(kestrel: &Kestrel, entries: Vec<NewTokenEntry>) -> TestResult<Vec<StoredEntry>> {
@@ -425,7 +419,7 @@ async fn an_organization_rule_reads_the_feature_from_the_branch(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
-async fn telemetry_keeps_the_attributes_on_the_tag_list_and_the_members_email(pool: PgPool) {
+async fn telemetry_keeps_the_tags_on_the_tag_list_and_the_members_email(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO people (organization_id, email, name, joined_at) VALUES ($1, 'tom@kestrel.example', 'Tom', now())",
@@ -436,7 +430,10 @@ async fn telemetry_keeps_the_attributes_on_the_tag_list_and_the_members_email(po
     .unwrap();
     let mut first = call("s7", "msg_1", datetime!(2026-10-05 09:00 UTC), 10);
     first.repository = Some("github.com/kestrel/storefront".to_owned());
-    first.person_email = Some("Tom@kestrel.example".to_owned());
+    first.person_ids = vec![PersonId::new("user.email", "Tom@kestrel.example")];
+    first
+        .attributes
+        .insert("project".to_owned(), "shop".to_owned());
     first
         .attributes
         .insert("team".to_owned(), "platform".to_owned());
@@ -444,7 +441,7 @@ async fn telemetry_keeps_the_attributes_on_the_tag_list_and_the_members_email(po
         .attributes
         .insert("os.type".to_owned(), "linux".to_owned());
     let mut second = call("s7", "msg_2", datetime!(2026-10-05 09:05 UTC), 10);
-    second.person_email = Some("nobody@elsewhere.example".to_owned());
+    second.person_ids = vec![PersonId::new("user.email", "nobody@elsewhere.example")];
     record(&kestrel, vec![first, second]).await.unwrap();
 
     let fold = fold(&kestrel).await.unwrap();
@@ -455,12 +452,18 @@ async fn telemetry_keeps_the_attributes_on_the_tag_list_and_the_members_email(po
     messages.sort_by(|a, b| a.message_id.cmp(&b.message_id));
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].person.as_str(), "tom@kestrel.example");
-    assert_eq!(
+    let tag = |name: &str| {
         messages[0]
             .tags
-            .get(&TagName::new("team").unwrap())
+            .get(&TagName::new(name).unwrap())
             .map(ToString::to_string)
-            .as_deref(),
+    };
+    // A tag name is the sender's own assignment; an attribute name such as
+    // team is no tag the sender sets. It stays a signal.
+    assert_eq!(tag("project").as_deref(), Some("shop"));
+    assert_eq!(tag("team"), None);
+    assert_eq!(
+        messages[0].signals.resource.get("team").map(String::as_str),
         Some("platform")
     );
     assert!(messages[0].tags.get(&TagName::new("os").unwrap()).is_none());
@@ -476,8 +479,151 @@ async fn telemetry_keeps_the_attributes_on_the_tag_list_and_the_members_email(po
             .map(String::as_str),
         Some("linux")
     );
-    // An address that is no member's falls back to the token's creator.
-    assert_eq!(messages[1].person, kestrel.mara);
+    // An address that is no member's is nobody's: never the token's
+    // creator's. The address stays a signal, so an org manager can see
+    // whom to add it to.
+    assert_eq!(messages[1].person.as_str(), store::NO_PERSON);
+    assert_eq!(
+        messages[1]
+            .signals
+            .resource
+            .get("user.email")
+            .map(String::as_str),
+        Some("nobody@elsewhere.example")
+    );
+    assert!(!messages[0].signals.resource.contains_key("user.email"));
+}
+
+/// Adds Tom to Kestrel with his other ids.
+async fn tom(kestrel: &Kestrel, other_ids: &[&str]) -> TestResult<()> {
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (organization_id, email, name, joined_at) VALUES ($1, 't.lindqvist@kestrel.example', 'Tom', now()) RETURNING id",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&kestrel.state.db)
+    .await?;
+    let ids: Vec<String> = other_ids.iter().map(|id| (*id).to_owned()).collect();
+    let mut conn = kestrel.state.db.acquire().await?;
+    tokencontroller_server::organizations::other_ids::set(
+        &mut conn,
+        kestrel.organization_id,
+        id,
+        &ids,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn telemetry_finds_the_person_by_the_first_id_that_names_a_member(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    tom(&kestrel, &["tom.home@example.com", "account-7f3a"])
+        .await
+        .unwrap();
+    let at = datetime!(2026-10-05 09:00 UTC);
+    let named = |id: &str, ids: &[(&str, &str)]| {
+        let mut sent = call("s20", id, at, 100_000);
+        sent.person_ids = ids
+            .iter()
+            .map(|(attribute, value)| PersonId::new(attribute, value))
+            .collect();
+        sent
+    };
+    record(
+        &kestrel,
+        vec![
+            // The claude.ai login Tom added as an other id, in other case.
+            named("m1", &[("user.email", "Tom.Home@Example.COM")]),
+            // A cloud route: enduser.id as Anthropic suggests.
+            named("m2", &[("enduser.id", "T.Lindqvist@kestrel.example")]),
+            // An unknown login, then the enduser.id an admin set: the
+            // first id that names a member decides.
+            named(
+                "m3",
+                &[
+                    ("user.email", "someone@else.example"),
+                    ("enduser.id", "t.lindqvist@kestrel.example"),
+                ],
+            ),
+            // An account id only an other id can name.
+            named("m4", &[("user.account_uuid", "ACCOUNT-7f3a")]),
+            // The email wins over later ids.
+            named(
+                "m5",
+                &[
+                    ("user.email", "mara@kestrel.example"),
+                    ("user.account_uuid", "account-7f3a"),
+                ],
+            ),
+            // Nothing that names anyone.
+            named("m6", &[]),
+            named("m7", &[("user.id", "4b8f0a7c")]),
+        ],
+    )
+    .await
+    .unwrap();
+    let fold = fold(&kestrel).await.unwrap();
+    let person_of = |id: &str| {
+        fold.messages()
+            .find(|message| message.value.message_id.as_str() == id)
+            .map(|message| message.value.person.to_string())
+            .unwrap()
+    };
+    for id in ["m1", "m2", "m3", "m4"] {
+        assert_eq!(person_of(id), "t.lindqvist@kestrel.example", "{id}");
+    }
+    assert_eq!(person_of("m5"), "mara@kestrel.example");
+    assert_eq!(person_of("m6"), store::NO_PERSON);
+    assert_eq!(person_of("m7"), store::NO_PERSON);
+    // Reports show nobody's cost as its own person, not on the token's
+    // creator.
+    let mut nobody = Tags::new();
+    nobody.insert(TagName::person(), TagValue::new(store::NO_PERSON).unwrap());
+    assert_eq!(
+        fold.cost(&Filter(nobody), OCTOBER).unwrap().amount,
+        usd("2.00")
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_team_the_sender_names_never_sets_the_persons_team(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let web = events::event(Record::AttributeValue(
+        tokencontroller_core::AttributeValue {
+            name: TagName::new("team").unwrap(),
+            key: TagValue::new("web").unwrap(),
+            title: None,
+            defaults: Tags::new(),
+        },
+    ))
+    .unwrap();
+    events::append_all(&pool, kestrel.organization_id, &[web])
+        .await
+        .unwrap();
+    // Mara is in no team. Her agent sends OTEL_RESOURCE_ATTRIBUTES with
+    // team=web.
+    let mut sent = call("s21", "m1", datetime!(2026-10-05 09:00 UTC), 1_000_000);
+    sent.attributes.insert("team".to_owned(), "web".to_owned());
+    sent.attributes
+        .insert("department".to_owned(), "engineering".to_owned());
+    record(&kestrel, vec![sent]).await.unwrap();
+
+    let fold = fold(&kestrel).await.unwrap();
+    let line = fold.lines().first().unwrap();
+    assert_eq!(line.person, kestrel.mara);
+    assert!(!line.tags.contains(&TagName::new("team").unwrap()));
+    assert!(!line.tags.contains(&TagName::new("department").unwrap()));
+    let mut team_web = Tags::new();
+    team_web.insert(TagName::new("team").unwrap(), TagValue::new("web").unwrap());
+    assert_eq!(
+        fold.cost(&Filter(team_web), OCTOBER).unwrap().amount,
+        usd("0.00")
+    );
+    assert_eq!(
+        fold.cost(&Filter(Tags::new()), OCTOBER).unwrap().amount,
+        usd("10.00")
+    );
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
@@ -622,12 +768,7 @@ async fn a_daily_message_limit_refuses_the_batch_that_would_pass_it(pool: PgPool
     kestrel.state = kestrel.state.clone().with_hooks(Arc::new(ThreeADay));
     let at = datetime!(2026-10-05 09:00 UTC);
     let telemetry = |calls: Vec<TelemetryMessage>| {
-        store::store_telemetry(
-            &kestrel.state,
-            kestrel.organization_id,
-            &kestrel.mara,
-            calls,
-        )
+        store::store_telemetry(&kestrel.state, kestrel.organization_id, calls)
     };
 
     // Two of three: stored.
@@ -708,7 +849,7 @@ async fn a_daily_message_limit_refuses_the_batch_that_would_pass_it(pool: PgPool
     let calls = (5..10)
         .map(|n| call("s1", &format!("m{n}"), at, 10))
         .collect();
-    let stored = store::store_telemetry(&open, kestrel.organization_id, &kestrel.mara, calls)
+    let stored = store::store_telemetry(&open, kestrel.organization_id, calls)
         .await
         .unwrap();
     assert_eq!(stored.new_messages, 5);
@@ -732,7 +873,6 @@ async fn what_a_reread_adds_from_an_earlier_record_leaves_todays_limit_alone(poo
     let reread = store::store_received_telemetry(
         &kestrel.state,
         kestrel.organization_id,
-        &kestrel.mara,
         store::Telemetry {
             messages: (1..=5)
                 .map(|n| call("s9", &format!("m{n}"), at, 10))
@@ -748,7 +888,6 @@ async fn what_a_reread_adds_from_an_earlier_record_leaves_todays_limit_alone(poo
     let live = store::store_telemetry(
         &kestrel.state,
         kestrel.organization_id,
-        &kestrel.mara,
         vec![call("s9", "m6", at, 10), call("s9", "m7", at, 10)],
     )
     .await

@@ -190,6 +190,7 @@ function member(id: string, name: string, email: string, role: Member["role"], a
     role,
     attributes: attributes,
     filters: filters,
+    other_ids: [],
     status: joined ? "joined" : "invited",
     invited_at: SETUP,
     joined_at: joined ? SETUP : null,
