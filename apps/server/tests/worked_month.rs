@@ -715,14 +715,73 @@ async fn any_other_format_is_json(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
-async fn a_currency_without_a_rate_is_a_conflict(pool: PgPool) {
+async fn a_currency_without_a_rate_shows_dollars_with_a_note(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {
-        let error = k
+        let report = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&currency=EUR"))
             .await?
-            .refused(StatusCode::CONFLICT)?;
-        assert!(error.contains("EUR"), "{error}");
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&report, "currency"), "USD");
+        assert_eq!(text(&report, "total"), "950.00");
+        let note = text(&report, "missing_rate");
+        assert!(note.contains("from USD to EUR"), "{note}");
+        for kind in ["deviation", "forecast"] {
+            let other = k
+                .get(&k.nadia, &format!("/reports/{kind}?{MARCH}&currency=EUR"))
+                .await?
+                .ok(StatusCode::OK)?;
+            assert_eq!(text(&other, "currency"), "USD");
+            assert!(!text(&other, "missing_rate").is_empty());
+        }
+        // A CSV file has no place for the note: its download is refused.
+        for kind in ["cost", "deviation", "forecast"] {
+            let error = k
+                .get(
+                    &k.nadia,
+                    &format!("/reports/{kind}?{MARCH}&currency=EUR&format=csv"),
+                )
+                .await?
+                .refused(StatusCode::CONFLICT)?;
+            assert!(error.contains("EUR"), "{kind}: {error}");
+        }
+        let in_dollars = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(in_dollars["missing_rate"], Value::Null);
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_range_that_ends_ahead_converts_at_todays_rate(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        let today = time::OffsetDateTime::now_utc().date();
+        // 1.25 US dollars per euro: a dollar is 0.80 euros.
+        sqlx::query(
+            "INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES ($1, 'USD', 1250000000)",
+        )
+        .bind(today)
+        .execute(&pool)
+        .await?;
+        let range = "from=2026-03-01&to=2099-12-31";
+        let dollars = k
+            .get(&k.nadia, &format!("/reports/cost?{range}"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{range}&currency=EUR"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&report, "currency"), "EUR");
+        assert_eq!(report["missing_rate"], Value::Null);
+        let usd = rust_decimal::Decimal::from_str_exact(text(&dollars, "total"))?;
+        let eur = rust_decimal::Decimal::from_str_exact(text(&report, "total"))?;
+        assert_eq!(eur, usd.checked_mul(rust_decimal::Decimal::new(8, 1)).ok_or("overflow")?.round_dp(2));
         Ok(())
     }
     .await;
@@ -1232,6 +1291,47 @@ async fn a_second_bill_for_the_range_supersedes_the_first(pool: PgPool) {
             .await?
             .ok(StatusCode::OK)?;
         assert_eq!(count(&all), 4);
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_seat_plan_typed_in_for_this_month_in_euros_shows_under_the_checks(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // The rate refresh has today's rate and none for the month's last
+        // day, which is still ahead: 1.25 dollars per euro.
+        let today = time::OffsetDateTime::now_utc().date();
+        sqlx::query(
+            "INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES ($1, 'USD', 1250000000)",
+        )
+        .bind(today)
+        .execute(&pool)
+        .await?;
+        let first = today.replace_day(1)?;
+        let last = today.replace_day(today.month().length(today.year()))?;
+        k.post(
+            &k.nadia,
+            "/bills",
+            json!({
+                "provider": "anthropic", "contract": "claude-seats", "contract_kind": "flat",
+                "from": first.to_string(), "to": last.to_string(),
+                "amount": "360.00", "fee": "360.00", "currency": "EUR", "typed_in": true
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        let check = check_of(&rows, "claude-seats")?;
+        assert_eq!(text(check, "contract_kind"), "flat");
+        assert_eq!(text(check, "currency"), "USD");
+        assert_eq!(text(check, "bill"), "450.00", "360 euros at 1.25");
+        assert_eq!(text(check, "fee"), "450.00");
         Ok(())
     }
     .await;

@@ -1092,3 +1092,409 @@ async fn telemetry_lands_on_the_member_an_other_id_names_and_never_on_a_team_it_
         ]
     );
 }
+
+/// Posts a token entries body with the `Content-Type` given, or none.
+async fn post_entries(
+    kestrel: &Kestrel,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> TestResult<Answer> {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/token-entries")
+        .header(header::AUTHORIZATION, format!("Bearer {}", kestrel.service));
+    if let Some(content_type) = content_type {
+        request = request.header(header::CONTENT_TYPE, content_type);
+    }
+    let response = kestrel
+        .app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_vec()))?)
+        .await?;
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let bytes = response.into_body().collect().await?.to_bytes();
+    Ok(Answer {
+        status,
+        content_type,
+        json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    })
+}
+
+/// Kestrel with the price table the service ships, as it loads at start.
+async fn priced(pool: &PgPool) -> TestResult<Kestrel> {
+    let kestrel = kestrel(pool).await?;
+    let rows =
+        tokencontroller_server::price_table::built_in().map_err(|error| error.to_string())?;
+    tokencontroller_server::price_table::store_managed(pool, &rows).await?;
+    Ok(kestrel)
+}
+
+async fn post_json(kestrel: &Kestrel, body: &Value) -> TestResult<Answer> {
+    post_entries(
+        kestrel,
+        Some("application/json"),
+        &serde_json::to_vec(body)?,
+    )
+    .await
+}
+
+/// The messages that count: message events no later record of the same
+/// call supersedes.
+async fn message_count(pool: &PgPool, organization_id: Uuid) -> TestResult<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM events e WHERE e.organization_id = $1 AND e.kind = 'message'
+         AND NOT EXISTS (SELECT 1 FROM events later WHERE later.supersedes = e.id)",
+    )
+    .bind(organization_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// One Anthropic Messages call of the support bot, its `usage` pasted as
+/// the API returned it.
+fn anthropic_call() -> Value {
+    json!({
+        "agent_harness": "support-desk",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+        "started_at": "2026-03-18T09:12:00Z",
+        "ended_at": "2026-03-18T09:12:09Z",
+        "response_id": "msg_01KestrelSupport1182",
+        "usage_format": "anthropic",
+        "usage": {
+            "input_tokens": 1_000_000,
+            "cache_creation_input_tokens": 300_000,
+            "cache_read_input_tokens": 1_000_000,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": 200_000,
+                "ephemeral_1h_input_tokens": 100_000
+            },
+            "output_tokens": 100_000,
+            "server_tool_use": { "web_search_requests": 3, "web_fetch_requests": 2 },
+            "service_tier": "standard"
+        },
+        "tags": { "client": "acme" }
+    })
+}
+
+/// One `OpenAI` call: 2,000,000 input tokens of which 1,600,000 were read
+/// from the cache, and 200,000 output tokens of which 150,000 reasoned.
+fn openai_usage(chat: bool) -> Value {
+    if chat {
+        json!({
+            "prompt_tokens": 2_000_000,
+            "prompt_tokens_details": { "cached_tokens": 1_600_000, "audio_tokens": 0 },
+            "completion_tokens": 200_000,
+            "completion_tokens_details": { "reasoning_tokens": 150_000 },
+            "total_tokens": 2_200_000
+        })
+    } else {
+        json!({
+            "input_tokens": 2_000_000,
+            "input_tokens_details": { "cached_tokens": 1_600_000 },
+            "output_tokens": 200_000,
+            "output_tokens_details": { "reasoning_tokens": 150_000 },
+            "total_tokens": 2_200_000
+        })
+    }
+}
+
+fn openai_call(response_id: &str, chat: bool) -> Value {
+    json!({
+        "agent_harness": "support-desk",
+        "provider": "openai",
+        "model": "gpt-5",
+        "started_at": "2026-03-18T10:00:00Z",
+        "ended_at": "2026-03-18T10:00:12Z",
+        "response_id": response_id,
+        "usage_format": "openai",
+        "usage": openai_usage(chat)
+    })
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_anthropic_usage_object_is_priced_as_the_price_table_says(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let answer = post_json(&kestrel, &anthropic_call()).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // claude-sonnet-5 per million: input 2, 5-minute write 2.5 (the cache
+    // write row), 1-hour write 4, cache read 0.2, output 10, a web search
+    // 0.01. 2.00 + 0.50 + 0.40 + 0.20 + 1.00 + 0.03; web fetches are free.
+    assert_eq!(answer.json["cost"], "4.13", "{}", answer.json);
+    assert_eq!(answer.json["session_id"], "msg_01KestrelSupport1182");
+    let tokens: Value = sqlx::query_scalar(
+        "SELECT payload->'message'->'tokens' FROM events WHERE organization_id = $1 AND kind = 'message'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tokens["cache_write_5m"], json!(200_000), "{tokens}");
+    assert_eq!(tokens["cache_write_1h"], json!(100_000), "{tokens}");
+    assert_eq!(tokens["web_search"], json!(3), "{tokens}");
+    assert!(tokens.get("web_fetch").is_none(), "{tokens}");
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_openai_responses_usage_object_is_priced_as_the_price_table_says(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let answer = post_json(&kestrel, &openai_call("resp_0kestrel1", false))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // gpt-5 per million: input 1.25, cache read 0.125, output 10.
+    // 400,000 uncached × 1.25 + 1,600,000 × 0.125 + 200,000 × 10.
+    assert_eq!(answer.json["cost"], "2.70", "{}", answer.json);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_openai_chat_usage_object_is_priced_as_the_price_table_says(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let answer = post_json(&kestrel, &openai_call("chatcmpl-kestrel1", true))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], "2.70", "{}", answer.json);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn openai_cached_and_reasoning_tokens_are_not_counted_twice(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let answer = post_json(&kestrel, &openai_call("resp_0kestrel2", false))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    let tokens: Value = sqlx::query_scalar(
+        "SELECT payload->'message'->'tokens' FROM events WHERE organization_id = $1 AND kind = 'message'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // The cached tokens are taken out of input, and reasoning stays inside
+    // output: together the kinds hold exactly the 2,200,000 OpenAI counted.
+    assert_eq!(tokens["input"], json!(400_000), "{tokens}");
+    assert_eq!(tokens["cache_read"], json!(1_600_000), "{tokens}");
+    assert_eq!(tokens["output"], json!(200_000), "{tokens}");
+    assert!(tokens.get("reasoning").is_none(), "{tokens}");
+    let total: u64 = tokens
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|count| count.as_u64().unwrap())
+        .sum();
+    assert_eq!(total, 2_200_000);
+    // A field-for-field copy would have cost 4.70.
+    assert_eq!(answer.json["cost"], "2.70");
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_response_sent_again_counts_once_with_or_without_a_session_id(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // A retry without a session id: the response id makes it the same
+    // message, so the second record takes the place of the first.
+    let first = post_json(&kestrel, &anthropic_call()).await.unwrap();
+    let retry = post_json(&kestrel, &anthropic_call()).await.unwrap();
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.json);
+    assert_eq!(retry.status, StatusCode::CREATED, "{}", retry.json);
+    assert_eq!(retry.json["session_id"], first.json["session_id"]);
+    assert_eq!(retry.json["cost"], "4.13");
+    assert_eq!(
+        message_count(&pool, kestrel.organization_id).await.unwrap(),
+        1
+    );
+
+    // Two calls of one ticket, each sent on its own, are two messages of
+    // one session; sending either again adds nothing.
+    let mut one = openai_call("resp_0ticket1", false);
+    one["session_id"] = json!("support-desk:1182");
+    let mut two = openai_call("resp_0ticket2", true);
+    two["session_id"] = json!("support-desk:1182");
+    for body in [&one, &two, &one, &two] {
+        let answer = post_json(&kestrel, body).await.unwrap();
+        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+        assert_eq!(answer.json["session_id"], "support-desk:1182");
+    }
+    assert_eq!(
+        message_count(&pool, kestrel.organization_id).await.unwrap(),
+        3
+    );
+    let last = post_json(&kestrel, &two).await.unwrap();
+    assert_eq!(last.json["cost"], "5.40", "{}", last.json);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_body_without_the_json_content_type_is_refused_in_json(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let body = serde_json::to_vec(&anthropic_call()).unwrap();
+    for content_type in [
+        None,
+        Some("application/x-www-form-urlencoded"),
+        Some("text/plain"),
+    ] {
+        let answer = post_entries(&kestrel, content_type, &body).await.unwrap();
+        assert_eq!(
+            answer.status,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "{content_type:?}"
+        );
+        assert!(
+            answer.content_type.starts_with("application/json"),
+            "{}",
+            answer.content_type
+        );
+        assert_eq!(answer.json["error"], "unsupported_media_type");
+        assert!(
+            answer.json["message"]
+                .as_str()
+                .unwrap()
+                .contains("Content-Type: application/json"),
+            "{}",
+            answer.json
+        );
+    }
+    let charset = post_entries(&kestrel, Some("application/json; charset=utf-8"), &body)
+        .await
+        .unwrap();
+    assert_eq!(charset.status, StatusCode::CREATED, "{}", charset.json);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_body_that_is_not_json_is_refused_in_json(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let answer = post_entries(&kestrel, Some("application/json"), b"{\"model\": ")
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer.json["error"], "bad_request");
+    assert!(
+        answer.json["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the body is not valid JSON"),
+        "{}",
+        answer.json
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_usage_object_pasted_as_tokens_is_refused_with_the_way_to_send_it(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let mut body = anthropic_call();
+    let usage = body["usage"].take();
+    let object = body.as_object_mut().unwrap();
+    object.remove("usage");
+    object.remove("usage_format");
+    object.insert("tokens".to_owned(), usage);
+    let answer = post_json(&kestrel, &body).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    let message = answer.json["message"].as_str().unwrap();
+    assert!(
+        message.contains("is a field of a provider's usage object"),
+        "{message}"
+    );
+    assert!(message.contains("usage_format"), "{message}");
+    assert!(!message.contains("enum"), "{message}");
+
+    // Flattened, the provider's names are no token kinds either.
+    body["tokens"] = json!({ "input_tokens": 2048, "cache_read_input_tokens": 18200 });
+    let answer = post_json(&kestrel, &body).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert!(
+        answer.json["message"]
+            .as_str()
+            .unwrap()
+            .contains("is a field of a provider's usage object"),
+        "{}",
+        answer.json
+    );
+    assert_eq!(
+        message_count(&pool, kestrel.organization_id).await.unwrap(),
+        0
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_usage_object_without_its_format_is_refused_by_name(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let mut body = openai_call("resp_0kestrel3", false);
+    body.as_object_mut().unwrap().remove("usage_format");
+    let answer = post_json(&kestrel, &body).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert!(
+        answer.json["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("usage_format is missing"),
+        "{}",
+        answer.json
+    );
+
+    // The wrong format names the field that does not fit.
+    body["usage_format"] = json!("anthropic");
+    let answer = post_json(&kestrel, &body).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer.json["message"],
+        "usage.input_tokens_details belongs to the openai usage object: set usage_format to \"openai\""
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_field_of_the_wrong_type_is_refused_by_name_in_plain_words(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let mut body = support_entry();
+    body["tokens"]["output"] = json!("610");
+    let answer = post_json(&kestrel, &body).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer.json["message"],
+        "tokens.output must be a whole number of tokens, 0 or more"
+    );
+
+    // In a list, the entry is named too; a missing field says so.
+    let mut missing = support_entry();
+    missing.as_object_mut().unwrap().remove("model");
+    let answer = post_json(&kestrel, &json!([support_entry(), missing]))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer.json["message"], "token entry 1: model is missing");
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn the_docs_quick_start_runs_on_a_new_organization(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // The body of the call on Collect > Token entries endpoint, as written.
+    let body = json!({
+        "agent_harness": "support-desk",
+        "agent_name": "email answers",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+        "session_id": "support-desk:1182",
+        "started_at": "2026-03-18T09:12:00Z",
+        "ended_at": "2026-03-18T09:14:10Z",
+        "tokens": { "input": 4120, "output": 610, "cache_read": 18200 },
+        "summary": "Answered refund question for order 1182",
+        "project": "support",
+        "tags": { "client": "acme" },
+        "signals": { "queue": "refunds" }
+    });
+    let answer = post_json(&kestrel, &body).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["session_id"], "support-desk:1182");
+    // 4,120 × 2 + 610 × 10 + 18,200 × 0.2 per million.
+    assert_eq!(answer.json["cost"], "0.02");
+    // A project without a feature, written as the docs write labels.
+    assert_eq!(answer.json["label"], "project_overhead");
+    assert_eq!(
+        answer.json["unknown_tags"],
+        json!(["client: acme", "project: support"])
+    );
+}

@@ -38,7 +38,7 @@ Any bill can be uploaded as CSV, and this is the way for Bedrock, Vertex and Fou
 
 ### By hand {#manual}
 
-For a seat plan or any bill no API reports, choose _Add a bill_. Pick the contract, or leave _The provider's only contract_, or name a new one with its kind, metered or flat. For a flat contract, give the fee or the extra usage too; either is enough, since the bill is their sum.
+For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you; otherwise name a new one, such as Claude Team, and it is saved as `claude-team`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked in US dollars once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
 
 ![The CSV upload: what the file holds, each bill against the bill in force, before anything is saved](/screens/17-upload-csv-bill.png)
 
@@ -59,7 +59,7 @@ What no message explains is a line on the bill: usage in the provider's own chat
 
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 
-Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, and a flat contract's fee per month.
+Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, and a flat contract's fee per month: the contract's own, else the fee of its latest bill.
 
 ![Bills and their checks: bill, cost of messages, what no message explains, per contract](/screens/06-bills-and-reconciliation.png)
 

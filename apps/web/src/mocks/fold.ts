@@ -4,14 +4,14 @@
 // what the service computes (docs: How it works, Plans and estimates).
 
 import type { Member, Part, Session, Submitted, Tags } from "@/api/contract";
-import { toDecimal } from "@/lib/money";
+import { toWireDecimal } from "@/lib/money";
 import type { Db, MockEstimate, MockMessage, MockSession, Tokens } from "./seed";
 
 export const NANOS = 1e9;
 
 /** Nanos of US dollars as the service's decimal string. */
 export function dec(nanos: number): string {
-  return toDecimal({ nanos: Math.round(nanos), currency: "USD" });
+  return toWireDecimal({ nanos: Math.round(nanos), currency: "USD" });
 }
 
 export function parseDec(text: string): number {

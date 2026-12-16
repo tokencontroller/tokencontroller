@@ -44,13 +44,15 @@ pub struct StoredEntry {
 }
 
 /// The id a session record without a session id is counted under: the
-/// entry's local id, or a fresh one.
+/// entry's local id, the provider's response id, or a fresh one. The
+/// first two make sending the same entry again count it once.
 fn session_id(checked: &CheckedTokenEntry) -> Result<SessionId, ApiError> {
     let text = checked
         .entry
         .session_id
         .clone()
         .or_else(|| checked.entry.local_id.clone())
+        .or_else(|| checked.entry.response_id.clone())
         .unwrap_or_else(|| format!("entry-{}", Uuid::new_v4().simple()));
     SessionId::new(&text).map_err(|error| ApiError::BadRequest(error.to_string()))
 }
@@ -240,6 +242,16 @@ fn split_events(
     Ok(events)
 }
 
+/// A label as the token entries answer and the docs spell it, the same
+/// words as the label's JSON everywhere else.
+const fn wire_label(label: Label) -> &'static str {
+    match label {
+        Label::Direct => "direct",
+        Label::ProjectOverhead => "project_overhead",
+        Label::OrganizationOverhead => "organization_overhead",
+    }
+}
+
 /// The answer for a session as the fold sees it.
 fn answer(fold: &Fold, session: &SessionId, messages: usize, tags: &Tags) -> StoredEntry {
     let mut cost = tokencontroller_core::Money::zero(fold.currency());
@@ -264,7 +276,7 @@ fn answer(fold: &Fold, session: &SessionId, messages: usize, tags: &Tags) -> Sto
         messages,
         cost: json::money(cost),
         currency: "USD",
-        label: label.as_str(),
+        label: wire_label(label),
         unknown_tags: tags::unknown_values(fold, tags),
     }
 }

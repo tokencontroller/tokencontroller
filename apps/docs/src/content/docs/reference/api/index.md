@@ -70,7 +70,7 @@ Every error is JSON with a stable code and a sentence:
 | `409` | `conflict` | The call makes no sense now: an event already reversed, a member limit reached, a price row already in force, no exchange rate for a report's currency. |
 | `410` | `gone` | A sign-in link that was used or has expired. |
 | `413` | `too_large` | An OpenTelemetry body that is too large. |
-| `415` | `unsupported_media_type` | An OpenTelemetry body in another content type or encoding. |
+| `415` | `unsupported_media_type` | A token entries body without `Content-Type: application/json`, or an OpenTelemetry body in another content type or encoding. |
 | `429` | `too_many_requests` | Too many sign-in links for one address, or the organization reached its [daily limit](/plans#messages) of messages or of bytes received; nothing of the request was stored. |
 | `500` | `internal` | Something went wrong on our side. |
 | `503` | `database_unavailable` | The database does not answer. Try again. |

@@ -288,6 +288,9 @@ try {
   // 5. A report: cost at the price table, what ran on a plan, what is not priced yet.
   clips.push(await card(nadia, "05-card", "Reports", "Cost of anything you can filter. What ran on a plan is marked, and what is not priced yet stands on its own line."));
   await nadia.goto("/reports");
+  // Reports open on this month; the tour shows the worked month, March.
+  await nadia.getByLabel("From").fill("2026-03-01");
+  await nadia.getByLabel("To", { exact: true }).fill("2026-03-31");
   await nadia.getByRole("table", { name: "Cost report" }).waitFor();
   clips.push(await record(nadia, "05-report", async (page) => {
     await pause(1.5);
