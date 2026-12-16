@@ -7,9 +7,14 @@ You may want to see what your own agent sessions cost, with or without your orga
 
 ## Install {#install}
 
+:::caution[tc cannot submit yet]
+The `tc` download on GitHub is older than the service. It reads and reports your sessions on your machine, but `tc submit` and the organization's rules fail against the service until a new build is published. Until then, [telemetry push](/collect/telemetry) counts your Claude Code and Codex usage with no install.
+:::
+
 ```sh
 # macOS and Linux
 brew tap tokencontroller/tap https://github.com/tokencontroller/tokencontroller
+brew trust tokencontroller/tap   # newer Homebrew asks this once
 brew install tc
 
 # Windows: tc-x86_64-pc-windows-msvc.zip from the GitHub releases

@@ -99,7 +99,7 @@ Every answer carries an `x-request-id` header; quote it when you write to suppor
 
 `GET /api/v1/openapi.json` is the OpenAPI 3.1 document of the running service, with every endpoint and schema on these pages. Point any client generator at it.
 
-The TypeScript SDK, `@tokencontroller/sdk`, wraps the token entries endpoint with retries and a schema check before sending:
+The TypeScript SDK, `@tokencontroller/sdk`, wraps the token entries endpoint with retries and a schema check before sending. It is not on npm yet; until it is, call the endpoint directly as in [Token entries](/collect/token-entries).
 
 ```ts
 import { TokenController } from '@tokencontroller/sdk'
