@@ -133,8 +133,16 @@ pub fn parse(text: &str) -> Result<Vec<Row>, CsvError> {
         .into_iter()
         .map(|(line, parts)| Row {
             line,
-            result: entry_from_parts(&parts)
-                .and_then(|entry| entry.check().map_err(|error| error.0)),
+            result: entry_from_parts(&parts).and_then(|entry| {
+                // A row's parts split its one message, never the session.
+                entry
+                    .check()
+                    .map(|checked| CheckedTokenEntry {
+                        fractions_per_message: true,
+                        ..checked
+                    })
+                    .map_err(|error| error.0)
+            }),
         })
         .collect())
 }
@@ -612,6 +620,7 @@ mod tests {
         );
         assert_eq!(split.messages[0].reported_cost.unwrap().nanos(), 20_000_000);
         assert!(split.tags.is_empty());
+        assert!(split.fractions_per_message);
         let parts: Vec<(u64, Option<&str>, Option<&str>)> = split
             .splits
             .iter()

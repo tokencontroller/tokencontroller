@@ -1620,4 +1620,24 @@ async fn what_tc_export_writes_is_imported(pool: PgPool) {
         "{}",
         imported.json
     );
+    // m-2's parts split m-2 alone: m-1, sent whole, stays one line on KD-214.
+    let state = AppState::new(pool.clone(), config(), kestrel.forwarder.clone());
+    let log = tokencontroller_server::events::Log::load(&state, kestrel.organization_id)
+        .await
+        .unwrap();
+    let fold = log.fold(time::OffsetDateTime::now_utc()).unwrap();
+    let parts = |message: &str| -> Vec<String> {
+        fold.lines()
+            .iter()
+            .filter(|line| line.message_id.as_str() == message)
+            .map(|line| {
+                line.tags
+                    .get(&tokencontroller_core::TagName::feature())
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    assert_eq!(parts("m-1"), vec!["KD-214".to_owned()]);
+    assert_eq!(parts("m-2"), vec!["KD-214".to_owned(), "KD-215".to_owned()]);
 }

@@ -380,6 +380,10 @@ pub struct CheckedTokenEntry {
     /// The splits, read: by fraction as weights at [`FRACTION_SCALE`], or
     /// by message ids.
     pub splits: Vec<CheckedSplit>,
+    /// Whether splits by fraction split each of the entry's messages
+    /// rather than its whole session, as for a CSV row of one message's
+    /// parts. The token entries endpoint splits the session.
+    pub fractions_per_message: bool,
 }
 
 /// One model call that passed the checks.
@@ -520,6 +524,7 @@ impl NewTokenEntry {
             reported_cost,
             messages,
             splits,
+            fractions_per_message: false,
             entry: self,
         })
     }
