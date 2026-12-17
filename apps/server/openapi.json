@@ -5645,7 +5645,7 @@
               "string",
               "null"
             ],
-            "description": "The kind of contract the bill named, when it named one."
+            "description": "The kind of that contract, `metered` or `flat`."
           },
           "currency": {
             "type": "string",
@@ -5702,7 +5702,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReconciliationView",
-                "description": "The bill against its messages; `null` for a reversed bill, or when\nno rate to USD is known."
+                "description": "The bill against its messages, in the reporting currency; `null`\nfor a reversed bill, or when no rate to USD is known."
               },
               {
                 "type": "null"
@@ -9281,9 +9281,11 @@
       },
       "ReconciliationView": {
         "type": "object",
-        "description": "One bill next to the cost of the messages with its contract in its\nrange, in the core's currency (USD), with what a check could otherwise\nhide beside it.",
+        "description": "One bill next to the cost of the messages with its contract in its\nrange, in the organization's reporting currency, with what a check\ncould otherwise hide beside it.",
         "required": [
           "currency",
+          "invoiced",
+          "invoiced_currency",
           "contract",
           "contract_kind",
           "bill",
@@ -9316,7 +9318,7 @@
           },
           "contract_kind": {
             "type": "string",
-            "description": "`metered`: the bill should equal its messages. `flat`: the bill is a\nfee plus extra usage.",
+            "description": "`metered`: the bill should equal its messages, or, when the bill\ngives a fixed fee such as provisioned throughput, the fee plus its\non-demand usage. `flat`: the bill is a fee plus extra usage. The\ncontract's own kind, the same on every screen.",
             "example": "metered"
           },
           "count_errors": {
@@ -9329,25 +9331,36 @@
               "string",
               "null"
             ],
-            "description": "Flat: the cost of its messages less the extra usage, what the plan\nwas worth. `null` while the fee is not known."
+            "description": "The cost of its messages less the extra usage, what the plan or the\nprovisioned capacity was worth; never below zero on a metered bill.\n`null` while the fee is not known."
           },
           "currency": {
             "type": "string",
-            "example": "USD"
+            "description": "The currency of every figure of the check: the organization's\nreporting currency, or US dollars while the rate for the bill's last\nday is not known.",
+            "example": "EUR"
           },
           "extra_usage": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Flat: the extra usage, from the bill or as the bill less the fee."
+            "description": "The extra (on-demand) usage, from the bill or as the bill less the\nfee."
           },
           "fee": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth."
+            "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth. Metered: the bill's fixed fee, such as provisioned\nthroughput, when it gives one."
+          },
+          "invoiced": {
+            "type": "string",
+            "description": "The bill as the provider invoiced it, in `invoiced_currency`.",
+            "example": "360.00"
+          },
+          "invoiced_currency": {
+            "type": "string",
+            "description": "The currency the provider invoiced in.",
+            "example": "EUR"
           },
           "messages": {
             "type": "string",
@@ -9368,7 +9381,7 @@
           },
           "unexplained": {
             "type": "string",
-            "description": "Metered: what the bill has that no message explains; negative means\na message is wrong. Flat: what the bill has besides its fee and\nextra usage, zero when the parts add up.",
+            "description": "Metered: what the bill has that no message explains; negative means\na message is wrong. With a fixed fee, the on-demand usage beyond\nevery message. Flat: what the bill has besides its fee and extra\nusage, zero when the parts add up.",
             "example": "50.00"
           }
         }
