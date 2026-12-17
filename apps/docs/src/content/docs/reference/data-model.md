@@ -124,7 +124,7 @@ The [worked month](/concepts#month) runs the cost formulas on three bills.
 <ol class="steps">
   <li><b>Nothing that arrives is thrown away.</b><p>Received records are stored before they are read, except content text an organization did not switch on.</p></li>
   <li><b>Nothing in the log is edited.</b><p>A correction is a reversal or a superseding assignment. Every figure is a fold of the log as of a date.</p></li>
-  <li><b>Every message has a person.</b><p>For a service token, the person who created it. Telemetry that names no member is on <em>no person</em>, never on the organization token's creator; see <a href="/collect/telemetry#person">who a message belongs to</a>.</p></li>
+  <li><b>Every message has a person.</b><p>For a service token, the person who created it. Telemetry that names no member is on <em>no person</em>, never on the organization token's creator, until a member gets one of its ids: then a new message event moves it to them. Telemetry sent with an organization token for one person is that person's. See <a href="/collect/telemetry#person">who a message belongs to</a>.</p></li>
   <li><b>One value per tag name on a split, one contract per message.</b><p>So cost grouped by one tag name adds up to the total.</p></li>
   <li><b>Only messages are summed.</b><p>Bills are checked against them, plans are compared with them.</p></li>
   <li><b>Nothing is guessed.</b><p>The provider is never guessed from the model's name. Unknown is shown as unknown, and a message not priced yet is its own line with its token counts.</p></li>

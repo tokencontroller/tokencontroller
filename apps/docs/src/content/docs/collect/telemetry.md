@@ -122,10 +122,17 @@ When an organization pays for its agents with API keys or through a cloud, you m
 | 4 | `user.account_uuid`, `user.account_id`, `cursor.user.account_id` | Claude Code signed in, Codex signed in with ChatGPT, Cursor |
 | 5 | `enduser.pseudo.id` | Copilot CLI, a pseudonymous user id |
 | 6 | `user.id` | Claude Code, an anonymous id per installation |
+| 7 | `user.name` | Copilot CLI with identity capture on in your Copilot policy: the GitHub login |
 
 A value names a member when it is the member's email or one of their **other ids**, ignoring case. An org manager adds other ids under _People_, _Other ids_, or with a [CSV import](/account/people#import), such as the claude.ai login a person signs in to Claude Code with, or an account id their agent reports. A member's own email always names them. One id names one member.
 
-A message that names no member is on the person **no person**: never on whoever created the organization token, who did not run it. Reports show it as its own line, so cost per person and per team stays honest. Its message keeps the ids the agent sent as signals, so you can see which one to add to whom. Messages already on _no person_ stay there; adding an id applies to messages from then on.
+A message that names no member is on the person **no person**: never on whoever created the organization token, who did not run it. Reports show it as its own line, so cost per person and per team stays honest. _People_ lists the spend on _no person_ with each id it carried and the machines it came from, with a button to say whose it is. When a member gets one of those ids, by an invite, an import or an other id, the earlier messages that carry it move to them. Messages dated before the [cutoff](/account/cutoff) move only for someone who holds adjust.
+
+### An id is a claim; a token for one person is proof {#claims}
+
+Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out.
+
+Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. Your device management tool can set one token per person the same way it sets one email per person. A token for one person on a shared machine puts everyone's use on that person.
 
 ### Sending the person's email {#send-email}
 
@@ -137,7 +144,7 @@ Each person's machine needs its own value. Set it in that person's environment, 
 | Claude Code with an API key, Bedrock, Vertex or Foundry | No email | `OTEL_RESOURCE_ATTRIBUTES=enduser.id=m.ortner@kestrel.example` in the `env` of its managed settings file |
 | Codex CLI with an API key | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
 | Gemini CLI with an API key or Vertex AI | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
-| Copilot CLI | A pseudonymous id | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
+| Copilot CLI | A pseudonymous id; with identity capture on in your Copilot policy, the GitHub login as `user.name` | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment, or add each GitHub login as an other id once |
 | Cursor Enterprise | The Cursor account's email | Nothing, when that is the member's email. Otherwise add it as an other id |
 
 The value takes no spaces, quotes, commas or semicolons. Several attributes go in one variable, separated by commas.

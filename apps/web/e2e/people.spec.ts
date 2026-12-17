@@ -61,3 +61,34 @@ test("an org manager invites a person from People", async ({ page }) => {
   await dialog.getByRole("button", { name: "Invite" }).click();
   await expect(dialog.getByText("Invited.")).toBeVisible();
 });
+
+// Docs: People, spend on no person. An id that came with no-person spend
+// is given to its member in one click, and the spend moves to them.
+test("an org manager says whose a no-person id is", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  const ids = page.getByRole("table", { name: "Ids on no person" });
+  const row = ids.locator("tr").filter({ hasText: "tom-lindqvist" });
+  await row.getByLabel("Whose is tom-lindqvist").filter({ visible: true }).selectOption({ label: "Tom Lindqvist" });
+  await row.getByRole("button", { name: "This is Tom Lindqvist" }).filter({ visible: true }).click();
+  await expect(page.getByText("Moved to Tom Lindqvist")).toBeVisible();
+  await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
+  const claims = page.getByRole("table", { name: "Ids that named someone" });
+  await expect(claims.locator("tr").filter({ hasText: "tom-lindqvist" }).getByText("unverified").filter({ visible: true })).toBeVisible();
+});
+
+// Docs: Telemetry push, a token for one person. Everything sent with it is
+// theirs, whatever the agent claims.
+test("an org manager makes an organization token for one person", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  await page.getByRole("button", { name: "Create a token" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a token" });
+  await dialog.getByLabel("Access").selectOption("organization");
+  await expect(dialog.getByText("Starts with tc_org_.")).toBeVisible();
+  await dialog.getByRole("combobox", { name: /^For/ }).selectOption({ label: "Only Mara Ortner" });
+  await dialog.getByLabel("Token name").fill("Mara's laptop");
+  await dialog.getByRole("button", { name: "Create a token" }).click();
+  const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Mara's laptop" });
+  await expect(row.getByText("one person").filter({ visible: true })).toBeVisible();
+});
