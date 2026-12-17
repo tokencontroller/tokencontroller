@@ -16,7 +16,7 @@ A token entry is one message, or one session with its messages, as the [token en
 | `started_at`, `ended_at` | When the session started and ended. Required. |
 | `tokens` | Required unless `usage` is sent. Counts by kind: `input`, `output`, `cache_read`, `cache_write`, and any other kind by its name in small letters, digits and `_`, such as `cache_write_5m` or `cache_write_1h`. A kind left out has no tokens; no kind at all is a count error. A kind with no price row is listed and leaves the rest priced. See [token kinds](/reference/data-model#token-kinds). |
 | `usage` | Instead of `tokens`: the `usage` object of one Anthropic or OpenAI API response, as it came. Read on the server; see [Usage objects](#usage). |
-| `usage_format` | Whose usage object `usage` is: `anthropic` (Messages API) or `openai` (Responses or Chat Completions API). Required with `usage`. It names the shape, not who charges: send `provider` for that. |
+| `usage_format` | Whose usage object `usage` is: `anthropic` (Messages API), `openai` (Responses or Chat Completions API, and OpenRouter) or `litellm`. Required with `usage`. It names the shape, not who charges: send `provider` for that. |
 | `response_id` | The provider's `id` for the API response, such as `msg_…` or `resp_…`. Optional. It becomes the message id, and the session id when there is no `session_id`, so sending the same response again counts it once. Not with `messages`. |
 | `reported_cost` | The agent's own cost figure in US dollars, as a number or a decimal string such as `"0.031"`. Optional. Kept as a signal; the cost shown is counts × the [price table](/account/price-table). |
 | `summary` | What the session did, from one line to a short report. With the tag values, the only text stored while content text is off (see [Security and privacy](/security)). |
@@ -39,7 +39,7 @@ These names have a field of their own. Any other name is kept as it came, such a
 | --- | --- |
 | `branch` | The git branch. |
 | `working_directory` | The working directory. |
-| `repository` | The repository, such as `github.com/kestrel/storefront`. |
+| `repository` | The repository as owner/name, such as `kestrel/storefront`. A URL or `github.com/kestrel/storefront` is read as the same `kestrel/storefront`, the form telemetry and `tc` use too. |
 | `pull_request`, `pull_request_title` | The pull request number and title. |
 | `subagent_type` | The subagent type. |
 | `keys` | Keys found in prompts, the session title and the pull request title. Only the keys, never the text. |
@@ -69,7 +69,7 @@ Each split has its own `tags` and a `fraction`; the fractions add up to 1. A spl
 
 ## Usage objects {#usage}
 
-A `usage` object is read into token kinds as each provider documents its fields. Any other field, such as `service_tier`, `inference_geo`, `speed` or `total_tokens`, or one a provider adds later, is kept in the received record and does not count; it never gets the entry refused. A count that is missing or `null` is 0, except the two every response carries: input and output.
+A `usage` object is read into token kinds as each provider documents its fields. Anthropic's `service_tier: "batch"` and `speed: "fast"` become the signal `service_tier`, and `inference_geo` other than `global` the signal `cloud.region`, unless the entry sends that signal itself; they choose the [prices](/reference/pricing-tables#tiers). Any other field, such as `total_tokens`, or one a provider adds later, is kept in the received record and does not count; it never gets the entry refused. A count that is missing or `null` is 0, except the two every response carries: input and output.
 
 | `usage_format` | Field | Token kind |
 | --- | --- | --- |
@@ -86,5 +86,14 @@ A `usage` object is read into token kinds as each provider documents its fields.
 | `openai` | `…_details.cache_write_tokens` | `cache_write_30m` and `cache_write_12h` from `cache_write_tokens_details`, else `cache_write`. |
 | `openai` | `output_tokens` (Responses) or `completion_tokens` (Chat Completions) | `output`, reasoning tokens included. |
 | `openai` | `output_tokens_details.reasoning_tokens` or `completion_tokens_details.reasoning_tokens` | Not counted again: they are inside output. Never send them as a `reasoning` kind next to output. |
+| `openai` | `cost` (OpenRouter) | `reported_cost`, unless the entry sends one. Kept as a fact, never the figure. |
+| `openai` | `deferred_tools_details.prompt_tokens`, `.completion_tokens` (OpenRouter) | The input and output of the whole multi-turn run, in place of the last turn's. |
+| `litellm` | `prompt_tokens` | `input`, less the cache reads and writes, which LiteLLM counts inside it. |
+| `litellm` | `prompt_tokens_details.cached_tokens`, else `cache_read_input_tokens` | `cache_read` |
+| `litellm` | `cache_creation_input_tokens` | `cache_write_5m`, `cache_write_30m`, `cache_write_1h` and `cache_write_12h` from `prompt_tokens_details.cache_creation_token_details`, else `cache_write`. |
+| `litellm` | `completion_tokens` | `output`, reasoning included. |
+| `litellm` | `server_tool_use`, `service_tier`, `inference_geo`, `speed`, `iterations` | As for `anthropic`, except that LiteLLM's counts already hold a compaction step: only a step that names its own `model` is a message of its own. |
+
+An object sent as `openai` that has `prompt_tokens` and Anthropic's `cache_creation_input_tokens` or `cache_read_input_tokens` is LiteLLM's and is read as `litellm`.
 
 A field that belongs to the other shape, such as `prompt_tokens` with `"usage_format": "anthropic"`, gets `400` naming it. So does `usage` together with `tokens` or `messages`: a usage object is one API response, so send each response as its own token entry with its `response_id`, under the same `session_id` when they belong together.

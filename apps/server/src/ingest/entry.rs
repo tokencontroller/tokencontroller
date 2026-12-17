@@ -185,7 +185,10 @@ impl Signals {
         tokencontroller_core::Signals {
             branch: self.branch.clone(),
             working_directory: self.working_directory.clone(),
-            repository: self.repository.clone(),
+            // One spelling on every route, so one rule matches them all.
+            repository: self.repository.as_deref().map(|raw| {
+                tokencontroller_core::repository::name(raw).unwrap_or_else(|| raw.to_owned())
+            }),
             pull_request: self.pull_request,
             pull_request_title: self.pull_request_title.clone(),
             subagent_type: self.subagent_type.clone(),
@@ -270,8 +273,9 @@ pub struct NewTokenEntry {
     #[serde(default)]
     #[schema(value_type = Option<super::usage::ProviderUsageSchema>)]
     pub usage: Option<serde_json::Value>,
-    /// Whose usage object `usage` is: `anthropic` (Messages API) or
-    /// `openai` (Responses or Chat Completions API). Required with `usage`.
+    /// Whose usage object `usage` is: `anthropic` (Messages API), `openai`
+    /// (Responses or Chat Completions API, and `OpenRouter`) or `litellm`.
+    /// Required with `usage`.
     #[serde(default)]
     #[schema(value_type = Option<super::usage::UsageFormat>)]
     pub usage_format: Option<String>,
@@ -377,6 +381,10 @@ pub struct CheckedTokenEntry {
     /// The splits, read: by fraction as weights at [`FRACTION_SCALE`], or
     /// by message ids.
     pub splits: Vec<CheckedSplit>,
+    /// Whether splits by fraction split each of the entry's messages
+    /// rather than its whole session, as for a CSV row of one message's
+    /// parts. The token entries endpoint splits the session.
+    pub fractions_per_message: bool,
 }
 
 /// One model call that passed the checks.
@@ -465,6 +473,15 @@ impl NewTokenEntry {
         optional_label("response_id", self.response_id.as_ref())?;
         let read = self.read_tokens()?;
         self.tokens = Some(read.tokens);
+        if self.reported_cost.is_none() {
+            self.reported_cost = read.reported_cost.map(Amount::Number);
+        }
+        for (name, value) in read.signals {
+            self.signals
+                .other
+                .entry(name)
+                .or_insert(serde_json::Value::String(value));
+        }
         optional_label("agent_name", self.agent_name.as_ref())?;
         label("model", &self.model)?;
         optional_label("feature", self.feature.as_ref())?;
@@ -517,6 +534,7 @@ impl NewTokenEntry {
             reported_cost,
             messages,
             splits,
+            fractions_per_message: false,
             entry: self,
         })
     }
@@ -530,7 +548,7 @@ impl NewTokenEntry {
             )),
             (Some(tokens), None, None) => Ok(super::usage::UsageRead {
                 tokens: tokens.clone(),
-                other_model_calls: Vec::new(),
+                ..super::usage::UsageRead::default()
             }),
             (Some(_) | None, None, Some(_)) => Err(EntryError(
                 "usage_format goes with usage: send the provider's usage object as usage".to_owned(),
@@ -544,7 +562,7 @@ impl NewTokenEntry {
                 super::usage::read(super::usage::UsageFormat::parse(format)?, usage)
             }
             (None, Some(_), None) => Err(EntryError(
-                "usage_format is missing: say whose usage object usage is, \"anthropic\" or \"openai\"".to_owned(),
+                "usage_format is missing: say whose usage object usage is, \"anthropic\", \"openai\" or \"litellm\"".to_owned(),
             )),
             (None, None, None) => Err(EntryError(
                 "tokens is missing: send the counts by kind as tokens, or the provider's usage object as usage with usage_format".to_owned(),
@@ -994,7 +1012,7 @@ mod tests {
         );
         assert!(
             refused(&|body| body["usage_format"] = serde_json::json!("azure"))
-                .contains("must be \"anthropic\" or \"openai\"")
+                .contains("must be \"anthropic\", \"openai\" or \"litellm\"")
         );
         assert!(
             refused(&|body| {

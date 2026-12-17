@@ -13,13 +13,15 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
-use super::entry::{CheckedTokenEntry, Facts, NewTokenEntry, Signals, TokensInput};
+use super::entry::{
+    CheckedTokenEntry, Facts, NewMessage, NewSplit, NewTokenEntry, Signals, TokensInput,
+};
 
 /// The most rows one import may hold.
 pub const MAX_ROWS: usize = 10_000;
 
 /// Columns that are not tags, in the order `tc export --csv` writes them.
-pub const COLUMNS: [&str; 22] = [
+pub const COLUMNS: [&str; 24] = [
     "agent_harness",
     "agent_name",
     "model",
@@ -42,7 +44,13 @@ pub const COLUMNS: [&str; 22] = [
     "signals.pull_request",
     "signals.pull_request_title",
     "signals.subagent_type",
+    "message_id",
+    "fraction",
 ];
+
+/// Columns `tc export --csv` writes for people to read. The import reads
+/// past them.
+pub const READ_PAST: [&str; 5] = ["cost", "currency", "label", "status", "assigned_by"];
 
 /// Why the file as a whole cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -104,27 +112,138 @@ pub fn parse(text: &str) -> Result<Vec<Row>, CsvError> {
         .collect();
     check_headers(&headers)?;
 
-    let mut rows = Vec::new();
+    let mut read: Vec<(u64, BTreeMap<String, String>)> = Vec::new();
     for record in reader.records() {
-        if rows.len() >= MAX_ROWS {
+        if read.len() >= MAX_ROWS {
             return Err(CsvError::TooManyRows);
         }
         let record = record.map_err(|error| CsvError::Unreadable(error.to_string()))?;
         let line = record.position().map_or(0, csv::Position::line);
-        let cells: BTreeMap<&str, &str> = headers
+        let cells: BTreeMap<String, String> = headers
             .iter()
-            .map(String::as_str)
             .zip(record.iter().map(str::trim))
-            .filter(|(_, value)| !value.is_empty())
+            .filter(|(header, value)| !value.is_empty() && !READ_PAST.contains(&header.as_str()))
+            .map(|(header, value)| (header.clone(), value.to_owned()))
             .collect();
-        if cells.is_empty() {
+        if !cells.is_empty() {
+            read.push((line, cells));
+        }
+    }
+    Ok(group_parts(read)
+        .into_iter()
+        .map(|(line, parts)| Row {
+            line,
+            result: entry_from_parts(&parts).and_then(|entry| {
+                // A row's parts split its one message, never the session.
+                entry
+                    .check()
+                    .map(|checked| CheckedTokenEntry {
+                        fractions_per_message: true,
+                        ..checked
+                    })
+                    .map_err(|error| error.0)
+            }),
+        })
+        .collect())
+}
+
+type Cells = BTreeMap<String, String>;
+
+/// The rows in file order, the parts of one message (rows with the same
+/// `session_id` and `message_id` and a fraction below 1) together at the
+/// line of the first.
+fn group_parts(read: Vec<(u64, Cells)>) -> Vec<(u64, Vec<Cells>)> {
+    let mut groups: Vec<(u64, Vec<Cells>)> = Vec::new();
+    let mut by_message: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (line, cells) in read {
+        let key = part_key(&cells);
+        let known = key.as_ref().and_then(|key| by_message.get(key).copied());
+        if let Some(group) = known.and_then(|index| groups.get_mut(index)) {
+            group.1.push(cells);
             continue;
         }
-        let result =
-            entry_from_cells(&cells).and_then(|entry| entry.check().map_err(|error| error.0));
-        rows.push(Row { line, result });
+        if let Some(key) = key {
+            by_message.insert(key, groups.len());
+        }
+        groups.push((line, vec![cells]));
     }
-    Ok(rows)
+    groups
+}
+
+/// Whether a row is a part of its message: its fraction is not 1.
+fn is_part(cells: &Cells) -> bool {
+    cells.get("fraction").is_some_and(|fraction| {
+        fraction
+            .replace(',', ".")
+            .parse::<rust_decimal::Decimal>()
+            .ok()
+            != Some(rust_decimal::Decimal::ONE)
+    })
+}
+
+/// The message a row is a part of.
+fn part_key(cells: &Cells) -> Option<(String, String)> {
+    if !is_part(cells) {
+        return None;
+    }
+    Some((
+        cells.get("session_id")?.clone(),
+        cells.get("message_id")?.clone(),
+    ))
+}
+
+/// The tags a row names: `feature`, `project` and `tags.<name>`.
+fn row_tags(cells: &Cells) -> BTreeMap<String, String> {
+    cells
+        .iter()
+        .filter_map(|(column, value)| {
+            let name = match column.as_str() {
+                "feature" | "project" => column.as_str(),
+                other => other.strip_prefix("tags.")?,
+            };
+            Some((name.to_owned(), value.clone()))
+        })
+        .collect()
+}
+
+fn entry_from_parts(parts: &[Cells]) -> Result<NewTokenEntry, String> {
+    let first = parts.first().ok_or_else(|| "the row is empty".to_owned())?;
+    let cells: BTreeMap<&str, &str> = first
+        .iter()
+        .map(|(column, value)| (column.as_str(), value.as_str()))
+        .collect();
+    let mut entry = entry_from_cells(&cells)?;
+    if is_part(first) && part_key(first).is_none() {
+        return Err(
+            "a fraction below 1 needs the session_id and message_id it is a part of".to_owned(),
+        );
+    }
+    let Some(message_id) = text(&cells, "message_id") else {
+        return Ok(entry);
+    };
+    entry.messages = vec![NewMessage {
+        message_id,
+        at: entry.started_at,
+        tokens: entry.tokens.clone().unwrap_or_default(),
+        model: None,
+        reported_cost: entry.reported_cost.take(),
+    }];
+    if is_part(first) {
+        entry.feature = None;
+        entry.project = None;
+        entry.tags = BTreeMap::new();
+        entry.splits = parts
+            .iter()
+            .map(|part| NewSplit {
+                fraction: part
+                    .get("fraction")
+                    .map(|fraction| crate::events::json::Amount::Text(fraction.replace(',', "."))),
+                message_ids: Vec::new(),
+                tags: row_tags(part),
+            })
+            .collect();
+    }
+    Ok(entry)
 }
 
 fn separator_of(text: &str) -> u8 {
@@ -198,6 +317,7 @@ fn check_headers(headers: &[String]) -> Result<(), CsvError> {
         }
         // Tags, token kinds and signals beyond the named columns are open.
         let known = COLUMNS.contains(&header.as_str())
+            || READ_PAST.contains(&header.as_str())
             || ["tags.", "tokens.", "signals."].iter().any(|prefix| {
                 header
                     .strip_prefix(prefix)
@@ -415,7 +535,7 @@ mod tests {
     #[test]
     fn every_column_tc_writes_is_read() {
         let header = COLUMNS.join(",");
-        let row = "claude-code,review bot,claude-sonnet-5,anthropic,2026-09-18T09:12:00Z,2026-09-18T09:40:00Z,1,2,3,4,0.1,did it,KD-1,storefront,s-9,claude-code:s-9,KD-1-fix,/src/shop,github.com/kestrel/storefront,#42,KD-1 refunds,review";
+        let row = "claude-code,review bot,claude-sonnet-5,anthropic,2026-09-18T09:12:00Z,2026-09-18T09:40:00Z,1,2,3,4,0.1,did it,KD-1,storefront,s-9,claude-code:s-9,KD-1-fix,/src/shop,github.com/kestrel/storefront,#42,KD-1 refunds,review,m-9,1";
         let rows = parse(&format!("{header}\n{row}\n")).unwrap();
         let checked = rows[0].result.as_ref().unwrap();
         let entry = &checked.entry;
@@ -468,6 +588,79 @@ mod tests {
                 Err(CsvError::UnknownColumn(prefix.to_owned()))
             );
         }
+    }
+
+    /// What `tc export --csv` writes (its header as the CLI's export test
+    /// pins it): a message in one part, and a message split in three.
+    const TC_EXPORT: &str = "agent_harness,model,started_at,ended_at,tokens.input,tokens.output,tokens.cache_read,tokens.cache_write,tokens.cache_write_5m,tokens.cache_write_1h,tokens.web_search,summary,feature,tags.purpose,project,session_id,message_id,fraction,cost,currency,label,status,assigned_by,reported_cost\n\
+        claude-code,claude-sonnet-5,2026-09-18T09:12:00Z,2026-09-18T09:12:00Z,100,20,0,0,0,0,0,Cart fix,KD-1,,storefront,s-1,m-1,1,0.01,USD,assigned,open,rule,\n\
+        claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,KD-1,,,s-1,m-2,0.3333,0.01,USD,assigned,open,hand,0.02\n\
+        claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,KD-2,,,s-1,m-2,0.3333,0.01,USD,assigned,open,hand,0.02\n\
+        claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,,ops,,s-1,m-2,0.3334,0.01,USD,unassigned,open,hand,0.02\n";
+
+    #[test]
+    fn what_tc_export_writes_is_read_as_messages_and_parts() {
+        let rows = parse(TC_EXPORT).unwrap();
+        assert_eq!(rows.len(), 2);
+        let whole = rows[0].result.as_ref().unwrap();
+        assert_eq!(rows[0].line, 2);
+        assert_eq!(whole.messages[0].message_id, "m-1");
+        assert_eq!(whole.entry.session_id.as_deref(), Some("s-1"));
+        assert_eq!(whole.tags["feature"], "KD-1");
+        assert_eq!(whole.tags["project"], "storefront");
+        assert!(whole.splits.is_empty());
+
+        let split = rows[1].result.as_ref().unwrap();
+        assert_eq!(rows[1].line, 3);
+        assert_eq!(split.messages.len(), 1);
+        assert_eq!(split.messages[0].message_id, "m-2");
+        assert_eq!(
+            split.messages[0].tokens,
+            Some(tokencontroller_core::TokenCounts::common(90, 10, 0, 5))
+        );
+        assert_eq!(split.messages[0].reported_cost.unwrap().nanos(), 20_000_000);
+        assert!(split.tags.is_empty());
+        assert!(split.fractions_per_message);
+        let parts: Vec<(u64, Option<&str>, Option<&str>)> = split
+            .splits
+            .iter()
+            .map(|part| {
+                (
+                    part.weight,
+                    part.tags.get("feature").map(String::as_str),
+                    part.tags.get("purpose").map(String::as_str),
+                )
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            vec![
+                (333_300, Some("KD-1"), None),
+                (333_300, Some("KD-2"), None),
+                (333_400, None, Some("ops")),
+            ]
+        );
+    }
+
+    #[test]
+    fn parts_must_add_up_and_name_their_message() {
+        let header =
+            "agent_harness,model,started_at,ended_at,tokens.input,session_id,message_id,fraction\n";
+        let short = format!("{header}a,m,2026-09-18T09:12:00Z,2026-09-18T09:12:00Z,10,s,m1,0.5\n");
+        let rows = parse(&short).unwrap();
+        assert!(rows[0].result.as_ref().unwrap_err().contains("not 1"));
+        let nameless = format!("{header}a,m,2026-09-18T09:12:00Z,2026-09-18T09:12:00Z,10,,,0.5\n");
+        let rows = parse(&nameless).unwrap();
+        assert!(
+            rows[0]
+                .result
+                .as_ref()
+                .unwrap_err()
+                .contains("needs the session_id")
+        );
+        let whole = format!("{header}a,m,2026-09-18T09:12:00Z,2026-09-18T09:12:00Z,10,,,1\n");
+        let rows = parse(&whole).unwrap();
+        assert!(rows[0].result.is_ok());
     }
 
     #[test]
