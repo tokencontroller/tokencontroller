@@ -39,7 +39,7 @@ These names have a field of their own. Any other name is kept as it came, such a
 | --- | --- |
 | `branch` | The git branch. |
 | `working_directory` | The working directory. |
-| `repository` | The repository, such as `github.com/kestrel/storefront`. |
+| `repository` | The repository as owner/name, such as `kestrel/storefront`. A URL or `github.com/kestrel/storefront` is read as the same `kestrel/storefront`, the form telemetry and `tc` use too. |
 | `pull_request`, `pull_request_title` | The pull request number and title. |
 | `subagent_type` | The subagent type. |
 | `keys` | Keys found in prompts, the session title and the pull request title. Only the keys, never the text. |

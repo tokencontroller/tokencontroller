@@ -81,6 +81,7 @@ pub mod money;
 pub mod pattern;
 pub mod plan;
 pub mod price;
+pub mod repository;
 pub mod rules;
 pub mod split;
 pub mod state;

@@ -549,7 +549,13 @@ fn message_of(
                 .as_deref()
                 .and_then(crate::repo::name_from_url)
                 .or_else(|| run.signals.repository.clone())
-                .or_else(|| stored.repository.clone()),
+                .or_else(|| {
+                    stored
+                        .repository
+                        .as_deref()
+                        .and_then(crate::repo::name_from_url)
+                        .or_else(|| stored.repository.clone())
+                }),
             working_directory: stored.directory.clone(),
             pull_request: pull_request
                 .as_deref()

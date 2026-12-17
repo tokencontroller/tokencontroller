@@ -76,9 +76,9 @@ pub fn write_csv(
                         && line.message_id.as_str() == message.message_id
                 })
                 .collect();
-            let count = u64::try_from(lines.len()).unwrap_or(1).max(1);
-            for part in &lines {
-                let fraction = part_fraction(session, &part.assigned, count);
+            let points = parts_points(session, &lines);
+            for (part, points) in lines.iter().zip(points) {
+                let fraction = crate::log::fraction_text(points);
                 let mut row = vec![
                     session.harness.name().to_owned(),
                     message.model.model.clone(),
@@ -150,13 +150,23 @@ pub fn write_csv(
     Ok(())
 }
 
-/// The fraction of a message's part: the session's part with the same
-/// assigned tags, or an equal share.
-fn part_fraction(
-    session: &SessionView,
-    assigned: &tokencontroller_core::Tags,
-    count: u64,
-) -> String {
+/// The fractions of a message's parts in basis points, adding up to
+/// exactly 1 so that the CSV import takes them.
+fn parts_points(session: &SessionView, lines: &[&tokencontroller_core::state::Line]) -> Vec<u64> {
+    let count = u64::try_from(lines.len()).unwrap_or(1).max(1);
+    let mut points: Vec<u64> = lines
+        .iter()
+        .map(|part| part_points(session, &part.assigned, count))
+        .collect();
+    if let Some((last, rest)) = points.split_last_mut() {
+        *last = 10_000_u64.saturating_sub(rest.iter().fold(0_u64, |sum, p| sum.saturating_add(*p)));
+    }
+    points
+}
+
+/// The fraction of a message's part in basis points: the session's part
+/// with the same assigned tags, or an equal share.
+fn part_points(session: &SessionView, assigned: &tokencontroller_core::Tags, count: u64) -> u64 {
     session
         .hand_split
         .as_ref()
@@ -177,10 +187,7 @@ fn part_fraction(
                         .unwrap_or(0)
                 })
         })
-        .map_or_else(
-            || crate::log::fraction_text(10_000_u64.checked_div(count).unwrap_or(10_000)),
-            crate::log::fraction_text,
-        )
+        .unwrap_or_else(|| 10_000_u64.checked_div(count).unwrap_or(10_000))
 }
 
 /// One CSV line: fields with a comma, quote or line break are quoted, and a

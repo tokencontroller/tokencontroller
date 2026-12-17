@@ -498,7 +498,10 @@ fn telemetry_record(
     received: Option<&str>,
 ) -> Result<Message, ApiError> {
     let mut signals = tokencontroller_core::Signals {
-        repository: message.repository.clone(),
+        // One spelling, owner/name, whatever the sender wrote.
+        repository: message.repository.as_deref().map(|raw| {
+            tokencontroller_core::repository::name(raw).unwrap_or_else(|| raw.to_owned())
+        }),
         resource: person.with_ids(&message.attributes, &message.person_ids),
         ..Default::default()
     };

@@ -469,7 +469,7 @@ async fn telemetry_keeps_the_tags_on_the_tag_list_and_the_members_email(pool: Pg
     assert!(messages[0].tags.get(&TagName::new("os").unwrap()).is_none());
     assert_eq!(
         messages[0].signals.repository.as_deref(),
-        Some("github.com/kestrel/storefront")
+        Some("kestrel/storefront")
     );
     assert_eq!(
         messages[0]

@@ -1251,4 +1251,14 @@ fn list_shows_where_sessions_ran_and_which_folders_are_tracked() {
     let table = machine.tc(&["list"]).unwrap();
     assert!(table.contains("Claude Code"), "{table}");
     assert!(table.contains("2026-10-11"), "{table}");
+    assert!(table.contains("counts"), "{table}");
+    assert!(table.contains("folders you track"), "{table}");
+
+    // With no folder chosen, the table and the line below it agree.
+    machine
+        .tc(&["untrack", &machine.work("storefront").display().to_string()])
+        .unwrap();
+    let table = machine.tc(&["list"]).unwrap();
+    assert!(!table.contains("No folder is tracked"), "{table}");
+    assert!(table.contains("sessions in every folder count"), "{table}");
 }

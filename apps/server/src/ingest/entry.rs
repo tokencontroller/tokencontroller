@@ -185,7 +185,10 @@ impl Signals {
         tokencontroller_core::Signals {
             branch: self.branch.clone(),
             working_directory: self.working_directory.clone(),
-            repository: self.repository.clone(),
+            // One spelling on every route, so one rule matches them all.
+            repository: self.repository.as_deref().map(|raw| {
+                tokencontroller_core::repository::name(raw).unwrap_or_else(|| raw.to_owned())
+            }),
             pull_request: self.pull_request,
             pull_request_title: self.pull_request_title.clone(),
             subagent_type: self.subagent_type.clone(),
