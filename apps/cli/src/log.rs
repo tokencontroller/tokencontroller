@@ -612,6 +612,35 @@ impl Part {
     }
 }
 
+/// The fractions of parts with these weights, as the service takes them:
+/// in basis points, the last part taking what the others leave, so they
+/// add up to exactly 1.
+pub fn part_fractions(weights: &[u64]) -> Vec<String> {
+    let sum = weights
+        .iter()
+        .fold(0_u64, |sum, weight| sum.saturating_add(*weight))
+        .max(1);
+    let mut left = 10_000_u64;
+    let count = weights.len();
+    weights
+        .iter()
+        .enumerate()
+        .map(|(index, weight)| {
+            let points = if index.saturating_add(1) == count {
+                left
+            } else {
+                weight
+                    .saturating_mul(10_000)
+                    .checked_div(sum)
+                    .unwrap_or(0)
+                    .min(left)
+            };
+            left = left.saturating_sub(points);
+            fraction_text(points)
+        })
+        .collect()
+}
+
 /// Basis points as a fraction, such as `0.6`, `0.3333` or `1`.
 pub fn fraction_text(basis_points: u64) -> String {
     let whole = basis_points.checked_div(10_000).unwrap_or(0);

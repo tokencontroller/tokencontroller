@@ -69,16 +69,18 @@ Each split has its own `tags` and a `fraction`; the fractions add up to 1. A spl
 
 ## Usage objects {#usage}
 
-A `usage` object is read into token kinds as each provider documents its fields. Any other field, such as `service_tier` or `total_tokens`, is kept in the received record and does not count. A count that is missing or `null` is 0, except the two every response carries: input and output.
+A `usage` object is read into token kinds as each provider documents its fields. Any other field, such as `service_tier`, `inference_geo`, `speed` or `total_tokens`, or one a provider adds later, is kept in the received record and does not count; it never gets the entry refused. A count that is missing or `null` is 0, except the two every response carries: input and output.
 
 | `usage_format` | Field | Token kind |
 | --- | --- | --- |
 | `anthropic` | `input_tokens` | `input`. Anthropic counts only the tokens that were neither read from nor written to the cache here. |
-| `anthropic` | `output_tokens` | `output` |
+| `anthropic` | `output_tokens` | `output`, thinking tokens included. |
+| `anthropic` | `output_tokens_details.thinking_tokens` | Not counted again: they are inside output. |
 | `anthropic` | `cache_read_input_tokens` | `cache_read` |
 | `anthropic` | `cache_creation.ephemeral_5m_input_tokens`, `cache_creation.ephemeral_1h_input_tokens` | `cache_write_5m`, `cache_write_1h`. They must add up to `cache_creation_input_tokens`. |
 | `anthropic` | `cache_creation_input_tokens`, without `cache_creation` | `cache_write` |
 | `anthropic` | `server_tool_use.web_search_requests` | `web_search`, one per search. `web_fetch_requests` is left out: a fetch costs only the tokens it brings in. |
+| `anthropic` | `iterations` | The top-level counts hold the steps of type `message`, which are not counted again. Every other step is billed on top and read like the top level: a `compaction` step adds to the call's counts, and a step that names its own `model`, such as an `advisor_message`, is a message of that model, with the id `<response_id>:advisor_message:1`. |
 | `openai` | `input_tokens` (Responses) or `prompt_tokens` (Chat Completions) | `input`, less the cached tokens and cache writes, which OpenAI counts inside it. |
 | `openai` | `input_tokens_details.cached_tokens` or `prompt_tokens_details.cached_tokens` | `cache_read` |
 | `openai` | `…_details.cache_write_tokens` | `cache_write_30m` and `cache_write_12h` from `cache_write_tokens_details`, else `cache_write`. |

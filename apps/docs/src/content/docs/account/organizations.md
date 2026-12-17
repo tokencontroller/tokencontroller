@@ -23,7 +23,7 @@ The name, the reporting currency, the sign-in domains and approval are under _Se
 
 ## People {#people}
 
-Invite people by email. Each gets a [role](/account/roles) and their [attributes](/account/attributes), such as `team: web`. An attribute value has a from date, so when a person changes team, messages before that date keep the old team and figures as of an earlier date do not change.
+Invite people by email, or import many from a CSV file with their teams; see [People](/account/people). Each gets a [role](/account/roles) and their [attributes](/account/attributes), such as `team: web`. An attribute value has a from date, so when a person changes team, messages before that date keep the old team and figures as of an earlier date do not change.
 
 ## Sign-in {#sign-in}
 

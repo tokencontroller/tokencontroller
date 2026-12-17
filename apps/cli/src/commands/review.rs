@@ -97,7 +97,8 @@ impl SessionJson {
 pub fn run(app: &mut App<'_>, all: bool) -> Result<()> {
     app.prepare()?;
     let state = app.fold()?;
-    let sessions: Vec<SessionView> = crate::log::sessions(&state, &app.store.sessions()?)?
+    let sessions: Vec<SessionView> = app
+        .sessions_of(&state)?
         .into_iter()
         .filter(|session| all || session.status != Status::Submitted)
         .collect();
@@ -356,34 +357,27 @@ pub fn split(app: &mut App<'_>, number: i64, pairs: &[String], remember: bool) -
     show_one(app, number)
 }
 
-/// Records a split on this machine and, connected, in the organization.
+/// Records a split on this machine and, once the service has the session,
+/// in the organization too. Before that, the split goes with the session
+/// at the next `tc submit`.
 fn record_split(app: &App<'_>, session: &SessionView, split: Split) -> Result<()> {
     split
         .check()
         .map_err(|error| Error::usage(error.to_string()))?;
-    if let Some(client) = app.client() {
+    if let Some(client) = app.client()
+        && app.service_has(session)?
+    {
+        let weights: Vec<u64> = split.parts.iter().map(|part| part.weight).collect();
         client.post_split(&serde_json::json!({
             "session_id": session.session_id,
-            "agent_harness": session.harness.name(),
-            "local_id": session.local_id,
-            "parts": split.parts.iter().map(|part| serde_json::json!({
-                "fraction": crate::log::fraction_text(fraction_of(part.weight, &split)),
-                "weight": part.weight,
+            "parts": split.parts.iter().zip(crate::log::part_fractions(&weights)).map(|(part, fraction)| serde_json::json!({
+                "fraction": fraction,
                 "tags": part.tags,
             })).collect::<Vec<_>>(),
         }))?;
     }
     app.record(Record::Split(split), Some(&session.local_id))?;
     Ok(())
-}
-
-fn fraction_of(weight: u64, split: &Split) -> u64 {
-    let sum = split
-        .parts
-        .iter()
-        .fold(0_u64, |sum, part| sum.saturating_add(part.weight))
-        .max(1);
-    weight.saturating_mul(10_000).checked_div(sum).unwrap_or(0)
 }
 
 /// `--remember`: a personal rule per tag set, from the session's signals:
@@ -431,12 +425,15 @@ fn remember_rule(
     super::rules::save(app, &personal)
 }
 
+/// A session to split. One already submitted can be split too: the split
+/// counts at once, and the next `tc submit` submits its window again, so
+/// an approval starts over.
 fn editable(app: &App<'_>, number: i64) -> Result<SessionView> {
     let session = app.session(number)?;
     if session.status == Status::Submitted {
-        return Err(Error::usage(format!(
-            "session {number} is submitted; a new split on it still goes in the log, but ask your people manager to reject the submission if the figures must change"
-        )));
+        eprintln!(
+            "tc: session {number} was submitted; the new split counts now, and tc submit submits it again"
+        );
     }
     Ok(session)
 }
@@ -468,22 +465,14 @@ mod tests {
     }
 
     #[test]
-    fn weights_become_fractions_in_basis_points() {
-        let split = Split {
-            target: SplitTarget::Session(SessionId::new("s").unwrap()),
-            parts: vec![
-                SplitPart {
-                    weight: 60,
-                    tags: Tags::new(),
-                },
-                SplitPart {
-                    weight: 40,
-                    tags: Tags::new(),
-                },
-            ],
-        };
-        assert_eq!(fraction_of(60, &split), 6_000);
-        assert_eq!(fraction_of(40, &split), 4_000);
+    fn weights_become_fractions_that_add_up_to_one() {
+        assert_eq!(crate::log::part_fractions(&[60, 40]), ["0.6", "0.4"]);
+        assert_eq!(
+            crate::log::part_fractions(&[1, 1, 1]),
+            ["0.3333", "0.3333", "0.3334"]
+        );
+        assert_eq!(crate::log::part_fractions(&[5]), ["1"]);
+        assert!(crate::log::part_fractions(&[]).is_empty());
     }
 
     #[test]

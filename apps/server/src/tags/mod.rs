@@ -531,6 +531,44 @@ pub fn values_view(log: &Log, fold: &Fold, person: &TagValue) -> Vec<TagValueVie
     views
 }
 
+/// The contracts `keys` name that `person` may not view, with only what
+/// pricing needs: the key, the provider and the kind. A local tool prices a
+/// message under a contract by its provider, and the keys are already in
+/// the rules it was given; titles, descriptions, defaults and fees stay
+/// hidden.
+#[must_use]
+pub fn contract_terms_view(
+    log: &Log,
+    fold: &Fold,
+    person: &TagValue,
+    keys: &[TagValue],
+) -> Vec<TagValueView> {
+    let contract = TagName::contract();
+    let mut views = Vec::new();
+    for record in fold.values().tag_values() {
+        if record.name != contract
+            || !keys.contains(&record.key)
+            || may_view(fold, person, &record.name, &record.key, &record.defaults)
+        {
+            continue;
+        }
+        if let Some(event) = live_value_event(log, &record.name, &record.key) {
+            let mut view = TagValueView::of(event, record);
+            view.title = None;
+            view.description = None;
+            view.source_id = None;
+            view.source_status = None;
+            view.defaults = BTreeMap::new();
+            if let Some(terms) = &mut view.contract {
+                terms.fee = None;
+                terms.fee_shares = None;
+            }
+            views.push(view);
+        }
+    }
+    views
+}
+
 /// Tag names with their values. Values are those the caller may view.
 #[utoipa::path(
     get,

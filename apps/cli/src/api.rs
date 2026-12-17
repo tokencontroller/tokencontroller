@@ -86,6 +86,11 @@ pub struct SubmissionAnswer {
     pub id: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    /// The window the service submitted, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
 }
 
 /// The base address of a service from what a person pastes: an invite link
@@ -234,13 +239,14 @@ impl Client {
     /// The organization, person, tag values, rules, price table, cutoff and
     /// submissions.
     pub fn context(&self) -> Result<Context> {
-        let (_, context) = self.send("GET", "/me/context", None)?;
-        context.ok_or_else(|| Error::Data("the service sent no context".into()))
+        let (_, context) = self.send::<serde_json::Value>("GET", "/me/context", None)?;
+        let context = context.ok_or_else(|| Error::Data("the service sent no context".into()))?;
+        Context::from_service(&context.to_string())
     }
 
     /// Replaces the person's ordered personal rules.
     pub fn put_rules(&self, rules: &[Rule]) -> Result<()> {
-        let body = serde_json::json!({ "rules": rules });
+        let body = serde_json::Value::Array(rules.iter().map(crate::context::new_rule).collect());
         self.send::<serde_json::Value>("PUT", "/me/rules", Some(&body))?;
         Ok(())
     }
@@ -263,9 +269,10 @@ impl Client {
         Ok(())
     }
 
-    /// Submits every message of the person inside a window.
-    pub fn post_submission(&self, from: &str, to: &str) -> Result<SubmissionAnswer> {
-        let body = serde_json::json!({ "from": from, "to": to });
+    /// Submits every message of the person since their last submit, up to
+    /// `to`. The service picks the window.
+    pub fn post_submission(&self, to: &str) -> Result<SubmissionAnswer> {
+        let body = serde_json::json!({ "to": to });
         let (_, answer) = self.send("POST", "/submissions", Some(&body))?;
         Ok(answer.unwrap_or_default())
     }
