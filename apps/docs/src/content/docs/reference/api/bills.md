@@ -154,13 +154,13 @@ GET /api/v1/contracts?as_of=2026-04-05
 
 ```json
 [
-  { "key": "anthropic-api", "title": "Anthropic API", "signed_in": false, "provider": "anthropic", "kind": "metered", "fee": null },
-  { "key": "claude-team", "title": "Claude Team plan", "signed_in": false, "provider": "anthropic", "kind": "flat", "fee": "200.00" },
-  { "key": "openai-api", "title": null, "signed_in": false, "provider": "openai", "kind": "metered", "fee": null }
+  { "key": "anthropic-api", "title": "Anthropic API", "signed_in": false, "provider": "anthropic", "kind": "metered", "fee": null, "fee_shares": null },
+  { "key": "claude-team", "title": "Claude Team plan", "signed_in": false, "provider": "anthropic", "kind": "flat", "fee": "200.00", "fee_shares": null },
+  { "key": "openai-api", "title": null, "signed_in": false, "provider": "openai", "kind": "metered", "fee": null, "fee_shares": null }
 ]
 ```
 
-`kind` is `metered` (paid per token) or `flat` (a fee, such as a seat plan). `fee` is the fee per calendar month of a flat contract in US dollars, when known. `openai-api` came with its bill, so it has no title and nobody set it up. A shipped sign-in rule creates a contract too, such as `anthropic-6f1e2a3b`, the first time an agent reports the Anthropic organization it was signed in to. `signed_in` is `true` for such a sign-in's own contract while no bill is for it: the fallback never gives it, so messages sent with an API key do not land on it.
+`kind` is `metered` (paid per token) or `flat` (a fee, such as a seat plan). `fee` is the fee per calendar month of a flat contract in US dollars, when known. `fee_shares` is `null` while the fee goes to clients by their use, else the fixed shares someone set, such as `{"by": "client", "percents": {"acme": 60, "globex": 40}}`; see [Seat plans and clients](/account/bills#seat-fees). `openai-api` came with its bill, so it has no title and nobody set it up. A shipped sign-in rule creates a contract too, such as `anthropic-6f1e2a3b`, the first time an agent reports the Anthropic organization it was signed in to. `signed_in` is `true` for such a sign-in's own contract while no bill is for it: the fallback never gives it, so messages sent with an API key do not land on it.
 
 ### Send a sign-in's contract to another {#send-sign-in}
 
@@ -179,7 +179,7 @@ POST /api/v1/tags/contract/values
 { "key": "claude-team", "title": "Claude Team plan", "contract": { "provider": "anthropic", "kind": "flat", "fee": "200" } }
 ```
 
-`201` with the [tag value](/reference/api/tags#tags), whose `contract` holds the terms. A new contract needs `provider` and `kind`; only a flat contract has a fee. Sent again without `contract`, the terms stay as they were. A [price row](/reference/api/organization#price-table) may belong to one contract and wins there. A message gets its contract [by hand, from the sender, by a rule, from a project default or from the fallback](/reference/data-model#contract); set it by hand with [`POST /contract-assignments`](/reference/api/messages#contract-assignments).
+`201` with the [tag value](/reference/api/tags#tags), whose `contract` holds the terms. A new contract needs `provider` and `kind`; only a flat contract has a fee and `fee_shares`. Fixed shares name values on record of one tag or attribute name, each above 0, adding up to 100. Terms sent without `fee_shares` divide the fee by use again. Sent again without `contract`, the terms stay as they were. A [price row](/reference/api/organization#price-table) may belong to one contract and wins there. A message gets its contract [by hand, from the sender, by a rule, from a project default or from the fallback](/reference/data-model#contract); set it by hand with [`POST /contract-assignments`](/reference/api/messages#contract-assignments).
 
 ## Bill connections {#connections}
 

@@ -44,7 +44,7 @@ const MORE: [&str; 10] = [
 pub fn run(app: &mut App<'_>) -> Result<()> {
     app.prepare()?;
     let state = app.fold()?;
-    let sessions = crate::log::sessions(&state, &app.store.sessions()?)?;
+    let sessions = app.sessions_of(&state)?;
     write_csv(app.out, &state, &sessions)
 }
 

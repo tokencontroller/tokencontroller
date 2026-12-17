@@ -6,7 +6,19 @@ Accept the invite:
 
 {{invite_url}}
 
-The same link connects the command line tool: tc connect {{invite_url}}
+Then connect your agents, about two minutes:
+
+1. Install the command line tool. On macOS and Linux:
+   brew tap tokencontroller/tap https://github.com/tokencontroller/tokencontroller
+   brew trust tokencontroller/tap   (newer Homebrew asks this once)
+   brew install tc
+   On Windows, download tc from the GitHub releases.
+2. Connect it with this invite: tc connect {{invite_url}}
+3. If you use Claude Code, add the mod inside Claude Code:
+   /plugin marketplace add tokencontroller/tokencontroller
+   /plugin install token-controller
+
+If your organization sends telemetry for you, there is nothing to install. More: https://docs.tokencontroller.com/#engineers
 
 If you did not expect this invite, ignore this email.
 

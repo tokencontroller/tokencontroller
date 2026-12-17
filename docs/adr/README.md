@@ -30,6 +30,8 @@ One file per decision, numbered in the order they were made. Each one says what 
 | 0030 | Web searches are a priced kind, on a message of their own |
 | 0031 | Claude Code's managed prices become rows of the contract, per attribute value |
 | 0032 | Regional prices, names a cloud gives a model, and fixed fees on cloud bills |
-| 0035 | A sign-in's contract is never the fallback |
+| 0033 | Seat plan fees are spread over the work they paid for |
+| 0034 | A session is submitted once the service has it, and a late one submits its window again |
+| 0036 | A sign-in's contract is never the fallback |
 
 The Enterprise plan features and our own billing and support tools are built in a private repo (ADR 0020). Decisions about how they plug in and how instances are run are recorded there.

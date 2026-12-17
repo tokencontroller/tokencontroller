@@ -10,6 +10,7 @@
 
 mod audit;
 mod context;
+mod import;
 mod members;
 pub mod other_ids;
 mod provisioning;
@@ -51,6 +52,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(members::list_members, members::invite_member))
         .routes(routes!(members::get_member_limit))
+        .routes(routes!(import::import_people))
         .routes(routes!(members::update_member, members::remove_member))
         .routes(routes!(members::set_filters))
         .routes(routes!(members::resend_invite))

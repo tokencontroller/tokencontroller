@@ -31,7 +31,7 @@ test("an agent manager's overview is her own cost", async ({ page }) => {
 });
 
 // Docs: Overview, quick start. A new organization sees its first steps; each
-// is done from its own data, and the panel goes once all three are done.
+// is done from its own data, and the panel goes once all four are done.
 test("a new organization sees its first steps until they are done", async ({ page }) => {
   await page.goto("/sign-in");
   await page.getByLabel("Work email").fill("founder@new-org.example");
@@ -41,13 +41,17 @@ test("a new organization sees its first steps until they are done", async ({ pag
   await page.getByRole("button", { name: "Create organization" }).click();
   const steps = page.getByRole("list", { name: "First steps" });
   await expect(steps).toBeVisible();
-  await expect(page.getByText("0 of 3 done")).toBeVisible();
+  await expect(page.getByText("0 of 4 done")).toBeVisible();
   await expect(steps.getByText("Telemetry shows up as the agent works")).toBeVisible();
 
   // A tag value: the third step is done.
   const tagged = await page.evaluate(async () => (await fetch("/api/v1/tags/client/values", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "acme" }) })).status);
   expect(tagged).toBe(201);
   await page.reload();
-  await expect(page.getByText("1 of 3 done")).toBeVisible();
+  await expect(page.getByText("1 of 4 done")).toBeVisible();
   await expect(steps.locator("li").filter({ hasText: "Tag the work" }).getByText("done", { exact: true })).toBeVisible();
+
+  // Inviting is a first step too, and leads to People.
+  await steps.locator("li").filter({ hasText: "Invite your team" }).getByRole("link", { name: "People" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
 });

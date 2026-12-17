@@ -14,7 +14,7 @@ When you use AI agents, you may get bills from more than one provider, or two bi
 | [OpenAI](#openai) API | OpenAI Admin key | The Costs API, per day, project and API key | When the month ends |
 | Bedrock, Vertex, Foundry | The cloud's export as [CSV](#csv), or a connector on an Enterprise plan contract | The cloud's export | On upload |
 | Anything else | [CSV](#csv), typed in by hand, or the [bills endpoint](/reference/api/bills#send) | That bill | On upload |
-| Seat plans, such as Claude Team, Max or Pro | [Typed in](#manual) under a flat contract, with the fee and any extra usage | The plan's invoice | On entry |
+| Seat plans and chat, such as Claude Team, ChatGPT Business, Copilot Business, Cursor seats, Max or Pro | [Typed in](#manual) under a flat contract, with the fee and any extra usage | The plan's invoice | On entry |
 
 ## Connecting a provider {#connect}
 
@@ -44,7 +44,7 @@ To see what the provisioned capacity was worth, price the provisioned model's na
 
 ### By hand {#manual}
 
-For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you (a [Claude sign-in's contract](#sign-in) is never picked for you); otherwise name a new one, such as Claude Team, and it is saved as `claude-team`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked in US dollars once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
+For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you (a [Claude sign-in's contract](#sign-in) is never picked for you); otherwise name a new one, such as Claude Team or ChatGPT Business, and it is saved as `claude-team` or `chatgpt-business`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked in US dollars once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
 
 ![The CSV upload: what the file holds, each bill against the bill in force, before anything is saved](/screens/17-upload-csv-bill.png)
 
@@ -66,7 +66,23 @@ What no message explains is a line on the bill: usage in the provider's own chat
 
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 
-Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, and a flat contract's fee per month: the contract's own, else the fee of its latest bill.
+Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, a flat contract's fee per month (the contract's own, else the fee of its latest bill) and how that fee goes to clients.
+
+## Seat plans and clients {#seat-fees}
+
+If you work for clients, most of your AI bill may be seat plans: Claude Team, ChatGPT Business, Copilot or Cursor seats. Their fee is paid whatever the seats were used for, so Token Controller divides each month's fee over the work your agents did that month:
+
+| Seat plan fee of 200, March of the [worked month](/concepts#month) | Agent cost | Share of the fee |
+| --- | ---: | ---: |
+| Acme | 800 | 168.42 |
+| No client | 150 | 31.58 |
+| Total | 950 | 200.00 |
+
+Each client gets the part of the fee that matches its part of the month's agent cost at the price table, whatever contract that cost ran under. The same parts add up by project, person or team. A month with no agent use leaves the fee on no client. Seats used only for chat, such as ChatGPT Business, have no messages of their own, so their fee follows your agents' work too.
+
+If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Tags API](/reference/api/tags)).
+
+The fee is shown beside the cost in [reports](/report/reports#seat-fees), never added into it, so the check of each bill stays as it is.
 
 ### A Claude sign-in's contract {#sign-in}
 

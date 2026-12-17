@@ -260,6 +260,105 @@ async fn by_client_follows_the_project_default(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // The seat plan's fee of 200 goes 800 to 150, as the month's cost.
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&report, "total"), "950.00");
+        assert_eq!(text(&report, "seat_fees"), "200.00");
+        let acme = row(&report, Some("acme")).ok_or("acme")?;
+        assert_eq!(text(acme, "seat_fees"), "168.42");
+        let none = row(&report, None).ok_or("none")?;
+        assert_eq!(text(none, "seat_fees"), "31.58");
+        // A grouping with no tag on the fee shows the total only.
+        let by_model = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=model"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&by_model, "seat_fees"), "200.00");
+        assert!(by_model["rows"][0]["seat_fees"].is_null());
+        let csv = k
+            .get(
+                &k.nadia,
+                &format!("/reports/cost?{MARCH}&by=client&format=csv"),
+            )
+            .await?;
+        assert!(
+            csv.text.starts_with("key,amount,share,messages,seat_fees"),
+            "{}",
+            csv.text
+        );
+        assert!(csv.text.contains("total,950.00,,,200.00"), "{}", csv.text);
+
+        // Fixed shares on the contract win: all of it to acme.
+        let changed = k
+            .post(
+                &k.nadia,
+                "/tags/contract/values",
+                json!({
+                    "key": "claude-team",
+                    "contract": {
+                        "provider": "anthropic", "kind": "flat", "fee": "200",
+                        "fee_shares": {"by": "client", "percents": {"acme": 100}}
+                    }
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(changed["contract"]["fee_shares"]["percents"]["acme"], 100);
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let acme = row(&report, Some("acme")).ok_or("acme")?;
+        assert_eq!(text(acme, "seat_fees"), "200.00");
+        assert_eq!(text(row(&report, None).ok_or("none")?, "seat_fees"), "0.00");
+        let contracts = k.get(&k.nadia, "/contracts").await?.ok(StatusCode::OK)?;
+        let team = contracts
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["key"] == "claude-team")
+            .ok_or("claude-team")?;
+        assert_eq!(team["fee_shares"]["by"], "client");
+
+        // Shares add up to 100, name values on record, and only a flat
+        // contract has them.
+        for (kind, shares) in [
+            ("flat", json!({"by": "client", "percents": {"acme": 60}})),
+            ("flat", json!({"by": "client", "percents": {"nobody": 100}})),
+            (
+                "flat",
+                json!({"by": "client", "percents": {"acme": 100, "nobody": 0}}),
+            ),
+            (
+                "metered",
+                json!({"by": "client", "percents": {"acme": 100}}),
+            ),
+        ] {
+            let refused = k
+                .post(
+                    &k.nadia,
+                    "/tags/contract/values",
+                    json!({
+                        "key": "claude-team",
+                        "contract": {"provider": "anthropic", "kind": kind, "fee_shares": shares}
+                    }),
+                )
+                .await?;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+        }
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn by_person_splits_mara_and_tom(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {
@@ -3645,6 +3744,63 @@ async fn a_second_submit_starts_where_the_last_ended(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn what_arrives_or_changes_in_a_submitted_window_is_submitted_with_it(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        let first = k
+            .post(&k.mara, "/submissions", json!({"to": "2026-03-31"}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(first["messages"], 2);
+        // Nothing new: the day is submitted already.
+        let error = k
+            .post(&k.mara, "/submissions", json!({"to": "2026-03-31"}))
+            .await?
+            .refused(StatusCode::CONFLICT)?;
+        assert!(error.contains("nothing arrived or changed"), "{error}");
+        // A session that arrives later inside the window is submitted with
+        // the window again, and its approval starts over.
+        k.post(
+            &k.mara,
+            "/token-entries",
+            json!({
+                "agent_harness": "claude-code", "session_id": "late-1", "model": "claude-sonnet-4-5",
+                "provider": "anthropic", "started_at": "2026-03-31T17:00:00Z", "ended_at": "2026-03-31T17:05:00Z", "tokens": {"input": 1000},
+                "messages": [{"message_id": "late-1-m1", "at": "2026-03-31T17:00:00Z", "tokens": {"input": 1000}}]
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let again = k
+            .post(&k.mara, "/submissions", json!({"to": "2026-03-31"}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(again["from"], first["from"]);
+        assert_eq!(again["to"], "2026-03-31");
+        assert_eq!(again["messages"], 3);
+        let list = k.get(&k.mara, "/submissions").await?.ok(StatusCode::OK)?;
+        assert_eq!(count(&list), 1, "{list}");
+        // A split written after the submit counts too.
+        k.post(&k.mara, "/splits", json!({"session_id": "late-1", "parts": [{"tags": {"feature": "KD-1"}}]}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        k.post(&k.mara, "/submissions", json!({"to": "2026-03-31"}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        k.post(&k.mara, "/submissions", json!({"to": "2026-03-31"}))
+            .await?
+            .refused(StatusCode::CONFLICT)?;
+        // Mara's context lists the submission for tc.
+        let context = k.get(&k.mara, "/me/context").await?.ok(StatusCode::OK)?;
+        assert_eq!(count(&context["submissions"]), 1);
+        assert_eq!(context["submissions"][0]["to"], "2026-03-31");
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_empty_submit_says_there_was_nothing(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {
@@ -4747,10 +4903,20 @@ async fn the_context_hands_a_client_everything_it_needs(pool: PgPool) {
         assert_eq!(context["organization"]["slug"], "kestrel");
         assert_eq!(context["attributes"]["team"], "web");
         assert_eq!(count(&context["names"]), 6);
-        // Autocomplete offers only values inside the view: Mara views herself.
-        assert_eq!(count(&context["tag_values"]), 0);
+        // Autocomplete offers only values inside the view: Mara views
+        // herself. The two contracts the organization's rules set come with
+        // their provider and kind only, so tc prices like the service.
+        assert_eq!(count(&context["tag_values"]), 2);
+        for contract in context["tag_values"].as_array().unwrap() {
+            assert_eq!(contract["name"], "contract");
+            assert!(contract["title"].is_null(), "{contract}");
+            assert!(contract["contract"]["fee"].is_null(), "{contract}");
+            assert_eq!(contract["contract"]["provider"], "anthropic");
+        }
         assert_eq!(count(&context["price_table"]), 2);
         assert!(context["cutoff"].is_null());
+        assert!(context["submissions"].is_array());
+        assert!(context["asked_to_submit"].is_null());
         let context = k.get(&k.nadia, "/me/context").await?.ok(StatusCode::OK)?;
         // Acme, Shop, KD-1, KD-2 and the two Anthropic contracts.
         assert_eq!(count(&context["tag_values"]), 6);

@@ -61,8 +61,10 @@ curl https://app.tokencontroller.com/api/v1/token-entries \
       "cache_read_input_tokens": 18200,
       "cache_creation": { "ephemeral_5m_input_tokens": 148, "ephemeral_1h_input_tokens": 100 },
       "output_tokens": 503,
+      "output_tokens_details": { "thinking_tokens": 120 },
       "server_tool_use": { "web_search_requests": 1, "web_fetch_requests": 0 },
-      "service_tier": "standard"
+      "service_tier": "standard",
+      "inference_geo": "global"
     },
     "tags": { "client": "acme" }
   }'
@@ -95,7 +97,9 @@ curl https://app.tokencontroller.com/api/v1/token-entries \
 
 OpenAI counts cached tokens inside `input_tokens` and reasoning tokens inside `output_tokens`. Token Controller takes the cached ones out of input and leaves reasoning inside output, so this call is 304 input, 1,536 cache read and 420 output tokens, and nothing is counted twice. Copying the fields one by one into `tokens` would charge the cached tokens twice. The [token entry schema](/reference/token-entry#usage) lists how every field is read.
 
-`usage_format` says whose shape the object has, not who charges: an Anthropic model on Amazon Bedrock returns the Anthropic shape, so send `"usage_format": "anthropic"` with `"provider": "aws_bedrock"`. A field of the other shape gets `400` naming it, and a provider's field put into `tokens`, such as `input_tokens`, gets `400` pointing to `usage`.
+Thinking tokens are inside `output_tokens` too, and are not counted again. A field Token Controller does not read, such as one a provider added last week, is kept as it came and never gets the call refused.
+
+`usage_format` says whose shape the object has, not who charges: an Anthropic model on Amazon Bedrock returns the Anthropic shape, so send `"usage_format": "anthropic"` with `"provider": "aws_bedrock"`. A field of the other shape that changes how the counts read, such as `prompt_tokens` or OpenAI's `cached_tokens` with `"usage_format": "anthropic"`, gets `400` naming it, and a provider's field put into `tokens`, such as `input_tokens`, gets `400` pointing to `usage`.
 
 ## Sending again {#retries}
 

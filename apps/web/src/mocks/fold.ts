@@ -299,3 +299,72 @@ export function sessionView(db: Db, s: MockSession): Session {
     }),
   };
 }
+
+/** One part of a flat contract's fee on one tag set (core: fees.rs). */
+export interface FeePart {
+  tags: Tags;
+  nanos: number;
+  /** The first day of the bill's range: a report counts it when its range holds this day. */
+  on: string;
+}
+
+function isFullMonth(from: string, to: string): boolean {
+  if (!from.endsWith("-01") || from.slice(0, 7) !== to.slice(0, 7)) return false;
+  const next = new Date(Date.parse(to) + DAY).toISOString().slice(0, 10);
+  return next.endsWith("-01");
+}
+
+/**
+ * Every flat contract's fee spread over the tag sets of the usage in its
+ * bill's range by their cost, or by the contract's fixed shares; a range
+ * with no usage leaves it on the contract alone. The parts add up to the fee.
+ */
+export function feeParts(db: Db): FeePart[] {
+  const out: FeePart[] = [];
+  const all = lines(db);
+  for (const b of db.bills) {
+    const contract = db.contracts.find((c) => c.key === b.contract);
+    if ((contract?.kind ?? b.kind) !== "flat" || b.currency !== "USD") continue;
+    const fee = b.fee ?? (contract?.fee !== null && contract?.fee !== undefined && isFullMonth(b.from, b.to) ? contract.fee : null);
+    if (!fee) continue;
+    const weighted = new Map<string, { tags: Tags; weight: number }>();
+    if (contract?.fee_shares) {
+      for (const [key, percent] of Object.entries(contract.fee_shares.percents)) {
+        const tags = { ...closeTags(db, { [contract.fee_shares.by]: key }), contract: b.contract };
+        weighted.set(JSON.stringify(tags), { tags, weight: percent });
+      }
+    } else {
+      for (const l of all) {
+        if (l.day < b.from || l.day > b.to || !l.nanos) continue;
+        const tags = { ...l.tags, contract: b.contract };
+        const id = JSON.stringify(Object.entries(tags).sort());
+        weighted.set(id, { tags, weight: (weighted.get(id)?.weight ?? 0) + l.nanos });
+      }
+    }
+    const parts = [...weighted.values()];
+    const total = parts.reduce((sum, p) => sum + p.weight, 0);
+    if (!total) {
+      out.push({ tags: { contract: b.contract }, nanos: fee, on: b.from });
+      continue;
+    }
+    let left = fee;
+    parts.forEach((p, i) => {
+      const nanos = i === parts.length - 1 ? left : Math.round((fee * p.weight) / total);
+      left -= nanos;
+      if (nanos) out.push({ tags: p.tags, nanos, on: b.from });
+    });
+  }
+  return out;
+}
+
+/** A tag set closed under its values' defaults, with no person. */
+function closeTags(db: Db, tags: Tags): Tags {
+  const out: Tags = { ...tags };
+  for (let i = 0; i < 4; i += 1) {
+    for (const [name, key] of Object.entries(out)) {
+      const v = db.tagValues.find((t) => t.name === name && t.key === key) ?? db.attributeValues.find((a) => a.name === name && a.key === key);
+      for (const [dn, dk] of Object.entries(v?.defaults ?? {})) if (!(dn in out)) out[dn] = dk;
+    }
+  }
+  return out;
+}

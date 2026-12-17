@@ -87,7 +87,7 @@ function Problem({ problem, text }: { problem: BillCsvProblem; text: string }) {
 }
 
 /** A dashed box that takes a CSV file by click or drop. */
-function FileDrop({ file, onFile }: { file: File | null; onFile: (file: File | null) => void }) {
+export function FileDrop({ file, onFile }: { file: File | null; onFile: (file: File | null) => void }) {
   const [over, setOver] = useState(false);
   return (
     <label
