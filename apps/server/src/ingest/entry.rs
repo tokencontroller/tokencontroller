@@ -463,7 +463,8 @@ impl NewTokenEntry {
     pub fn check(mut self) -> Result<CheckedTokenEntry, EntryError> {
         label("agent_harness", &self.agent_harness)?;
         optional_label("response_id", self.response_id.as_ref())?;
-        self.tokens = Some(self.read_tokens()?);
+        let read = self.read_tokens()?;
+        self.tokens = Some(read.tokens);
         optional_label("agent_name", self.agent_name.as_ref())?;
         label("model", &self.model)?;
         optional_label("feature", self.feature.as_ref())?;
@@ -507,7 +508,8 @@ impl NewTokenEntry {
         check_signals(&self.signals, &self.facts)?;
         let provider = self.provider.clone();
         let reported_cost = cost("reported_cost", self.reported_cost.as_ref())?;
-        let messages = self.check_messages(reported_cost)?;
+        let mut messages = self.check_messages(reported_cost)?;
+        self.add_other_model_calls(&mut messages, read.other_model_calls)?;
         let splits = self.check_splits(&messages)?;
         Ok(CheckedTokenEntry {
             provider,
@@ -521,12 +523,15 @@ impl NewTokenEntry {
 
     /// The entry's counts: `tokens` as sent, or the provider's `usage`
     /// object read into token kinds.
-    fn read_tokens(&self) -> Result<TokensInput, EntryError> {
+    fn read_tokens(&self) -> Result<super::usage::UsageRead, EntryError> {
         match (&self.tokens, &self.usage, &self.usage_format) {
             (Some(_), Some(_), _) => Err(EntryError(
                 "send either tokens or usage, not both".to_owned(),
             )),
-            (Some(tokens), None, None) => Ok(tokens.clone()),
+            (Some(tokens), None, None) => Ok(super::usage::UsageRead {
+                tokens: tokens.clone(),
+                other_model_calls: Vec::new(),
+            }),
             (Some(_) | None, None, Some(_)) => Err(EntryError(
                 "usage_format goes with usage: send the provider's usage object as usage".to_owned(),
             )),
@@ -545,6 +550,39 @@ impl NewTokenEntry {
                 "tokens is missing: send the counts by kind as tokens, or the provider's usage object as usage with usage_format".to_owned(),
             )),
         }
+    }
+
+    /// Adds a message for each call of another model inside the one API
+    /// response, such as an Anthropic advisor, so it is priced at its own
+    /// model's rates. Its id is the response's message id with the step's
+    /// kind and number, the same each time the response is sent.
+    fn add_other_model_calls(
+        &self,
+        messages: &mut Vec<CheckedMessage>,
+        calls: Vec<super::usage::OtherModelCall>,
+    ) -> Result<(), EntryError> {
+        let Some(base) = messages.first().map(|message| message.message_id.clone()) else {
+            return Ok(());
+        };
+        for (number, call) in (1_u32..).zip(calls) {
+            let plain = !call.kind.is_empty()
+                && call.kind.len() <= 40
+                && call
+                    .kind
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            let kind = if plain { call.kind } else { "call".to_owned() };
+            let model = call.model.unwrap_or_else(|| self.model.clone());
+            label("usage.iterations model", &model)?;
+            messages.push(CheckedMessage {
+                message_id: format!("{base}:{kind}:{number}"),
+                model,
+                at: self.ended_at,
+                tokens: call.tokens.counts()?,
+                reported_cost: None,
+            });
+        }
+        Ok(())
     }
 
     /// The counts as read by [`NewTokenEntry::check`].

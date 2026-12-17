@@ -4995,6 +4995,58 @@
           }
         }
       },
+      "AnthropicIteration": {
+        "type": "object",
+        "description": "One entry of Anthropic's `usage.iterations`.",
+        "properties": {
+          "cache_creation_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model of an advisor step."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`message` (inside the top-level counts), `compaction`,\n`advisor_message` or another step."
+          }
+        }
+      },
       "AnthropicServerToolUse": {
         "type": "object",
         "description": "Anthropic's `usage.server_tool_use`.",
@@ -8040,7 +8092,7 @@
       },
       "OpenaiOutputDetails": {
         "type": "object",
-        "description": "`OpenAI`'s `output_tokens_details` or `completion_tokens_details`.",
+        "description": "`output_tokens_details` (Anthropic and `OpenAI`) or\n`completion_tokens_details` (`OpenAI`).",
         "properties": {
           "reasoning_tokens": {
             "type": [
@@ -8048,7 +8100,16 @@
               "null"
             ],
             "format": "int64",
-            "description": "Already inside the output tokens; not counted again.",
+            "description": "`OpenAI`: already inside the output tokens; not counted again.",
+            "minimum": 0
+          },
+          "thinking_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: already inside the output tokens; not counted again.",
             "minimum": 0
           }
         }
@@ -8608,6 +8669,13 @@
               }
             ]
           },
+          "inference_geo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anthropic: where the call ran, such as `global` or `us`. Kept; does\nnot count."
+          },
           "input_tokens": {
             "type": [
               "integer",
@@ -8628,6 +8696,16 @@
               }
             ]
           },
+          "iterations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AnthropicIteration"
+            },
+            "description": "Anthropic: the sampling steps of the call. The top-level counts\nhold the steps of type `message`; every other step is counted on\ntop, as a message of its own when it names another model."
+          },
           "output_tokens": {
             "type": [
               "integer",
@@ -8641,7 +8719,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/OpenaiOutputDetails",
-                "description": "`OpenAI` Responses: what the output tokens hold."
+                "description": "Anthropic and `OpenAI` Responses: what the output tokens hold."
               },
               {
                 "type": "null"
@@ -8678,6 +8756,20 @@
                 "type": "null"
               }
             ]
+          },
+          "service_tier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anthropic and `OpenAI`: the service tier, such as `standard` or\n`batch`. Kept; does not count."
+          },
+          "speed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anthropic: `standard` or `fast`. Kept; does not count."
           },
           "total_tokens": {
             "type": [

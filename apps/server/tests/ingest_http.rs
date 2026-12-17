@@ -1242,6 +1242,87 @@ async fn an_anthropic_usage_object_is_priced_as_the_price_table_says(pool: PgPoo
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_real_anthropic_usage_object_of_today_is_taken_as_it_came(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // A real Claude Haiku 5.5 call (`claude -p --output-format json`,
+    // round-2 simulation), its usage pasted verbatim.
+    let call = json!({
+        "agent_harness": "nightly-summarizer",
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "started_at": "2026-12-17T15:30:00Z",
+        "ended_at": "2026-12-17T15:30:04Z",
+        "response_id": "msg_01KestrelRealHaiku",
+        "usage_format": "anthropic",
+        "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 12324,
+            "cache_read_input_tokens": 14494,
+            "output_tokens": 5,
+            "output_tokens_details": { "thinking_tokens": 0 },
+            "server_tool_use": { "web_search_requests": 0, "web_fetch_requests": 0 },
+            "service_tier": "standard",
+            "cache_creation": { "ephemeral_1h_input_tokens": 12324, "ephemeral_5m_input_tokens": 0 },
+            "inference_geo": "global",
+            "iterations": [{
+                "type": "message", "input_tokens": 2, "output_tokens": 5,
+                "cache_read_input_tokens": 14494, "cache_creation_input_tokens": 12324,
+                "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 12324 }
+            }],
+            "speed": "standard"
+        }
+    });
+    let answer = post_json(&kestrel, &call).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // claude-haiku-5-5 per million: input 0.1, 1-hour write 0.2, cache
+    // read 0.01, output 0.5. 2 × 0.1 + 12,324 × 0.2 + 14,494 × 0.01 +
+    // 5 × 0.5 = $0.00261244, Claude Code's own total_cost_usd.
+    assert_eq!(answer.json["cost"], "0.0026", "{}", answer.json);
+    assert_eq!(answer.json["messages"], 1, "{}", answer.json);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn anthropic_compaction_and_advisor_steps_are_counted(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let mut call = anthropic_call();
+    call["response_id"] = json!("msg_01KestrelAdvised");
+    call["usage"] = json!({
+        "input_tokens": 1_000_000,
+        "output_tokens": 100_000,
+        "iterations": [
+            { "type": "compaction", "input_tokens": 1_000_000, "output_tokens": 0 },
+            { "type": "message", "input_tokens": 400_000, "output_tokens": 40_000 },
+            { "type": "advisor_message", "model": "claude-opus-5-5",
+              "input_tokens": 1_000_000, "output_tokens": 100_000 },
+            { "type": "message", "input_tokens": 600_000, "output_tokens": 60_000 }
+        ]
+    });
+    let answer = post_json(&kestrel, &call).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // Sonnet 5 (input 2, output 10): 2,000,000 input with the compaction
+    // and 100,000 output = 5.00. The Opus 5.5 advisor (input 4, output
+    // 20): 4.00 + 2.00 = 6.00, as a message of its own model.
+    assert_eq!(answer.json["cost"], "11.00", "{}", answer.json);
+    assert_eq!(answer.json["messages"], 2, "{}", answer.json);
+    let models: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload->'message'->'model' FROM events WHERE organization_id = $1 AND kind = 'message' ORDER BY id",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let text = serde_json::to_string(&models).unwrap();
+    assert!(text.contains("claude-opus-5-5"), "{text}");
+    // Sent again, nothing more counts.
+    let again = post_json(&kestrel, &call).await.unwrap();
+    assert_eq!(again.json["cost"], "11.00", "{}", again.json);
+    assert_eq!(
+        message_count(&pool, kestrel.organization_id).await.unwrap(),
+        2
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_openai_responses_usage_object_is_priced_as_the_price_table_says(pool: PgPool) {
     let kestrel = priced(&pool).await.unwrap();
     let answer = post_json(&kestrel, &openai_call("resp_0kestrel1", false))
