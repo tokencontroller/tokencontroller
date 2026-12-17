@@ -40,7 +40,7 @@ Content-Type: application/json
   "feature": "KD-1",
   "signals": {
     "branch": "KD-1-saved-addresses",
-    "repository": "github.com/kestrel/shop",
+    "repository": "kestrel/shop",
     "organization.id": "kestrel-team"
   }
 }
@@ -82,11 +82,13 @@ Content-Type: application/json
   "cost": "400.00",
   "currency": "USD",
   "label": "direct",
-  "unknown_tags": []
+  "unknown_tags": [],
+  "not_priced_yet": 0,
+  "unpriced_kinds": []
 }
 ```
 
-`cost` is the token counts times the [price table](/account/price-table), as of now, in US dollars. `label` is `direct`, `project_overhead` or `organization_overhead`, from the entry's largest part. `unknown_tags` lists the new tag values the entry named, as `name: key`; they count as sent, and someone with assign records them. An entry with no token kind at all is stored as a count error with no cost, never as zero. An entry without `session_id` is counted under its `local_id`, else its `response_id`, else under a new id the answer names.
+`cost` is the token counts times the [price table](/account/price-table), as of now, in US dollars; `null` when none of the entry's messages is priced yet. `not_priced_yet` counts the messages the table cannot price yet, and `unpriced_kinds` names token kinds with tokens and no price row; neither adds to `cost`. `label` is `direct`, `project_overhead` or `organization_overhead`, from the entry's largest part. `unknown_tags` lists the new tag values the entry named, as `name: key`; they count as sent, and someone with assign records them. An entry with no token kind at all is stored as a count error with no cost, never as zero. An entry without `session_id` is counted under its `local_id`, else its `response_id`, else under a new id the answer names.
 
 A list is all or nothing: up to 1,000 entries per call, and an entry that breaks the schema gets `400` naming the entry and the field, such as `token entry 1: tokens.output must be a whole number of tokens, 0 or more`, with nothing of the list in the log. A body without `Content-Type: application/json` gets `415`, as JSON like every error. Sending an entry again with the same `session_id` and `message_id`, the same `response_id`, or the same `local_id`, counts it once. The person of every message is the token's creator; a signed-in person reports their own. `429` when the organization reached its [daily limit](/plans#messages) of messages or of bytes received; nothing of the call was stored.
 
@@ -168,7 +170,7 @@ GET /api/v1/messages?from=2026-03-01&to=2026-03-31&session_id=S2&as_of=2026-04-0
       "signals": {
         "branch": "KD-1-payment-component",
         "working_directory": null,
-        "repository": "github.com/kestrel/shop",
+        "repository": "kestrel/shop",
         "pull_request": null,
         "pull_request_title": null,
         "subagent_type": null,

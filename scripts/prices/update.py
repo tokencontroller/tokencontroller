@@ -87,7 +87,37 @@ KINDS = {
     "cache_read": "cache_read_input_token_cost",
     "cache_write": "cache_creation_input_token_cost",
     "cache_write_1h": "cache_creation_input_token_cost_above_1hr",
+    "cache_write_12h": "cache_creation_input_token_cost_above_12hr",
 }
+
+# A model with a 12-hour cache write price (OpenAI) keeps its cache for 30
+# minutes by default: its plain cache write price is the 30-minute one, and
+# OpenAI's usage object tells the two apart (ADR 0035).
+HALF_HOUR_WRITE = ("cache_write_30m", "cache_write", "cache_write_12h")
+
+# LiteLLM's suffix for a service tier's prices -> the tier name the rows get
+# in front of the model (ADR 0035). OpenAI renamed Priority processing to
+# Fast mode; its API answers "priority" for it, which the price table reads
+# as "fast".
+TIERS = {
+    "_batches": "batch",
+    "_flex": "flex",
+    "_priority": "fast",
+    "_ultrafast": "ultrafast",
+}
+
+# Tier prices LiteLLM lists as a multiplier of the standard ones, in
+# `provider_specific_entry`, by our provider: Anthropic's fast mode.
+TIER_MULTIPLIERS = {"anthropic": (("fast", "fast"),)}
+
+# Where a provider documents a tier as one multiplier of every token price,
+# a kind LiteLLM lists no tier price for is worked out from it: Anthropic's
+# Batch API is 50 percent of every price, cache writes and reads included.
+TIER_DISCOUNTS = {("anthropic", "batch"): "0.5"}
+
+# Regional prices LiteLLM lists as a multiplier in `provider_specific_entry`,
+# by our provider: Anthropic's US-only inference (`inference_geo: "us"`).
+REGIONAL_ENTRY_MULTIPLIERS = {"anthropic": (("us", "us"),)}
 
 # LiteLLM's price of one web search, by search context size. Providers that
 # charge per search (Anthropic: 10 US dollars per 1,000) charge one price for
@@ -160,12 +190,63 @@ def times(price: str, multiplier: object) -> str | None:
 def regional(provider: str, model: str, entry: dict, rows: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
     """The regional names and token prices LiteLLM's multipliers give a model."""
     found = []
-    for field, region in REGIONAL_MULTIPLIERS.get(provider, ()):
-        if field not in entry or "/" in model:
+    specific = entry.get("provider_specific_entry")
+    specific = specific if isinstance(specific, dict) else {}
+    multipliers = [(entry.get(field), region) for field, region in REGIONAL_MULTIPLIERS.get(provider, ())]
+    multipliers += [(specific.get(field), region) for field, region in REGIONAL_ENTRY_MULTIPLIERS.get(provider, ())]
+    for multiplier, region in multipliers:
+        if multiplier is None or "/" in model:
             continue
-        scaled = {kind: times(price, entry[field]) for kind, price in rows.items()}
+        scaled = {kind: times(price, multiplier) for kind, price in rows.items()}
         if all(price is not None for price in scaled.values()):
             found.append((f"{region}/{model}", {kind: price for kind, price in scaled.items() if price is not None}))
+    return found
+
+
+def token_prices(entry: dict, suffix: str = "") -> dict[str, str]:
+    """A LiteLLM entry's token prices by our kind, for one tier's suffix."""
+    rows = {}
+    for kind, field in KINDS.items():
+        price = per_million(entry.get(field + suffix))
+        if price is not None:
+            rows[kind] = price
+    half_hour, plain, half_day = HALF_HOUR_WRITE
+    if half_day in rows and plain in rows:
+        rows[half_hour] = rows[plain]
+    return rows
+
+
+def tiered(provider: str, model: str, entry: dict, rows: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
+    """The tier names and token prices of a model: `batch/<model>` and the
+    like, from LiteLLM's tier prices or its tier multipliers, each with its
+    regional names in front of the model."""
+    if "/" in model:
+        return []
+    tiers: list[tuple[str, dict[str, str]]] = []
+    for suffix, tier in TIERS.items():
+        own = token_prices(entry, suffix)
+        if "input" not in own or "output" not in own:
+            continue
+        discount = TIER_DISCOUNTS.get((provider, tier))
+        if discount is not None:
+            for kind, price in rows.items():
+                if kind not in own:
+                    scaled = times(price, discount)
+                    if scaled is not None:
+                        own[kind] = scaled
+        tiers.append((tier, own))
+    specific = entry.get("provider_specific_entry")
+    specific = specific if isinstance(specific, dict) else {}
+    for field, tier in TIER_MULTIPLIERS.get(provider, ()):
+        if field not in specific or any(name == tier for name, _ in tiers):
+            continue
+        scaled = {kind: times(price, specific[field]) for kind, price in rows.items()}
+        if all(price is not None for price in scaled.values()):
+            tiers.append((tier, {kind: price for kind, price in scaled.items() if price is not None}))
+    found = []
+    for tier, own in tiers:
+        found.append((f"{tier}/{model}", own))
+        found.extend((f"{tier}/{name}", scaled) for name, scaled in regional(provider, model, entry, own))
     return found
 
 
@@ -188,22 +269,22 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
         model = model_name(key, provider)
         if model is None:
             continue
-        rows = {}
-        for kind, field in KINDS.items():
-            price = per_million(entry.get(field))
-            if price is not None:
-                rows[kind] = price
+        rows = token_prices(entry)
         if "input" not in rows or "output" not in rows:
             continue
+        # A provider that lists no cache write price charges cache writes as
+        # input: the tokens are billed as plain input.
+        rows.setdefault("cache_write", rows["input"])
+        derived = [*regional(provider, model, entry, rows), *tiered(provider, model, entry, rows)]
         search = entry.get(SEARCH_FIELD)
         if isinstance(search, dict):
             price = per_million(search.get(SEARCH_SIZE))
             if price is not None:
-                searches.setdefault((provider, model), set()).add(price)
-        # A provider that lists no cache write price charges cache writes as
-        # input: the tokens are billed as plain input.
-        rows.setdefault("cache_write", rows["input"])
-        for named, named_rows in [(model, rows), *regional(provider, model, entry, rows)]:
+                # A web search costs the same in every region and tier: it
+                # is a fee per search, not a token price.
+                for named in [model, *(name for name, _ in derived)]:
+                    searches.setdefault((provider, named), set()).add(price)
+        for named, named_rows in [(model, rows), *derived]:
             name = (provider, named)
             if name in dropped:
                 continue

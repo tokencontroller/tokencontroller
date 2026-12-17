@@ -493,7 +493,7 @@ fn claude_code_sonnet_call() -> TelemetryMessage {
                 "4b8f0a7c2e1d93f65a0c7e2b9d41f8a3c6e05b17d29f84a6c3e1b0d7f5a29c84",
             ),
         ]),
-        repository: Some("github.com/acme/storefront".to_owned()),
+        repository: Some("acme/storefront".to_owned()),
         attributes: tags(&[
             ("client_request_id", "7c9e6679-7425-40de-944b-e07fc1f90ae7"),
             ("department", "engineering"),
@@ -676,7 +676,7 @@ fn codex_cli_calls() -> [TelemetryMessage; 2] {
         tokens,
         reported_cost: None,
         person_ids: ids(person_ids),
-        repository: Some("github.com/acme/payments-api".to_owned()),
+        repository: Some("acme/payments-api".to_owned()),
         attributes: tags(attributes),
     };
     [

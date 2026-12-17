@@ -8,21 +8,27 @@ Some agents run without a person: a PR review bot, a nightly dependency update, 
 ## Set up {#setup}
 
 ```yaml
-# .github/workflows/review.yml, after the step that runs your agent
+# .github/workflows/review.yml
+- uses: anthropics/claude-code-action@v1
+  with:
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 - uses: tokencontroller/tokencontroller/packages/github-action@v1
+  if: always()                                  # report a failed run too
   with:
     project: shop
     feature: ${{ steps.plan.outputs.feature }}  # optional
-    tags: purpose=code-review                   # optional, any tags
+    tags: client=acme                           # optional, tag names your organization has
     token: ${{ secrets.TOKEN_CONTROLLER_TOKEN }}
 ```
+
+Put the step after the one that runs your agent, in the same job, so it finds the session files that step wrote. `if: always()` reports what a run that failed or timed out spent too; without it, the step is skipped when the agent's step fails. Any agent step works the same way, such as [claude-code-action](https://github.com/anthropics/claude-code-action) above, `claude -p` or `codex exec`. claude-code-action's own outputs `execution_file` and `session_id` are not needed: `tc` reads the session files on the runner.
 
 | Input | What it does |
 | --- | --- |
 | `token` | A service token (`tc_svc_…`), created in the web app under _Settings_. Required. |
 | `project` | The project of this job's work. Wins over a rule on the repository. |
 | `feature` | The feature of this job's work. Wins over every rule. Without it, `TC_FEATURE` set by an earlier step is used. |
-| `tags` | Any other tags, as `name=value`, separated by commas, spaces or new lines. |
+| `tags` | Any other tags, as `name=value`, separated by commas, spaces or new lines. Each name must be a tag of your organization, such as `client`; a value may be new. A name it does not have fails the step, so add it under [Tags](/account/tags) first. |
 | `url` | The address of a self-hosted instance. Leave it out for the hosted service. |
 
 The output `messages` says how many messages the step reported, and the job summary says it in a line.
