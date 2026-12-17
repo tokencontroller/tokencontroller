@@ -767,13 +767,15 @@ mod tests {
         );
         // Names with anything else in front are still left out. A service
         // tier may stand in front of the region (ADR 0035).
+        // A long prompt's threshold stands in front of both (ADR 0037).
         let tiers = ["batch", "flex", "fast", "ultrafast"];
         for row in &rows {
-            let name = row
-                .model
+            let name = tokencontroller_core::long_prompt_name(&row.model)
+                .map_or(row.model.as_str(), |(_, rest)| rest);
+            let name = name
                 .split_once('/')
                 .filter(|(tier, _)| tiers.contains(tier))
-                .map_or(row.model.as_str(), |(_, rest)| rest);
+                .map_or(name, |(_, rest)| rest);
             let Some((region, rest)) = name.split_once('/') else {
                 continue;
             };
@@ -788,6 +790,90 @@ mod tests {
                 row.model
             );
         }
+    }
+
+    #[test]
+    fn a_long_prompt_is_priced_at_the_built_in_long_prompt_rows() {
+        let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
+        for row in built_in().unwrap() {
+            if row.provider == "anthropic" || row.provider == "google" {
+                table.insert(row).unwrap();
+            }
+        }
+        let at = time::macros::datetime!(2026-12-17 10:00 UTC);
+        let cost =
+            |provider: &str, model: &str, tier: Option<&str>, tokens: &[(TokenKind, u64)]| {
+                let counts: tokencontroller_core::TokenCounts = tokens.iter().cloned().collect();
+                table
+                    .cost_for(
+                        Some(&counts),
+                        tokencontroller_core::Priced::model(Some(provider), model).in_tier(tier),
+                        at,
+                        None,
+                        &tokencontroller_core::Tags::new(),
+                    )
+                    .unwrap()
+                    .amount
+                    .map(json::money_exact)
+            };
+        let haiku = "claude-haiku-5-5";
+        // Anthropic's pricing page: 0.10 and 0.50 per million up to 100,000
+        // prompt tokens, 0.50 and 2.50 over it, cache reads counted in.
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                None,
+                &[(TokenKind::INPUT, 200_000), (TokenKind::OUTPUT, 20_000)]
+            )
+            .as_deref(),
+            Some("0.15")
+        );
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                None,
+                &[
+                    (TokenKind::INPUT, 20_000),
+                    (TokenKind::CACHE_READ, 100_000),
+                    (TokenKind::OUTPUT, 10_000)
+                ]
+            )
+            .as_deref(),
+            Some("0.04")
+        );
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                None,
+                &[(TokenKind::INPUT, 100_000), (TokenKind::OUTPUT, 20_000)]
+            )
+            .as_deref(),
+            Some("0.02")
+        );
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                Some("batch"),
+                &[(TokenKind::INPUT, 200_000), (TokenKind::OUTPUT, 20_000)]
+            )
+            .as_deref(),
+            Some("0.075")
+        );
+        // Gemini 2.5 Pro doubles its input price over 200,000 tokens.
+        assert_eq!(
+            cost(
+                "google",
+                "gemini-2.5-pro",
+                None,
+                &[(TokenKind::INPUT, 300_000)]
+            )
+            .as_deref(),
+            Some("0.75")
+        );
     }
 
     #[test]
