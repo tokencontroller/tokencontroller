@@ -7,10 +7,6 @@ If you work in Claude Code, you may want to see what a session costs and where i
 
 ## Install {#install}
 
-:::caution[The mod's sessions cannot be submitted yet]
-The `tc` download on GitHub is older than the service. It reads and reports your sessions on your machine, but `tc submit` and the organization's rules fail against the service until a new build is published. Until then, [telemetry push](/collect/telemetry) counts your Claude Code and Codex usage with no install.
-:::
-
 ```sh
 # inside Claude Code
 /plugin marketplace add tokencontroller/tokencontroller
