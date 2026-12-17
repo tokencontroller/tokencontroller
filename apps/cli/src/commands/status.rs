@@ -71,7 +71,7 @@ fn gather(app: &App<'_>) -> Result<View> {
         .collect();
     let today = app.today();
     let state = app.fold()?;
-    let sessions = crate::log::sessions(&state, &app.store.sessions()?)?;
+    let sessions = app.sessions_of(&state)?;
     let currency = state.currency();
     let mut total = Money::zero(currency);
     let mut on_features = Money::zero(currency);

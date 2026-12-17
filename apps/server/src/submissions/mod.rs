@@ -194,6 +194,46 @@ pub fn next_window_start(fold: &Fold, person: &TagValue, today: Date) -> Date {
     }
 }
 
+/// The window of the person's submission that holds `day`, when one of
+/// their messages in it arrived or changed, or a split on one of their
+/// sessions in it was written, after that submission: submitting it again
+/// takes those in. `None` when nothing did, or no submission holds the day.
+#[must_use]
+pub fn resubmitted_window(
+    log: &Log,
+    fold: &Fold,
+    person: &TagValue,
+    day: Date,
+) -> Option<DateRange> {
+    let submission = fold
+        .submissions()
+        .iter()
+        .filter(|submission| submission.person == *person)
+        .filter(|submission| !matches!(submission.status, SubmissionStatus::Rejected { .. }))
+        .find(|submission| submission.window.contains(day))?;
+    let submitted_at = log.find(submission.id.as_str())?.recorded_at;
+    let window = submission.window;
+    let arrived = fold.messages().any(|message| {
+        message.value.person == *person
+            && window.contains_moment(message.value.at)
+            && message.recorded_at > submitted_at
+    });
+    let sessions: std::collections::BTreeSet<&tokencontroller_core::SessionId> = fold
+        .lines()
+        .iter()
+        .filter(|line| line.person == *person && window.contains_moment(line.at))
+        .map(|line| &line.session_id)
+        .collect();
+    let split = fold.splits().any(|split| {
+        let session = match &split.value.target {
+            tokencontroller_core::SplitTarget::Session(id) => id,
+            tokencontroller_core::SplitTarget::Message { session_id, .. } => session_id,
+        };
+        split.recorded_at > submitted_at && sessions.contains(session)
+    });
+    (arrived || split).then_some(window)
+}
+
 /// Submissions you may see: your own, and those with messages inside a
 /// filter you view.
 #[utoipa::path(
@@ -228,7 +268,10 @@ async fn list_submissions(
 }
 
 /// Submit your messages since your last submit, up to today. An empty
-/// submit says there was nothing to add.
+/// submit says there was nothing to add. When today is inside a window you
+/// already submitted, and messages arrived or a split changed there since,
+/// that window is submitted again and its approval starts over; when
+/// nothing did, the answer is 409.
 #[utoipa::path(
     post,
     path = "/submissions",
@@ -237,6 +280,7 @@ async fn list_submissions(
     responses(
         (status = CREATED, body = SubmissionView),
         (status = BAD_REQUEST, body = crate::error::ErrorBody),
+        (status = CONFLICT, description = "You already submitted up to today, and nothing arrived or changed since", body = crate::error::ErrorBody),
     ),
 )]
 async fn submit(
@@ -257,14 +301,20 @@ async fn submit(
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let person = member.person()?;
     let from = next_window_start(&fold, &person, to);
-    if from > to {
-        return Err(ApiError::Conflict(format!(
-            "you already submitted up to {}",
-            crate::dates::text(from.previous_day().unwrap_or(from))
-        )));
-    }
-    let window =
-        DateRange::new(from, to).map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    let window = if from > to {
+        // The day is inside a window already submitted. What arrived or
+        // changed there since is submitted with that window again, which
+        // starts its approval over (the core replaces a submission of the
+        // same window).
+        resubmitted_window(&log, &fold, &person, to).ok_or_else(|| {
+            ApiError::Conflict(format!(
+                "you already submitted up to {}, and nothing arrived or changed since",
+                crate::dates::text(from.previous_day().unwrap_or(from))
+            ))
+        })?
+    } else {
+        DateRange::new(from, to).map_err(|error| ApiError::BadRequest(error.to_string()))?
+    };
     let event = events::event(Record::Submit(Submit {
         person: person.clone(),
         window,
@@ -418,27 +468,43 @@ async fn list_submit_requests(
     let log = Log::load(&state, member.organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let person = member.person()?;
+    Ok(Json(
+        requests(&state, member.organization_id, &fold, &person).await?,
+    ))
+}
+
+/// The requests to submit of the last week and later, the newest first,
+/// with whether `person` is done.
+///
+/// # Errors
+///
+/// When the database cannot be read.
+pub async fn requests(
+    state: &AppState,
+    organization_id: Uuid,
+    fold: &Fold,
+    person: &TagValue,
+) -> Result<Vec<SubmitRequestView>, ApiError> {
     let rows = sqlx::query!(
         r#"SELECT r.id, p.email AS requested_by, r.requested_at, r.until_day, r.message
            FROM submit_requests r JOIN people p ON p.id = r.requested_by
            WHERE r.organization_id = $1 AND r.until_day >= current_date - 7
            ORDER BY r.requested_at DESC"#,
-        member.organization_id
+        organization_id
     )
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|row| SubmitRequestView {
-                id: row.id,
-                requested_by: row.requested_by,
-                requested_at: row.requested_at,
-                until: row.until_day,
-                message: Some(row.message).filter(|message| !message.is_empty()),
-                done: submitted_until(&fold, &person, row.until_day),
-            })
-            .collect(),
-    ))
+    Ok(rows
+        .into_iter()
+        .map(|row| SubmitRequestView {
+            id: row.id,
+            requested_by: row.requested_by,
+            requested_at: row.requested_at,
+            until: row.until_day,
+            message: Some(row.message).filter(|message| !message.is_empty()),
+            done: submitted_until(fold, person, row.until_day),
+        })
+        .collect())
 }
 
 /// Ask everyone to submit by a day, such as before month end. Each person

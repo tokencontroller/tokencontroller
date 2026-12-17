@@ -27,6 +27,7 @@ export const sidebar = [
     label: 'Set up',
     items: [
       'account/organizations',
+      'account/people',
       'account/tags',
       'account/attributes',
       'account/roles',

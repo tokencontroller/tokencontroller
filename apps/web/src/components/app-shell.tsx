@@ -31,6 +31,7 @@ const iconPaths: Record<string, string> = {
   "/cutoff": "M3 3.5h10v10H3v-10ZM3 6.5h10M6 2v3m4-3v3M6 10l1.5 1.5L10.5 8.5",
   "/tags": "M2.5 2.5h5.2l5.8 5.8-5.2 5.2-5.8-5.8V2.5ZM5.3 5.3h.01",
   "/attributes": "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM3 13.5c.5-2.5 2.6-4 5-4s4.5 1.5 5 4",
+  "/people": "M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM2 13c.4-2 1.9-3.2 4-3.2s3.6 1.2 4 3.2M10.5 3.2a2 2 0 0 1 0 3.6M11.5 9.9c1.3.4 2.2 1.5 2.5 3.1",
   "/grants": "M5.5 7V5a2.5 2.5 0 0 1 5 0v2M4 7h8v6.5H4V7Zm4 2.5v1.5",
   "/rules": "M3 4h10M3 8h6m-6 4h3m4.5-2 2 2-2 2",
   "/settings": "M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0-7.5v1.5m0 8v1.5M2.5 8H4m8 0h1.5M4.1 4.1l1.1 1.1m5.6 5.6 1.1 1.1m0-7.8-1.1 1.1m-5.6 5.6-1.1 1.1",
@@ -73,6 +74,7 @@ const groups: { title: string; items: NavItem[] }[] = [
   {
     title: "Organization",
     items: [
+      { to: "/people", label: "People", role: "people_manager" },
       { to: "/tags", label: "Tags", role: "people_manager" },
       { to: "/attributes", label: "Attributes", role: "people_manager" },
       { to: "/grants", label: "Grants and roles", role: "people_manager" },
