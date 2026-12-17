@@ -272,7 +272,7 @@ POST /api/v1/price-table/same-as
 { "provider": "aws_bedrock", "model": "arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop", "same_as": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" }
 ```
 
-`201` with the rows it added: one of your own for the name for every token kind and valid-from date of the model's rows, at the price that counts for every contract on that day. They are ordinary rows, so a later price change of the model does not move them; reverse them by their `id`. `400` when the model has no prices under the provider; `409` when the name already has them. See [Names a cloud gives a model](/account/price-table#names).
+`201` with the rows it added: one of your own for the name for every token kind and valid-from date of the model's rows, at the price that counts for every contract on that day, and the same for its long prompt rows (`above_200k/<model>` becomes `above_200k/<name>`; see [Long prompts](/reference/pricing-tables#long-prompts)). They are ordinary rows, so a later price change of the model does not move them; reverse them by their `id`. `400` when the model has no prices under the provider; `409` when the name already has them. See [Names a cloud gives a model](/account/price-table#names).
 
 ## Reversals {#reversals}
 
