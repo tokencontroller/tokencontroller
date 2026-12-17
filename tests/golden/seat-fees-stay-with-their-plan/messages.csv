@@ -1,0 +1,5 @@
+id,recorded_at,session,message,person,provider,model,at,input,output,cache_write,cache_read,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys
+m1,2026-03-02T11:00:00Z,S1,1,mara,github,gpt-5,2026-03-02T10:00:00Z,20000000,,,,copilot-cli,,,project=shop,,
+m2,2026-03-03T11:00:00Z,S2,1,tom,google,gemini-2.5-pro,2026-03-03T10:00:00Z,10000000,,,,gemini-cli,,,project=portal,,
+m3,2026-03-04T11:00:00Z,S3,1,tom,anthropic,claude-sonnet-4-5,2026-03-04T10:00:00Z,10000000,,,,claude-code,,,project=portal;contract=claude-team,,
+m4,2026-03-05T11:00:00Z,S4,1,mara,anthropic,claude-sonnet-4-5,2026-03-05T10:00:00Z,30000000,,,,claude-code,,,project=shop;contract=claude-team,,

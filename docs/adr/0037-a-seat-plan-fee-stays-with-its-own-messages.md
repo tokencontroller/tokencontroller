@@ -1,0 +1,18 @@
+# A seat plan's fee stays with its own messages, and Copilot calls are GitHub's
+
+ADR 0033 spread a flat contract's fee over all the usage in its bill's range, whatever the usage's contract. A platform team with Copilot Business seats, Gemini on an API key and Codex then saw the Copilot fee on people who only used Gemini, on teams with no Copilot use and on no person. For "spend per team", which is the figure such a team shows its finance people, that is wrong. At the same time the Copilot seat bill covered nothing, because Copilot CLI names the model's maker (`openai`) in `gen_ai.provider.name`, so its messages never met the GitHub contract.
+
+- **A fee follows its own contract's messages.** Each bill of a flat contract is spread over the tag sets of the lines with that contract in the bill's range, in proportion to their cost at the price table. Lines under other contracts carry none of it.
+- **A plan with no messages of its own follows all usage.** When the contract has no priced line in the range, such as ChatGPT Business seats used only for chat, the fee is spread over all lines in the range as before. Its fee shares say so (`all usage`). A range with no usage at all still leaves the fee in one part with only its contract, and fixed shares still win over both.
+- **Copilot CLI's calls are GitHub's.** A Copilot CLI chat span gets provider `github` unless its `server.address` names a server other than GitHub's Copilot API (`*.githubcopilot.com`, or a `*.ghe.com` tenant): only a call made with a model key of one's own is billed by the provider in `gen_ai.provider.name`. The name stays a signal either way. With one GitHub contract, the fallback then puts the messages under it, so the seat bill's check shows what the seats covered.
+
+## Why
+
+A seat plan's fee pays for the seats, and the people who used those seats are the ones whose work ran under the contract. Spreading by the plan's own messages keeps one model (the parts still add up to the fee and still answer every grouping) and needs no setting. The all-usage fallback keeps ADR 0033's answer for chat seats, which have no messages and so no better measure; fixed shares remain the way to split them by headcount. Taking the provider from where the call went, rather than from the model's maker, follows ADR 0028: the provider is who bills the call, and is never guessed from the model's name.
+
+## Consequences
+
+- Reports by client, person or team move each plan's fee onto the people who used that plan. In the docs' worked month, the Claude Team plan's 200 goes to Acme alone, since its only session, S1, is Acme's.
+- A seat plan whose messages do not reach its contract (a check that covers nothing) has its fee spread over everyone, as a chat plan's would be. The check shows it, and a contract rule fixes it.
+- Copilot messages taken in before this change keep the provider they were stored with.
+- The golden case `seat-fees-stay-with-their-plan` holds two seat plans and two agents that stay apart; `seat-fee-split` changed with this ADR.

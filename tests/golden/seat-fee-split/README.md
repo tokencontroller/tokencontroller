@@ -12,17 +12,17 @@ March costs 500 at the price table: `acme` 300, `globex` 100, no client 100. The
 
 ## The fees by client
 
-Without fixed shares a fee follows the usage of its bill's range, whatever the usage's contract: `acme` 300 of 500, `globex` 100, no client 100.
+Without fixed shares a fee follows the usage under its own contract in its bill's range (ADR 0037). `claude-team`'s only March message is Tom's S2 on `portal`, so all of its 150 goes to `globex`. `chatgpt-business` has no messages of its own, so its fee follows all of March's usage, whatever the usage's contract: `acme` 300 of 500, `globex` 100, no client 100.
 
 | As of | Fee | `acme` | `globex` | No client |
 | --- | --- | --- | --- | --- |
-| 2 April | `claude-team` 150 by usage | 90 | 30 | 30 |
-| 2 April | `chatgpt-business` 120 by usage | 72 | 24 | 24 |
-| 2 April | Together, 270 | 162 | 54 | 54 |
-| 5 April | `claude-team` 150 by usage | 90 | 30 | 30 |
+| 2 April | `claude-team` 150 by its own usage | 0 | 150 | 0 |
+| 2 April | `chatgpt-business` 120 by all usage | 72 | 24 | 24 |
+| 2 April | Together, 270 | 72 | 174 | 24 |
+| 5 April | `claude-team` 150 by its own usage | 0 | 150 | 0 |
 | 5 April | `chatgpt-business` 120 by fixed shares | 30 | 90 | 0 |
-| 5 April | Together, 270 | 120 | 120 | 30 |
+| 5 April | Together, 270 | 30 | 240 | 0 |
 
-The same parts answer every other grouping. By person: Mara 90 and Tom 60 of `claude-team`, and 120 of `chatgpt-business` on no person, because its fixed shares are on clients. By project: `shop` 90, `portal` 30, none 150. By contract: `claude-team` 150, `chatgpt-business` 120. The fees always add up to the fees on the bills, 270; the cost of 500 stays as it was.
+The same parts answer every other grouping. By person: Tom 150 of `claude-team`, and 120 of `chatgpt-business` on no person, because its fixed shares are on clients. By project: `portal` 150, none 120. By contract: `claude-team` 150, `chatgpt-business` 120. The fees always add up to the fees on the bills, 270; the cost of 500 stays as it was.
 
 April has no usage, so `b4`'s fee of 150 stays in one part with only its contract: on no client.

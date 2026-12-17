@@ -1,5 +1,7 @@
 # Seat plan fees are spread over the work they paid for
 
+Partly superseded by ADR 0037: a fee follows the messages under its own contract, and only a plan with none of its own follows all usage.
+
 A small agency's AI bill is mostly seat plans and chat: Claude Team, ChatGPT Business, Copilot or Cursor seats. Until now a flat contract's fee stood on its own check and reports showed cost at the price table only, so a report by client left most of the money out. Jan, who owns the product, chose this from the options put to him: a seat plan's fee is split by each client's share of usage, and a contract may set fixed shares by hand.
 
 - **A flat bill's fee is spread over the usage in its range.** For each bill of a flat contract whose fee is known (the bill's own, else the contract's when the bill is one whole month, as in the check), the fee is divided over the tag sets `T*(s)` of every line in the bill's range, whatever their contract, in proportion to their cost at the price table. Each part carries its line's tags with `contract` set to the flat contract. One set of parts answers every grouping: by client, project, person or team the parts add up the same way the cost does (formula 4). Messages under the plan itself count like any other: the seat paid for the person's work, not for one contract.

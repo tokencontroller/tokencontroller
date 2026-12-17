@@ -120,7 +120,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Seat plan fees">
           Seat plan fees, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
-          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or ChatGPT Business, goes to each row by its share of that month's agent cost, or by fixed shares set on the contract under Bills. A month with no agent use leaves it on no client.</Hint>
+          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or by fixed shares set on the contract under Bills. A plan with no messages of its own, such as chat seats, follows all agent use; a month with none leaves it on no client.</Hint>
         </div>
       ) : null}
       <MissingRate note={data.missing_rate} />

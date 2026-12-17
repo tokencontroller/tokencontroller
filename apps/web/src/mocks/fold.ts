@@ -314,9 +314,10 @@ function isFullMonth(from: string, to: string): boolean {
 }
 
 /**
- * Every flat contract's fee spread over the tag sets of the usage in its
- * bill's range by their cost, or by the contract's fixed shares; a range
- * with no usage leaves it on the contract alone. The parts add up to the fee.
+ * Every flat contract's fee spread over the tag sets of its own messages in
+ * its bill's range by their cost (all usage when it has none), or by the
+ * contract's fixed shares; a range with no usage leaves it on the contract
+ * alone. The parts add up to the fee.
  */
 export function feeParts(db: Db): FeePart[] {
   const out: FeePart[] = [];
@@ -333,11 +334,14 @@ export function feeParts(db: Db): FeePart[] {
         weighted.set(JSON.stringify(tags), { tags, weight: percent });
       }
     } else {
-      for (const l of all) {
-        if (l.day < b.from || l.day > b.to || !l.nanos) continue;
+      // The plan's own messages first; a plan with none, such as chat
+      // seats, follows all usage in the range.
+      const inRange = all.filter((l) => l.day >= b.from && l.day <= b.to && l.nanos);
+      const own = inRange.filter((l) => l.contract?.key === b.contract);
+      for (const l of own.length ? own : inRange) {
         const tags = { ...l.tags, contract: b.contract };
         const id = JSON.stringify(Object.entries(tags).sort());
-        weighted.set(id, { tags, weight: (weighted.get(id)?.weight ?? 0) + l.nanos });
+        weighted.set(id, { tags, weight: (weighted.get(id)?.weight ?? 0) + (l.nanos ?? 0) });
       }
     }
     const parts = [...weighted.values()];

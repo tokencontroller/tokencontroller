@@ -205,7 +205,7 @@ _Avoid_: Unknown model
 The mark on cost under a flat contract. Reports show a subtotal per kind of contract, so cost paid per token and cost covered by a fee are never mixed up.
 
 **Seat plan fees**:
-A flat contract's fee for a bill's range, divided over the work of that range by each tag value's share of its agent cost, or by fixed shares set on the contract. Reports show it beside the cost, never in it; a range with no agent use leaves it on no client.
+A flat contract's fee for a bill's range, divided over the work done under that contract in the range by each tag value's share of its cost, or by fixed shares set on the contract. A contract with no messages of its own in the range, such as chat seats, follows all agent use. Reports show it beside the cost, never in it; a range with no agent use leaves it on no client.
 _Also known as_: Cost allocation, overhead allocation (cost accounting)
 
 **Covered by the plan**:
