@@ -247,6 +247,11 @@ pub const BUILT_ID_PREFIX: &str = "otel:";
 /// entry's signal read the same.
 pub const REGION_SIGNAL: &str = "cloud.region";
 
+/// The signal that names the service tier that served a model call, such
+/// as Anthropic's or `OpenAI`'s `batch`, `flex` or `fast`. A message of a
+/// tier is priced only at that tier's rows ([`crate::price::priced_names`]).
+pub const SERVICE_TIER_SIGNAL: &str = "service_tier";
+
 impl Message {
     /// The key a message is counted under: its session and message ids.
     #[must_use]
@@ -280,6 +285,23 @@ impl Message {
             .map(str::trim)
             .filter(|region| !region.is_empty())
     }
+
+    /// The service tier that served the call, when the sender said: the
+    /// signal [`SERVICE_TIER_SIGNAL`], as sent. Prices of that tier are
+    /// the only ones that count for it.
+    #[must_use]
+    pub fn service_tier(&self) -> Option<&str> {
+        self.signals
+            .other
+            .get(SERVICE_TIER_SIGNAL)
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                self.signals
+                    .resource
+                    .get(SERVICE_TIER_SIGNAL)
+                    .map(String::as_str)
+            })
+    }
 }
 
 #[cfg(test)]
@@ -305,6 +327,24 @@ mod tests {
             session: SessionFacts::default(),
             received: None,
         }
+    }
+
+    #[test]
+    fn the_service_tier_comes_from_a_signal_or_a_resource_attribute() {
+        let mut sent = message("m1");
+        assert_eq!(sent.service_tier(), None);
+        sent.signals
+            .resource
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), "flex".to_owned());
+        assert_eq!(sent.service_tier(), Some("flex"));
+        sent.signals
+            .other
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!("batch"));
+        assert_eq!(sent.service_tier(), Some("batch"));
+        sent.signals
+            .other
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!(2));
+        assert_eq!(sent.service_tier(), Some("flex"));
     }
 
     #[test]

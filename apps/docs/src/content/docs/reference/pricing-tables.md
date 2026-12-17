@@ -10,8 +10,8 @@ The price table is the only cost basis: cost is token counts by kind times the r
 | Column | Meaning |
 | --- | --- |
 | `provider` | Who charges: `anthropic`, `openai`, `google`, `aws_bedrock`, `gcp_vertex`, `azure_foundry`, `github`, `cursor` or `other`. |
-| `model` | The model name as the agent harness reports it, without a provider in front. A regional price has the region in front, such as `eu/gpt-5.1`; see [Regions](#regions). |
-| `kind` | A [token kind](/reference/data-model#token-kinds), such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h` or `web_search`. |
+| `model` | The model name as the agent harness reports it, without a provider in front. A regional price has the region in front, such as `eu/gpt-5.1`; see [Regions](#regions). A service tier's price has the tier in front of that, such as `batch/us/claude-sonnet-5`; see [Service tiers](#tiers). |
+| `kind` | A [token kind](/reference/data-model#token-kinds), such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `cache_write_30m`, `cache_write_12h` or `web_search`. |
 | `price_per_million` | US dollars per million tokens, as a decimal string. |
 | `valid_from` | The first day the price applies. |
 | `contract` | Optional: the contract whose own price this is. The row counts only for that contract's messages, and its provider must be the contract's. |
@@ -82,6 +82,19 @@ LiteLLM's regional multipliers give rows of their own, every token price times t
 | --- | --- |
 | `regional_endpoint_uplift_multiplier` on a Vertex model | `regional/model` on `gcp_vertex` |
 | `regional_processing_uplift_multiplier_eu`, `_us` on an OpenAI model | `eu/model` and `us/model` on `openai`, for data residency |
+| `provider_specific_entry.us` on an Anthropic model | `us/model` on `anthropic`, for US-only inference |
+
+LiteLLM's tier prices give rows with the tier in front, and each tier also gets the regional rows above:
+
+| LiteLLM field | Rows |
+| --- | --- |
+| `…_batches` | `batch/model`. On Anthropic, a kind LiteLLM gives no batch price for is half the standard price, as Anthropic's Batch API halves every price. |
+| `…_flex` | `flex/model` |
+| `…_priority` | `fast/model`: OpenAI renamed Priority processing to Fast mode |
+| `…_ultrafast` | `ultrafast/model` |
+| `provider_specific_entry.fast` on an Anthropic model | `fast/model`, every token price times the multiplier |
+
+A web search costs the same in every region and tier: its row is copied to each of these names.
 
 | LiteLLM field | Token kind |
 | --- | --- |
@@ -90,9 +103,16 @@ LiteLLM's regional multipliers give rows of their own, every token price times t
 | `cache_read_input_token_cost` | `cache_read` |
 | `cache_creation_input_token_cost` | `cache_write`; where LiteLLM has none, the input price, as those providers bill cache writes as input |
 | `cache_creation_input_token_cost_above_1hr` | `cache_write_1h` |
+| `cache_creation_input_token_cost_above_12hr` | `cache_write_12h`; the model's `cache_creation_input_token_cost` is then also its `cache_write_30m`, OpenAI's default cache length |
 | `search_context_cost_per_query`, medium size | `web_search`, the price of one search times a million. Where two entries of one model differ, the model gets no search price; its token prices stay. |
 
 LiteLLM gives prices per token; the table holds them per million tokens. A price of zero is left out, so a model LiteLLM lists without a real price stays not priced yet instead of costing nothing.
+
+## Service tiers {#tiers}
+
+A provider charges another price for the same model on another service tier: Anthropic's and OpenAI's Batch API cost half, OpenAI's Flex processing too, and fast mode more. A message says its tier with the signal `service_tier`; Anthropic's usage object sets it on its own (see [Service tiers and regions](/collect/token-entries#tiers)). For a message of tier _t_ in region _r_, each token kind takes the first of `t/r/model`, `t/regional/model` and `t/model` that has a row, under the rules [above](#which).
+
+A tier never falls back to the standard price: a message of a tier with no row for its model is [not priced yet](#unknown). `standard`, `standard_only`, `default`, `auto`, `on_demand` and `scale` (a commitment, not a token price) are the standard tier and take the model's own rows; `priority` is read as `fast`. To price a tier yourself, add rows with the tier in front of the model, such as `batch/claude-sonnet-5`.
 
 ## Not priced yet {#unknown}
 

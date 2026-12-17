@@ -202,7 +202,9 @@ async fn a_service_token_reports_token_entries_and_a_local_id_counts_once(pool: 
     assert_eq!(answer.json["messages"], 1);
     assert_eq!(answer.json["currency"], "USD");
     assert_eq!(answer.json["label"], "direct");
-    assert!(answer.json["cost"].is_string(), "{}", answer.json);
+    // The open edition ships without prices: not priced yet, never zero.
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    assert_eq!(answer.json["not_priced_yet"], 1, "{}", answer.json);
     // No values on record yet, so both tags come back as unknown.
     assert_eq!(
         answer.json["unknown_tags"],
@@ -1320,6 +1322,109 @@ async fn anthropic_compaction_and_advisor_steps_are_counted(pool: PgPool) {
         message_count(&pool, kestrel.organization_id).await.unwrap(),
         2
     );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn anthropic_batch_and_us_only_calls_are_priced_at_their_own_rates(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // The standard call is 4.13: 4.10 of tokens and 0.03 of searches.
+    let mut batch = anthropic_call();
+    batch["response_id"] = json!("msg_01KestrelBatch");
+    batch["usage"]["service_tier"] = json!("batch");
+    let answer = post_json(&kestrel, &batch).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // Batch API: every token price halved; a search is a fee, not halved.
+    assert_eq!(answer.json["cost"], "2.08", "{}", answer.json);
+
+    let mut us = anthropic_call();
+    us["response_id"] = json!("msg_01KestrelUs");
+    us["usage"]["inference_geo"] = json!("us");
+    let answer = post_json(&kestrel, &us).await.unwrap();
+    // US-only inference: 1.1 × 4.10 + 0.03.
+    assert_eq!(answer.json["cost"], "4.54", "{}", answer.json);
+
+    let mut both = anthropic_call();
+    both["response_id"] = json!("msg_01KestrelBatchUs");
+    both["usage"]["service_tier"] = json!("batch");
+    both["usage"]["inference_geo"] = json!("us");
+    let answer = post_json(&kestrel, &both).await.unwrap();
+    // 0.55 × 4.10 + 0.03, rounded to the cent.
+    assert_eq!(answer.json["cost"], "2.29", "{}", answer.json);
+
+    // Priority Tier is billed at standard prices.
+    let mut priority = anthropic_call();
+    priority["response_id"] = json!("msg_01KestrelPriority");
+    priority["usage"]["service_tier"] = json!("priority");
+    let answer = post_json(&kestrel, &priority).await.unwrap();
+    assert_eq!(answer.json["cost"], "4.13", "{}", answer.json);
+}
+
+/// A gpt-6.2-sol call with 40,000 tokens written to the cache for 12 hours.
+fn openai_cache_write_call(response_id: &str, tier: Option<&str>) -> Value {
+    let signals = tier.map_or_else(|| json!({}), |tier| json!({ "service_tier": tier }));
+    json!({
+        "agent_harness": "support-desk",
+        "provider": "openai",
+        "model": "gpt-6.2-sol",
+        "started_at": "2026-12-17T10:00:00Z",
+        "ended_at": "2026-12-17T10:00:12Z",
+        "response_id": response_id,
+        "usage_format": "openai",
+        "usage": {
+            "input_tokens": 50_000,
+            "input_tokens_details": {
+                "cached_tokens": 0,
+                "cache_write_tokens": 40_000,
+                "cache_write_tokens_details": { "ttl_30m_tokens": 0, "ttl_12h_tokens": 40_000 }
+            },
+            "output_tokens": 800,
+            "total_tokens": 50_800
+        },
+        "signals": signals
+    })
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // 10,000 × 2 + 40,000 × 5 (12-hour write) + 800 × 10 = 0.228.
+    let answer = post_json(&kestrel, &openai_cache_write_call("resp_kestrel12h", None))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], "0.23", "{}", answer.json);
+    assert_eq!(answer.json["unpriced_kinds"], json!([]), "{}", answer.json);
+    assert_eq!(answer.json["not_priced_yet"], 0, "{}", answer.json);
+
+    // Fast mode, which OpenAI's answer still calls "priority": twice.
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrelfast", Some("priority")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.json["cost"], "0.46", "{}", answer.json);
+
+    // The Batch API: half.
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrelbatch", Some("batch")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.json["cost"], "0.11", "{}", answer.json);
+
+    // gpt-6.2-sol has no Flex processing: not priced yet, never zero and
+    // never the standard price.
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrelflex", Some("flex")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    assert_eq!(answer.json["not_priced_yet"], 1, "{}", answer.json);
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

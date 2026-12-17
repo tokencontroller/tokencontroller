@@ -10,8 +10,8 @@ use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
 use tokencontroller_core::state::State as Fold;
 use tokencontroller_core::{
-    Activity, Event, EventId, Label, Message, MessageId, ModelRef, Record, SessionFacts, SessionId,
-    Split, SplitPart, SplitTarget, TagValue, Tags,
+    Activity, CostLabel, Event, EventId, Label, Message, MessageId, ModelRef, Record, SessionFacts,
+    SessionId, Split, SplitPart, SplitTarget, TagValue, Tags,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -33,7 +33,8 @@ pub struct StoredEntry {
     /// How many messages the entry stands for.
     pub messages: usize,
     /// `C(e)` summed over the entry's messages, as of now, in US dollars.
-    pub cost: String,
+    /// `null` when none of them is priced yet: not priced is never zero.
+    pub cost: Option<String>,
     pub currency: &'static str,
     /// The label of the entry's largest part: `direct`, `project_overhead`
     /// or `organization_overhead`.
@@ -41,6 +42,13 @@ pub struct StoredEntry {
     /// Tags the entry named that are no value on record, as `name: key`.
     /// They count as sent; add the values to see them in autocomplete.
     pub unknown_tags: Vec<String>,
+    /// How many of the session's messages are not priced yet: the price
+    /// table has no row for their model, or for their service tier. They
+    /// add nothing to `cost` and show on their own line in reports.
+    pub not_priced_yet: usize,
+    /// Token kinds of the session with tokens and no price row, such as
+    /// `cache_write_12h`. They add nothing to `cost`; the rest is priced.
+    pub unpriced_kinds: Vec<String>,
 }
 
 /// The id a session record without a session id is counted under: the
@@ -271,10 +279,27 @@ fn answer(fold: &Fold, session: &SessionId, messages: usize, tags: &Tags) -> Sto
         .iter()
         .max_by_key(|(_, amount)| amount.nanos())
         .map_or_else(|| Label::of(tags), |(label, _)| *label);
+    let mut priced = false;
+    let mut not_priced_yet = 0_usize;
+    let mut unpriced_kinds = BTreeSet::new();
+    for line in fold
+        .message_costs()
+        .iter()
+        .filter(|line| line.session_id == *session)
+    {
+        match line.cost.label {
+            CostLabel::Priced => priced = true,
+            CostLabel::NotPricedYet => not_priced_yet = not_priced_yet.saturating_add(1),
+            CostLabel::CountError => {}
+        }
+        unpriced_kinds.extend(line.cost.unpriced_kinds.iter().map(ToString::to_string));
+    }
     StoredEntry {
         session_id: session.to_string(),
         messages,
-        cost: json::money(cost),
+        cost: priced.then(|| json::money(cost)),
+        not_priced_yet,
+        unpriced_kinds: unpriced_kinds.into_iter().collect(),
         currency: "USD",
         label: wire_label(label),
         unknown_tags: tags::unknown_values(fold, tags),
@@ -869,7 +894,7 @@ mod tests {
         ];
         let fold = Fold::fold(&events, datetime!(2026-04-01 00:00 UTC), Currency::USD).unwrap();
         let answer = answer(&fold, &session, 1, &Tags::parse(["feature=KD-1"]).unwrap());
-        assert_eq!(answer.cost, "3.00");
+        assert_eq!(answer.cost.as_deref(), Some("3.00"));
         assert_eq!(answer.label, "direct");
         assert_eq!(answer.unknown_tags, vec!["feature: KD-1"]);
     }
