@@ -10,7 +10,7 @@ The price table is the only cost basis: cost is token counts by kind times the r
 | Column | Meaning |
 | --- | --- |
 | `provider` | Who charges: `anthropic`, `openai`, `google`, `aws_bedrock`, `gcp_vertex`, `azure_foundry`, `github`, `cursor` or `other`. |
-| `model` | The model name as the agent harness reports it, without a provider in front. A regional price has the region in front, such as `eu/gpt-5.1`; see [Regions](#regions). A service tier's price has the tier in front of that, such as `batch/us/claude-sonnet-5`; see [Service tiers](#tiers). |
+| `model` | The model name as the agent harness reports it, without a provider in front. A regional price has the region in front, such as `eu/gpt-5.1`; see [Regions](#regions). A service tier's price has the tier in front of that, such as `batch/us/claude-sonnet-5`; see [Service tiers](#tiers). A price for prompts over a number of tokens has the threshold in front of all that, such as `above_100k/claude-haiku-5-5`; see [Long prompts](#long-prompts). |
 | `kind` | A [token kind](/reference/data-model#token-kinds), such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `cache_write_30m`, `cache_write_12h` or `web_search`. |
 | `price_per_million` | US dollars per million tokens, as a decimal string. |
 | `valid_from` | The first day the price applies. |
@@ -94,6 +94,8 @@ LiteLLM's tier prices give rows with the tier in front, and each tier also gets 
 | `…_ultrafast` | `ultrafast/model` |
 | `provider_specific_entry.fast` on an Anthropic model | `fast/model`, every token price times the multiplier |
 
+LiteLLM's prices for long prompts, such as `input_cost_per_token_above_200k_tokens` or `…_above_100k_tokens_batches`, give rows with the threshold in front of every name above: `above_200k/model`, `above_100k/batch/model`, `above_100k/us/model`. See [Long prompts](#long-prompts).
+
 A web search costs the same in every region and tier: its row is copied to each of these names.
 
 | LiteLLM field | Token kind |
@@ -113,6 +115,14 @@ LiteLLM gives prices per token; the table holds them per million tokens. A price
 A provider charges another price for the same model on another service tier: Anthropic's and OpenAI's Batch API cost half, OpenAI's Flex processing too, and fast mode more. A message says its tier with the signal `service_tier`; Anthropic's usage object sets it on its own (see [Service tiers and regions](/collect/token-entries#tiers)). For a message of tier _t_ in region _r_, each token kind takes the first of `t/r/model`, `t/regional/model` and `t/model` that has a row, under the rules [above](#which).
 
 A tier never falls back to the standard price: a message of a tier with no row for its model is [not priced yet](#unknown). `standard`, `standard_only`, `default`, `auto`, `on_demand` and `scale` (a commitment, not a token price) are the standard tier and take the model's own rows; `priority` is read as `fast`. To price a tier yourself, add rows with the tier in front of the model, such as `batch/claude-sonnet-5`.
+
+## Long prompts {#long-prompts}
+
+Some models cost more per token when one call's prompt is long. Claude Haiku 5.5 costs 0.10 and 0.50 per million input and output tokens for a prompt up to 100,000 tokens and 0.50 and 2.50 over it; Gemini 2.5 Pro and several OpenAI and Bedrock models have such prices over 200,000 or 272,000 tokens. The table holds them with the threshold in front of the model: `above_100k/claude-haiku-5-5`.
+
+The prompt of a message is its `input`, `cache_read` and cache write tokens (`cache_write`, `cache_write_5m`, `cache_write_1h` and the like) together; output does not count. When that is over a threshold the table has rows for, each token kind takes the long prompt's row first, under the same tier and region names (`above_100k/batch/model`), else the model's own. Over two thresholds, the higher one wins. Exactly at the threshold is not over it.
+
+Each message is priced on its own, as the provider bills each request on its own. A token entry without `messages` stands for one call with its totals, so send one message per call when calls can be long. To price long prompts yourself, add rows with the threshold in front, such as `above_200k/my-model`.
 
 ## Not priced yet {#unknown}
 
