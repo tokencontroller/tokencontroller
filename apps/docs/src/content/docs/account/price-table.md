@@ -29,12 +29,12 @@ Under _Price table_, an org manager chooses _Add a row_ for a model the built-in
 
 ## Regions {#regions}
 
-On Vertex and Azure, where a model runs changes its price: a Vertex regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global one, and so does an Azure Data Zone deployment. The built-in table has those prices, with the region in front of the model, such as `regional/claude-sonnet-4-5@20250929` or `eu/gpt-5.1`. A message is priced at them when it says where it ran, in the signal `cloud.region`; without it, it gets the global price and your check shows the difference as what no message explains.
+On Google Cloud's Agent Platform (formerly Vertex AI) and Azure, where a model runs changes its price: an Agent Platform regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global one, and so does an Azure Data Zone deployment. The built-in table has those prices, with the region in front of the model, such as `regional/claude-sonnet-4-5@20250929` or `eu/gpt-5.1`. A message is priced at them when it says where it ran, in the signal `cloud.region`; without it, it gets the global price and your check shows the difference as what no message explains.
 
 | Where your calls run | Send |
 | --- | --- |
-| Vertex, a regional or multi-region endpoint | `cloud.region` = the region Claude Code uses, such as `europe-west1` or `eu` (the value of `CLOUD_ML_REGION`) |
-| Vertex, the global endpoint | Nothing, or `cloud.region=global` |
+| Agent Platform, a regional or multi-region endpoint | `cloud.region` = the region Claude Code uses, such as `europe-west1` or `eu` (the value of `CLOUD_ML_REGION`) |
+| Agent Platform, the global endpoint | Nothing, or `cloud.region=global` |
 | Azure, a Data Zone deployment | `cloud.region=eu` or `cloud.region=us` |
 | Azure, a Global deployment | Nothing |
 | Bedrock | Nothing: a cross-region profile such as `eu.anthropic.…` has its own price. An in-region model can send its AWS region, such as `eu-central-1`. |
