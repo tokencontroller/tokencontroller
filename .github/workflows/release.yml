@@ -1,7 +1,8 @@
 # Release (ADR 0017): a tag such as v1.0.0 builds tc for macOS, Linux and
 # Windows on Intel and ARM, publishes the archives and SHA256SUMS on the
 # GitHub release, writes the Homebrew formula to Formula/tc.rb, and writes the
-# winget manifest (submitted when the WINGET_TOKEN secret is set). A pull
+# winget manifest (sent when the WINGET_TOKEN secret is set: it updates the
+# open winget listing pull request, or opens one when none is open). A pull
 # request that touches the CLI or this file builds every archive and checks
 # the formula and manifest without publishing anything.
 name: Release
@@ -240,5 +241,6 @@ jobs:
             echo "No WINGET_TOKEN secret: the manifest is on the release, not submitted." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          curl -sSfL -o wingetcreate.exe https://aka.ms/wingetcreate/latest
-          ./wingetcreate.exe submit --token "$WINGET_TOKEN" winget
+          # Updates the open listing pull request of this version if there is
+          # one, and opens a new one only when there is none.
+          apps/cli/packaging/winget_submit.sh "${GITHUB_REF_NAME#v}"

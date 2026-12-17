@@ -1,9 +1,10 @@
 # Submits a published tc release to winget on request: renders the manifest
 # from the release's SHA256SUMS with the release.py on this branch, attaches
-# winget-manifest.zip to the release again, and submits it with wingetcreate
-# when the WINGET_TOKEN secret exists. release.yml does the same on a tag;
-# this workflow is for when that job failed and the tag must not move. With
-# pr_branch it updates an open winget-pkgs pull request in place instead.
+# winget-manifest.zip to the release again, and sends it to winget when the
+# WINGET_TOKEN secret exists (apps/cli/packaging/winget_submit.sh: updates the
+# open listing pull request, or opens one when none is open). release.yml does
+# the same on a tag; this workflow is for when that job failed and the tag
+# must not move. pr_branch names the listing branch when the search misses it.
 name: Submit to winget
 
 on:
@@ -14,7 +15,7 @@ on:
         required: true
         default: v1.0.0
       pr_branch:
-        description: "Branch of an open winget-pkgs pull request to update in place, instead of opening a new one"
+        description: "Head branch of the open winget-pkgs listing pull request, when the search does not find it"
         required: false
         default: ""
 
@@ -40,45 +41,16 @@ jobs:
           python3 apps/cli/packaging/release.py winget "$version" release/SHA256SUMS winget
           7z a winget-manifest.zip ./winget/*
           gh release upload "$TAG" winget-manifest.zip --repo "$GITHUB_REPOSITORY" --clobber
-      - name: Update the open pull request's branch
-        if: inputs.pr_branch != ''
-        env:
-          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
-          BRANCH: ${{ inputs.pr_branch }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          # Writes the three files onto the branch of the pull request a
-          # moderator asked to change, one commit each, through the contents
-          # API. Touches only manifests, so the token needs no workflow scope.
-          version="${TAG#v}"
-          login="$(gh api user --jq .login)"
-          folder="manifests/t/TokenController/tc/$version"
-          for file in winget/*; do
-            name="$(basename "$file")"
-            sha="$(gh api "repos/$login/winget-pkgs/contents/$folder/$name?ref=$BRANCH" --jq .sha 2>/dev/null)" || sha=""
-            args=(-f message="Update $name" -f branch="$BRANCH" -f content="$(base64 -w0 "$file")")
-            if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
-            gh api -X PUT "repos/$login/winget-pkgs/contents/$folder/$name" "${args[@]}" --jq .commit.sha
-          done
-          echo "Updated $login/winget-pkgs:$BRANCH" >> "$GITHUB_STEP_SUMMARY"
-      - name: Sync the winget-pkgs fork
-        if: inputs.pr_branch == ''
-        env:
-          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        run: |
-          # wingetcreate stops with "The forked repository could not be synced"
-          # when the fork of microsoft/winget-pkgs is behind. Sync it first.
-          if [ -z "$GH_TOKEN" ]; then exit 0; fi
-          login="$(gh api user --jq .login)" || { echo "Could not read the token account, fork not synced."; exit 0; }
-          gh api -X POST "repos/$login/winget-pkgs/merge-upstream" -f branch=master || echo "Fork not synced, wingetcreate will say why."
       - name: Submit it to winget
-        if: inputs.pr_branch == ''
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          BRANCH: ${{ inputs.pr_branch }}
         run: |
           if [ -z "$WINGET_TOKEN" ]; then
             echo "No WINGET_TOKEN secret: the manifest is on the release, not submitted." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          curl -sSfL -o wingetcreate.exe https://aka.ms/wingetcreate/latest
-          ./wingetcreate.exe submit --token "$WINGET_TOKEN" winget
+          # Updates the open listing pull request of this version (or the one
+          # on pr_branch), and opens a new one only when there is none.
+          apps/cli/packaging/winget_submit.sh "${TAG#v}" "$BRANCH"
