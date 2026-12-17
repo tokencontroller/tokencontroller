@@ -380,12 +380,16 @@ async fn pins_person(state: &AppState, caller: &Caller) -> Result<bool, ApiError
     let Credential::Organization { token_id } = caller.credential else {
         return Ok(false);
     };
-    Ok(
-        sqlx::query_scalar!("SELECT pins_person FROM api_tokens WHERE id = $1", token_id)
-            .fetch_optional(&state.db)
-            .await?
-            .unwrap_or(false),
-    )
+    let pinned = sqlx::query_scalar!("SELECT pins_person FROM api_tokens WHERE id = $1", token_id)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or(false);
+    // A token for someone who left sends nothing more: it would put new
+    // spend on a person no longer in the organization.
+    if pinned && caller.person_removed {
+        return Err(ApiError::Unauthorized);
+    }
+    Ok(pinned)
 }
 
 /// One OTLP export: checks the organization token, hands the batch to the

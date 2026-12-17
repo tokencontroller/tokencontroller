@@ -16,3 +16,4 @@ The person of a message is part of the message record (ADR 0022), fixed when it 
 - Reports as of today change when a message moves; reports as of a moment before the move do not.
 - Activities on _no person_ do not move; no figure reads them.
 - A token for one person on a shared machine puts everyone's use on that person. That is the admin's choice when making it.
+- A token for one person stops taking telemetry (401) once that person leaves the organization.

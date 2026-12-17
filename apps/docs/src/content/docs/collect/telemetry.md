@@ -132,7 +132,7 @@ A message that names no member is on the person **no person**: never on whoever 
 
 Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out.
 
-Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. Your device management tool can set one token per person the same way it sets one email per person. A token for one person on a shared machine puts everyone's use on that person.
+Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. Your device management tool can set one token per person the same way it sets one email per person. A token for one person on a shared machine puts everyone's use on that person. It stops working once that person leaves the organization.
 
 ### Sending the person's email {#send-email}
 

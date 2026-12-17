@@ -1341,6 +1341,29 @@ async fn a_token_for_one_person_puts_everything_on_them_whatever_the_agent_claim
     .await
     .unwrap();
     assert_eq!(people["claimed"], json!([]));
+
+    // Once Bruno leaves, his token sends nothing more.
+    let (status, _) = call(
+        &kestrel.app,
+        Method::DELETE,
+        &format!("/api/v1/members/{bruno}"),
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let refused = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        token["token"].as_str().unwrap(),
+        "application/json",
+        serde_json::to_vec(&export_with("s-after", &[])).unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
 }
 
 /// Posts a token entries body with the `Content-Type` given, or none.
