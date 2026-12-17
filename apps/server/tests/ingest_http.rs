@@ -2185,7 +2185,9 @@ async fn a_token_kind_nothing_prices_is_refused_and_named(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{row}");
     let answer = post_json(&kestrel, &inside).await.unwrap();
     assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+}
 
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn answers_and_report_rows_add_up_to_the_exact_total(pool: PgPool) {
     let kestrel = priced(&pool).await.unwrap();
     // Five calls of 0.102 each (1,000 × 2 + 10,000 × 10 per million), one
