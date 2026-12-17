@@ -952,6 +952,16 @@ fn token_cases(alpha: &Alpha, b: &Bravo) -> Vec<Case> {
             ],
         ),
         case(
+            "POST",
+            "/api/v1/api-tokens/for-people",
+            vec![
+                // Bravo's member is no member here: nothing is made.
+                post(format!("{tokens}/for-people"))
+                    .json(json!({"emails": ["bruno@bravo.example"]}))
+                    .expect(BAD_REQUEST),
+            ],
+        ),
+        case(
             "DELETE",
             "/api/v1/api-tokens/{id}",
             vec![
@@ -2456,7 +2466,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 104, "{documented:?}");
+    assert_eq!(documented.len(), 105, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

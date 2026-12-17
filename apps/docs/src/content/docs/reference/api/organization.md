@@ -22,6 +22,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `POST /submissions/{id}/approve`, `/reject` | Approve, or reject with a reason. | Approve on a filter its messages are in, in the web app |
 | `GET /submit-requests`, `POST /submit-requests` | The open requests to submit; ask everyone to submit by a day. | Anyone; org manager, in the web app |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{id}` | Your tokens; create one; revoke one. | Anyone for their own, in the web app |
+| `POST /api-tokens/for-people` | An organization token for each of many members at once. | Org manager, signed in |
 | `POST /api-tokens/{id}/hand-over` | Move a service token to another member. | Its owner or an org manager, in the web app |
 | `GET /price-table`, `POST /price-table/rows`, `POST /price-table/same-as` | The rows in force; add a row of your own or a contract's own price; price a name a cloud gives a model as a model the table has. | Anyone; org manager, in the web app |
 | `GET /price-connections`, `POST /price-connections`, `DELETE /price-connections/{id}` | Claude Code's managed settings: the connection with its groups and clashes; connect with an Admin API key, a contract and an attribute name; disconnect. See [Price table](/account/price-table#claude-code). | Org manager, in the web app |
@@ -224,6 +225,29 @@ POST /api/v1/api-tokens
   "token": "tc_svc_3f9a…"
 }
 ```
+
+Tokens are created only with a signed-in session (the web app's `tc_session` cookie), never with another token: a `tc_org_…` token sits on every machine and only sends telemetry, so it gets `401`.
+
+### A token for each person {#person-tokens}
+
+```http
+POST /api/v1/api-tokens/for-people
+
+{ "emails": ["mei@larchwood.example", "tomas@larchwood.example"], "name": "laptop" }
+```
+
+Makes one organization token for one person per member, as `POST /api-tokens` does with `person_id`. Without `emails`, it is for every member who has no organization token of their own yet, so running it again after new people join makes tokens only for them. `name` defaults to `telemetry`. `400` names every address that is not a member, and nothing is created; one request makes up to 1,000 tokens. Org managers only. `201`:
+
+```json
+{
+  "created": [
+    { "email": "mei@larchwood.example", "id": "7c1e…", "kind": "organization", "name": "laptop", "shown_prefix": "tc_org_51ab", "person_id": "2f9d…", "needs_owner": false, "pins_person": true, "created_at": "2026-12-17T09:00:00Z", "last_used_at": null, "token": "tc_org_51ab…" }
+  ],
+  "skipped": []
+}
+```
+
+`skipped` lists the members left out because they already had one. Under _Settings_, _Tokens for each person_ does the same and downloads the tokens as a CSV file with the columns `email,token`.
 
 `GET /api-tokens` lists your tokens without their secrets, or every token in the organization for an org manager, CLI tokens (`kind: "cli"`) included. `needs_owner` is set when the person left: the token's entries show as an error until `POST /api-tokens/{id}/hand-over` with `{"person_id": "…"}` gives it a new owner, and only future entries follow. `DELETE /api-tokens/{id}` revokes a token, `204`. See [The person of a message](/account/roles#person).
 

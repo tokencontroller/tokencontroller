@@ -1318,6 +1318,29 @@ export const handlers = [
     db.tokens.push(token);
     return HttpResponse.json({ ...token, token: secret }, { status: 201 });
   })),
+  http.post(`${API}/api-tokens/for-people`, member(async ({ db, me, request }) => {
+    if (me.role !== "org_manager") return error(403, "forbidden", "Only an org manager creates organization tokens.");
+    const body = (await request.json()) as { emails?: string[]; name?: string };
+    const active = db.people.filter((p) => p.status !== "removed");
+    const has = (id: string) => db.tokens.some((t) => t.kind === "organization" && t.pins_person && t.person_id === id);
+    let chosen = active.filter((p) => !has(p.id));
+    let skipped = active.filter((p) => has(p.id)).map((p) => p.email);
+    if (body.emails) {
+      const wanted = [...new Set(body.emails.map((e) => e.trim().toLowerCase()))];
+      const unknown = wanted.filter((e) => !active.some((p) => p.email.toLowerCase() === e));
+      if (unknown.length) return error(400, "bad_request", `Not a member: ${unknown.join(", ")}. Invite them first; nothing was created.`);
+      chosen = active.filter((p) => wanted.includes(p.email.toLowerCase()));
+      skipped = [];
+    }
+    const name = body.name?.trim() || "telemetry";
+    const created = chosen.map((p) => {
+      const secret = `tc_org_${crypto.randomUUID().replace(/-/g, "")}`;
+      const token = { id: nextId(db, "tok"), name, kind: "organization" as const, person_id: p.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: true };
+      db.tokens.push(token);
+      return { ...token, email: p.email, token: secret };
+    });
+    return HttpResponse.json({ created, skipped }, { status: 201 });
+  })),
   http.delete(`${API}/api-tokens/:id`, member(({ db, params }) => {
     db.tokens = db.tokens.filter((t) => t.id !== params.id);
     return new HttpResponse(null, { status: 204 });

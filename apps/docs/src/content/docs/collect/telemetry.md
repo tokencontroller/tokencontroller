@@ -132,7 +132,19 @@ A message that names no member is on the person **no person**: never on whoever 
 
 Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out.
 
-Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. Your device management tool can set one token per person the same way it sets one email per person. A token for one person on a shared machine puts everyone's use on that person.
+Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. A token for one person on a shared machine puts everyone's use on that person.
+
+For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste or upload, and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then sets one variable per person, such as `TC_TOKEN`, the same way it sets one email per person, and one shared settings file reads it:
+
+| Agent | How the shared settings read the person's token |
+| --- | --- |
+| Claude Code | Leave `OTEL_EXPORTER_OTLP_HEADERS` out of the shared managed settings and set it in the person's environment, or set `otelHeadersHelper` to a script that prints `{"Authorization": "Bearer …"}` |
+| Codex CLI | `headers = { "Authorization" = "Bearer ${TC_TOKEN}" }` in `config.toml`: Codex fills in `${…}` from the environment. Its `[otel]` `headers_helper` may instead run a command that prints `{"Authorization": "Bearer …"}` |
+| Gemini CLI | `GEMINI_TELEMETRY_OTLP_HEADERS="Authorization=Bearer …"` in the person's environment |
+| Copilot CLI | `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer …"` in the person's environment, or `telemetry.headersProvider` in the user settings or the enterprise-managed telemetry policy: a command, with no shell, that prints `{"Authorization": "Bearer …"}` (see `copilot help monitoring`) |
+| Cursor Enterprise | Not per person: Cursor sends from its own servers with one header |
+
+Running it again after new people join makes tokens only for them.
 
 ### Sending the person's email {#send-email}
 

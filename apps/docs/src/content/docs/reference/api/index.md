@@ -42,7 +42,7 @@ Content-Type: application/json
 
 ## Tokens {#auth}
 
-Send a token in the `Authorization` header, such as `Authorization: Bearer tc_read_…`. Create tokens in the web app under _Settings_, or with `POST /api-tokens`. A token is shown once, when it is created.
+Send a token in the `Authorization` header, such as `Authorization: Bearer tc_read_…`. Create tokens in the web app under _Settings_, or with `POST /api-tokens` and `POST /api-tokens/for-people` sent with the web app's session cookie: no token, `tc_org_…` included, may create tokens, so a token that leaks cannot make more (`401`). A token is shown once, when it is created.
 
 | Token | For | May call |
 | --- | --- | --- |
