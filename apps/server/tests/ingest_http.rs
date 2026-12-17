@@ -1129,6 +1129,62 @@ async fn people_by_session(
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // Gemini on an API key names nobody: once from a named machine, once not.
+    for body in [
+        export_with("s-vm", &[("host.name", "vm")]),
+        export_with("s-plain", &[]),
+    ] {
+        let sent = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            serde_json::to_vec(&body).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent.status, StatusCode::OK);
+    }
+    let (status, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{people}");
+    assert_eq!(people["no_person_messages"], 2);
+    assert_eq!(people["no_person"], json!([]));
+    let groups: Vec<(&str, Value, u64, u64)> = people["no_id"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| {
+            (
+                group["agent"].as_str().unwrap(),
+                group["host"].clone(),
+                group["messages"].as_u64().unwrap(),
+                group["sessions"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("gemini-cli", Value::Null, 1, 1),
+            ("gemini-cli", json!("vm"), 1, 1)
+        ]
+    );
+    assert!(people["no_id"][0]["cost"].is_string());
+    assert!(people["no_id"][0]["last_at"].is_string());
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn no_person_telemetry_moves_to_the_member_an_id_is_added_to(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     let post = |body: Value| {

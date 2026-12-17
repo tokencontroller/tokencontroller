@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { Member, PeopleImported, TelemetryPeople, UnmatchedId } from "@/api/contract";
+import type { Member, NoIdSpend, PeopleImported, TelemetryPeople, UnmatchedId } from "@/api/contract";
 import { api } from "@/api/endpoints";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -231,6 +231,7 @@ function TelemetryIds() {
 }
 
 function NoPerson({ data }: { data: TelemetryPeople }) {
+  const noId = data.no_id;
   return (
     <Section
       title="Spend on no person"
@@ -240,24 +241,48 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
     >
       {data.no_person_messages ? (
         <p className="px-5 pb-3 text-small text-ink-soft">
-          <Amount value={data.no_person_cost} currency={data.currency} /> on no person, from these ids:
+          <Amount value={data.no_person_cost} currency={data.currency} /> on no person.
         </p>
+      ) : (
+        <p className="px-5 pb-4 text-small text-muted">Every message names a member.</p>
+      )}
+      {data.no_person.length ? (
+        <DataTable
+          caption="Ids on no person"
+          stack
+          rows={data.no_person}
+          rowKey={(u) => `${u.attribute}=${u.id}`}
+          columns={[
+            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span></span> },
+            { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
+            { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
+            { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
+            { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
+            { key: "act", header: "", align: "right", cell: (u) => <ThisIs unmatched={u} /> },
+          ]}
+        />
       ) : null}
-      <DataTable
-        caption="Ids on no person"
-        stack
-        rows={data.no_person}
-        rowKey={(u) => `${u.attribute}=${u.id}`}
-        empty="Every message names a member."
-        columns={[
-          { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span></span> },
-          { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
-          { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
-          { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
-          { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
-          { key: "act", header: "", align: "right", cell: (u) => <ThisIs unmatched={u} /> },
-        ]}
-      />
+      {noId.length ? (
+        <>
+          <p className="px-5 pb-3 pt-4 text-small text-ink-soft">
+            Sent with no id at all, so nothing says whose they are. Give that machine an organization token for one person under Settings, or set its person's email for the agent; messages from then on are theirs. These stay on no person.
+          </p>
+          <DataTable
+            caption="Messages with no id"
+            stack
+            rows={noId}
+            rowKey={(n: NoIdSpend) => `${n.agent}@${n.host ?? ""}`}
+            columns={[
+              { key: "agent", header: "Agent", cell: (n: NoIdSpend) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{n.agent}</span><span className="text-caption text-muted">no id</span></span> },
+              { key: "host", header: "Machine", cell: (n: NoIdSpend) => <span className="text-ink-soft">{n.host ?? "not named"}</span> },
+              { key: "messages", header: "Messages", align: "right", cell: (n: NoIdSpend) => n.messages },
+              { key: "sessions", header: "Sessions", align: "right", wide: true, cell: (n: NoIdSpend) => n.sessions },
+              { key: "cost", header: "Cost", align: "right", cell: (n: NoIdSpend) => <Amount value={n.cost} currency={data.currency} /> },
+              { key: "last", header: "Last", wide: true, cell: (n: NoIdSpend) => <span className="text-muted">{formatDate(n.last_at)}</span> },
+            ]}
+          />
+        </>
+      ) : null}
     </Section>
   );
 }
