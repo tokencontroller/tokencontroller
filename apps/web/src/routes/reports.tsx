@@ -1,12 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { CostReport, Filter } from "@/api/contract";
+import type { CostReport, CostRow, Filter } from "@/api/contract";
 import { api, type ReportQuery } from "@/api/endpoints";
 import { Amount, AsOf, FilterField, RangeControls, asOfParam, useRange } from "@/components/controls";
 import { Button } from "@/components/ui/button";
 import { CheckField } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
-import { Card, ErrorBox, Loading, Note, PageHeader, RowBar, Section } from "@/components/ui/display";
+import { Card, ErrorBox, Hint, Loading, Note, PageHeader, RowBar, Section } from "@/components/ui/display";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
@@ -104,6 +104,11 @@ function CostTab({ query }: { query: ReportQuery }) {
   if (report.error) return <ErrorBox error={report.error} />;
   if (!report.data) return <Loading />;
   const data = report.data;
+  // Seat plan fees stand beside the cost, never in it: a column where the
+  // grouping can hold them, else one line under the total.
+  const fees = Number(data.seat_fees) !== 0;
+  const feeColumn = fees && data.rows.some((r) => r.seat_fees !== null && r.seat_fees !== undefined);
+  const shareText = (value: string) => `${(Number(value) * 100).toFixed(1)} %`;
   return (
     <Section title={describeFilter(data.filter)} flush>
       <div className="flex flex-wrap items-baseline gap-x-3 px-5 pb-4">
@@ -111,6 +116,13 @@ function CostTab({ query }: { query: ReportQuery }) {
         <AsOf at={data.as_of} />
       </div>
       <ContractParts report={data} />
+      {fees ? (
+        <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Seat plan fees">
+          Seat plan fees, not in the cost{" "}
+          <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
+          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or ChatGPT Business, goes to each row by its share of that month's agent cost, or by fixed shares set on the contract under Bills. A month with no agent use leaves it on no client.</Hint>
+        </div>
+      ) : null}
       <MissingRate note={data.missing_rate} />
       {data.count_errors || data.not_priced_models.length ? (
         <div className="px-5 [&>*]:mb-3"><Note tone="exception">
@@ -127,7 +139,11 @@ function CostTab({ query }: { query: ReportQuery }) {
         rows={data.rows}
         rowKey={(r) => r.key ?? "none"}
         empty="No cost in this filter and range."
-        totals={{ label: "Total", values: { amount: <Amount value={data.total} currency={data.currency} /> }, csv: { amount: data.total } }}
+        totals={{
+          label: "Total",
+          values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}) },
+          csv: { amount: data.total, ...(feeColumn ? { seat_fees: data.seat_fees } : {}) },
+        }}
         csvAfter={[
           { label: "On a plan", values: { amount: data.on_a_plan } },
           { label: "Metered", values: { amount: data.metered } },
@@ -138,7 +154,10 @@ function CostTab({ query }: { query: ReportQuery }) {
           { key: "key", header: groupLabel(query.by), cell: (r) => keyText(r.key), csv: (r) => r.key ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },
-          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{(Number(r.amount) * 100).toFixed(1)} %</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => r.amount },
+          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => r.amount },
+          ...(feeColumn
+            ? [{ key: "seat_fees", header: "Seat plan fees", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
+            : []),
         ]}
       />
     </Section>

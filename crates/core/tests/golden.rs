@@ -17,10 +17,10 @@ use time::format_description::well_known::Rfc3339;
 use time::{Date, OffsetDateTime};
 use tokencontroller_core::{
     Accept, Approval, AttributeValue, Bill, Capability, ContractAssignment, ContractKind,
-    ContractTerms, DateRange, Decision, Distribution, Estimate, Event, EventId, Filter, Grant,
-    Message, MessageId, ModelRef, Money, PersonAttribute, PriceRow, Record, Rule, Scope, SessionId,
-    Share, Signal, Split, SplitPart, SplitTarget, State, Submit, TagName, TagValue, TagValueRecord,
-    Tags, TextPattern, Then, TokenCounts, TokenKind,
+    ContractTerms, DateRange, Decision, Distribution, Estimate, Event, EventId, FeeShares, Filter,
+    Grant, Message, MessageId, ModelRef, Money, PersonAttribute, PriceRow, Record, Rule, Scope,
+    SessionId, Share, Signal, Split, SplitPart, SplitTarget, State, Submit, TagName, TagValue,
+    TagValueRecord, Tags, TextPattern, Then, TokenCounts, TokenKind,
 };
 
 type Row = BTreeMap<String, String>;
@@ -332,7 +332,7 @@ fn answer_more(
                 ));
             }
         }
-        other => return answer_contracts(state, other, filter, range),
+        other => return answer_contracts(state, other, filter, range, &argument),
     }
     Ok(answers)
 }
@@ -343,6 +343,7 @@ fn answer_contracts(
     kind: &str,
     filter: &Filter,
     window: Option<DateRange>,
+    argument: &str,
 ) -> Outcome<Vec<(String, String, String)>> {
     let window = || window.ok_or_else(|| "the query needs from and to".to_owned());
     let money = |amount: Money| exact(amount);
@@ -382,6 +383,25 @@ fn answer_contracts(
                     None => ("none", ""),
                 };
                 answers.push((key.to_owned(), money(amount), note.to_owned()));
+            }
+        }
+        "fees" => {
+            for share in state.fees(filter, window()?).map_err(fail)? {
+                answers.push((
+                    share.bill.to_string(),
+                    money(share.amount),
+                    format!("{}; {}", share.by.as_str(), tag_list(&share.tags)),
+                ));
+            }
+        }
+        "fees_by" => {
+            let by = TagName::new(argument).map_err(|error| error.to_string())?;
+            for (value, amount) in state.fees_by_tag(filter, window()?, &by).map_err(fail)? {
+                answers.push((
+                    value.map(|value| value.to_string()).unwrap_or_default(),
+                    money(amount),
+                    String::new(),
+                ));
             }
         }
         other => return Err(format!("unknown query kind {other}")),
@@ -526,11 +546,16 @@ fn value_events(case: &Path, push: &mut dyn FnMut(&Row, Record) -> Outcome<()>) 
                 source_id: None,
                 source_status: None,
                 defaults: Tags::new(),
-                contract: Some(terms(
-                    &cell(&row, "provider")?,
-                    &cell(&row, "kind")?,
-                    &cell(&row, "fee")?,
-                )?),
+                contract: Some(ContractTerms {
+                    fee_shares: optional_cell(&row, "fee_shares")
+                        .map(fee_shares)
+                        .transpose()?,
+                    ..terms(
+                        &cell(&row, "provider")?,
+                        &cell(&row, "kind")?,
+                        &cell(&row, "fee")?,
+                    )?
+                }),
             }),
         )?;
     }
@@ -770,6 +795,25 @@ fn terms(provider: &str, kind: &str, fee: &str) -> Outcome<ContractTerms> {
         provider: provider.to_owned(),
         kind: word(kind)?,
         fee: optional(fee).map(usd).transpose()?,
+        fee_shares: None,
+    })
+}
+
+/// Fixed shares of a fee, such as `client acme=25;globex=75`.
+fn fee_shares(text: &str) -> Outcome<FeeShares> {
+    let (by, values) = text
+        .split_once(' ')
+        .ok_or_else(|| format!("{text} is not name value=percent;..."))?;
+    let mut percents = BTreeMap::new();
+    for pair in values.split(';') {
+        let (key, percent) = pair
+            .split_once('=')
+            .ok_or_else(|| format!("{pair} is not value=percent"))?;
+        percents.insert(value(key)?, number(percent)?);
+    }
+    Ok(FeeShares {
+        by: name(by)?,
+        percents,
     })
 }
 

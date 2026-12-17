@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { costOf, dec, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
+import { costOf, dec, feeParts, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
 import { createDb, emails } from "./seed";
 
 // The mocks answer the worked month of the docs (How it works, A worked
@@ -20,6 +20,14 @@ describe("the worked month in the mocks", () => {
     expect(cost({ client: "acme" })).toBe("800.00");
     expect(cost({ team: "web" })).toBe("950.00");
     expect(cost({ department: "engineering" })).toBe("950.00");
+  });
+
+  test("the seat plan's fee of 200 follows each client's use", () => {
+    const parts = feeParts(db);
+    const of = (client: string | undefined) => dec(parts.filter((p) => p.tags.client === client).reduce((sum, p) => sum + p.nanos, 0));
+    expect(dec(parts.reduce((sum, p) => sum + p.nanos, 0))).toBe("200.00");
+    expect(of("acme")).toBe("168.42");
+    expect(of(undefined)).toBe("31.58");
   });
 
   test("an org manager views all of it", () => {

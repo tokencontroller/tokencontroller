@@ -121,6 +121,20 @@ pub struct ContractTermsView {
     /// known.
     #[schema(example = "200.00")]
     pub fee: Option<String>,
+    /// Fixed shares of a flat contract's fee, set by hand. `null`: the fee
+    /// follows each value's share of the month's usage.
+    pub fee_shares: Option<FeeSharesView>,
+}
+
+/// Fixed shares of a flat contract's fee: a percent for each value of one
+/// tag or attribute name, adding up to 100.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FeeSharesView {
+    /// The tag or attribute name, such as `client`.
+    #[schema(example = "client")]
+    pub by: String,
+    /// Each value's percent of the fee, such as `{"acme": 60, "globex": 40}`.
+    pub percents: BTreeMap<String, u8>,
 }
 
 impl ContractTermsView {
@@ -131,6 +145,14 @@ impl ContractTermsView {
             provider: terms.provider.clone(),
             kind: terms.kind.as_str().to_owned(),
             fee: terms.fee.map(json::money),
+            fee_shares: terms.fee_shares.as_ref().map(|shares| FeeSharesView {
+                by: shares.by.to_string(),
+                percents: shares
+                    .percents
+                    .iter()
+                    .map(|(key, percent)| (key.to_string(), *percent))
+                    .collect(),
+            }),
         }
     }
 }
@@ -145,19 +167,57 @@ pub struct NewContractTerms {
     /// The fee per calendar month of a flat contract, in US dollars.
     #[serde(default)]
     pub fee: Option<json::Amount>,
+    /// Fixed shares of a flat contract's fee. Left out, the fee follows
+    /// each value's share of the month's usage.
+    #[serde(default)]
+    pub fee_shares: Option<FeeSharesView>,
 }
 
-impl NewContractTerms {
-    /// Reads the terms, with the fee in `currency`.
+impl FeeSharesView {
+    /// Reads fixed shares: a tag or attribute name, and values of it on
+    /// record with percents that add up to 100.
     ///
     /// # Errors
     ///
     /// [`ApiError::BadRequest`] naming what is wrong.
-    pub fn read(
-        &self,
-        currency: tokencontroller_core::Currency,
-    ) -> Result<tokencontroller_core::ContractTerms, ApiError> {
+    pub fn read(&self, fold: &Fold) -> Result<tokencontroller_core::FeeShares, ApiError> {
+        let by = json::tag_name(self.by.trim())?;
+        let mut percents = BTreeMap::new();
+        for (key, percent) in &self.percents {
+            let value = json::tag_value(by.as_str(), key.trim())?;
+            let on_record = fold.values().tag_value(&by, &value).is_some()
+                || fold.values().attribute_value(&by, &value).is_some();
+            if !on_record {
+                return Err(ApiError::BadRequest(format!(
+                    "{by}: {value} is not a value on record; add it first"
+                )));
+            }
+            if *percent == 0 {
+                return Err(ApiError::BadRequest(format!(
+                    "{by}: {value} has no share; leave it out"
+                )));
+            }
+            percents.insert(value, *percent);
+        }
+        let shares = tokencontroller_core::FeeShares { by, percents };
+        if !shares.add_up() {
+            return Err(ApiError::BadRequest(
+                "fixed shares of a fee add up to 100".to_owned(),
+            ));
+        }
+        Ok(shares)
+    }
+}
+
+impl NewContractTerms {
+    /// Reads the terms, with the fee in the fold's currency.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::BadRequest`] naming what is wrong.
+    pub fn read(&self, fold: &Fold) -> Result<tokencontroller_core::ContractTerms, ApiError> {
         use tokencontroller_core::ContractKind;
+        let currency = fold.currency();
         let provider = self.provider.trim().to_ascii_lowercase();
         if provider.is_empty() {
             return Err(ApiError::BadRequest(
@@ -188,10 +248,20 @@ impl NewContractTerms {
                 return Err(ApiError::BadRequest("a fee is not below zero".to_owned()));
             }
         }
+        let fee_shares = match &self.fee_shares {
+            Some(_) if kind == ContractKind::Metered => {
+                return Err(ApiError::BadRequest(
+                    "only a flat contract's fee has shares".to_owned(),
+                ));
+            }
+            Some(shares) => Some(shares.read(fold)?),
+            None => None,
+        };
         Ok(tokencontroller_core::ContractTerms {
             provider,
             kind,
             fee,
+            fee_shares,
         })
     }
 }
@@ -742,7 +812,7 @@ async fn add_tag_value(
     let earlier = fold.values().tag_value(&name, &key);
     let contract = if name == TagName::contract() {
         match &request.contract {
-            Some(terms) => Some(terms.read(fold.currency())?),
+            Some(terms) => Some(terms.read(&fold)?),
             None => earlier
                 .and_then(|earlier| earlier.contract.clone())
                 .or_else(|| fold.contracts().get(&key).cloned()),

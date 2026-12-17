@@ -2,7 +2,7 @@
 
 Acceptance cases for the accounting core (cost model 2), one folder per scenario. Each folder is an event log written as CSV files, one file per kind of event, plus the queries to ask of it, and holds the answers the fold must give. `crates/core/tests/golden.rs` runs every folder and compares `answers.csv` exactly. Existing cases only change with the `harness-change` label (ADR 0013); new cases need none.
 
-Each case's `README.md` tells its story with its numbers. `worked-month` is the worked month of the spec. `model-world` is the model world of ADR 0028: three contracts, four bills and every hard case of the data model.
+Each case's `README.md` tells its story with its numbers. `worked-month` is the worked month of the spec. `model-world` is the model world of ADR 0028: three contracts, four bills and every hard case of the data model. `seat-fee-split` spreads seat plan fees over clients (ADR 0033).
 
 ## Inputs: the event log
 
@@ -13,7 +13,7 @@ Every event file has `id` and `recorded_at` (RFC 3339, UTC); `splits.csv` also h
 | `tag_values.csv` | `name,key,title,source_status,defaults` | `defaults` are the tags the value brings, such as `project=shop` |
 | `attribute_values.csv` | `name,key,defaults` | Attributes of people, such as team `web` with default `department=engineering` |
 | `person_attributes.csv` | `person,name,key` | Puts an attribute value on a person |
-| `contracts.csv` | `key,provider,kind,fee` | A value of the tag `contract` with its terms. `kind` is `metered` or `flat`; `fee` is per month and may be empty |
+| `contracts.csv` | `key,provider,kind,fee`, optional `fee_shares` | A value of the tag `contract` with its terms. `kind` is `metered` or `flat`; `fee` is per month and may be empty. `fee_shares` are fixed shares of the fee, such as `client acme=25;globex=75` |
 | `prices.csv` | `provider,model,kind,per_million,valid_from,source`, optional `contract` | `kind` is any token kind, such as `input` or `cache_write_1h`; `source` is `managed` or `organization`; a `contract` makes the row that contract's own price |
 | `messages.csv` | `session,message,person,provider,model,at,input,output,cache_write,cache_read,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys`, optional `cache_write_5m,cache_write_1h,kinds,resource` | All counts empty means no counts (a count error). An empty `provider` means the sender did not report one. `kinds` are other token kinds as `name=count` joined by `;`; `resource` are telemetry resource attributes the same way. `prompt_keys` are joined by spaces. A message id starting with `otel:` was built by the usage endpoint |
 | `contract_assignments.csv` | `session,message,contract` | A contract set by hand; an empty `message` sets the whole session |
@@ -43,6 +43,8 @@ Every event file has `id` and `recorded_at` (RFC 3339, UTC); `splits.csv` also h
 | `by_contract_kind` | `C(F, w)` by `metered`, `flat` (on a plan) and `none` | |
 | `by` | `C(F, w)` partitioned by one tag name, an empty key for lines without it | the tag name |
 | `by_label` | `C(F, w)` by `direct`, `project overhead`, `organization overhead` | |
+| `fees` | Every part of a flat contract's fee in `F` whose bill starts in `w`: key the bill's event id, amount, note `usage`, `fixed` or `unsplit` and the part's tags | |
+| `fees_by` | The fee parts partitioned by one tag name, an empty key for parts without it | the tag name |
 | `reconcile` | `bill`, `messages` and `unexplained` (R); note `a message is wrong` when R < 0 | the bill's event id |
 | `check` | The bill's contract and kind, `bill`, `messages`, `unexplained`, for a flat contract `fee`, `extra usage` and `covered by the plan`, then `same provider no contract` and `contract from fallback` | the bill's event id |
 | `plan` | `P(F, w)`, or key `none` | |

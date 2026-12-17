@@ -49,9 +49,9 @@ Authorization: Bearer tc_read_…
   "view": "money",
   "total": "950.00",
   "rows": [
-    { "key": null, "amount": "250.00", "share": "0.263158", "messages": 2 },
-    { "key": "KD-1", "amount": "580.00", "share": "0.610526", "messages": 2 },
-    { "key": "KD-2", "amount": "120.00", "share": "0.126316", "messages": 1 }
+    { "key": null, "amount": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "52.63" },
+    { "key": "KD-1", "amount": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "122.11" },
+    { "key": "KD-2", "amount": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "25.26" }
   ],
   "count_errors": 0,
   "not_priced_models": [],
@@ -59,13 +59,16 @@ Authorization: Bearer tc_read_…
   "unpriced_kinds": [],
   "on_a_plan": "400.00",
   "metered": "550.00",
-  "no_contract": "0.00"
+  "no_contract": "0.00",
+  "seat_fees": "200.00"
 }
 ```
 
 The rows of one grouping add up to `total`: 250 + 580 + 120 = 950. The row with `key: null` comes first and holds the cost with no value for that name, here Tom's review bot on Shop and his session on nothing. `messages` counts the messages a row has a part of, so S2, split over KD-1 and KD-2, counts in both.
 
 `on_a_plan` is the part of `total` under a flat contract, which a fee pays: S1 under the seat plan `claude-team`. `metered` is the part under metered contracts and `no_contract` the part with no contract yet; the three add up to `total`. With `view=share` they are fractions too.
+
+`seat_fees` is the fee of each seat plan whose bill starts in the range, divided over the rows by their share of that range's agent cost, or by fixed shares set on the contract: the 200 of `claude-team` goes 580 to 120 to 250, like the cost. It is beside `total`, never in it, and the rows' `seat_fees` add up to it. A row's `seat_fees` is `null` when the grouping cannot hold a fee: `label`, `agent_harness`, `agent_name`, `model` and `day`. See [Seat plans and clients](/account/bills#seat-fees).
 
 `count_errors` are messages in the range with no counts. `not_priced_yet` counts the messages whose price is not certain yet, with their tokens added up by kind, such as `{"messages": 3, "tokens": {"input": 41200, "output": 6100}}`, and `not_priced_models` names their models; they are not in `total`, and show as their own line, never as zero. `unpriced_kinds` are token kinds with tokens and no price row, such as `cache_write_12h` before the table has a row for it: they are left out, and the rest of each message is priced. A kind that is already inside another, such as OpenAI's reasoning tokens inside output, should not be sent at all; see [Usage objects](/reference/token-entry#usage). See [Not priced yet](/reference/pricing-tables#unknown).
 
