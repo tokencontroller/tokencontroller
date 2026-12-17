@@ -8201,7 +8201,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UsageFormat",
-                "description": "Whose usage object `usage` is: `anthropic` (Messages API) or\n`openai` (Responses or Chat Completions API). Required with `usage`."
+                "description": "Whose usage object `usage` is: `anthropic` (Messages API), `openai`\n(Responses or Chat Completions API, and `OpenRouter`) or `litellm`.\nRequired with `usage`."
               },
               {
                 "type": "null"
@@ -8945,7 +8945,7 @@
               "string",
               "null"
             ],
-            "description": "Anthropic: where the call ran, such as `global` or `us`. Kept; does\nnot count."
+            "description": "Anthropic: where the call ran, such as `global` or `us`. Anything\nbut `global` becomes the signal `cloud.region`, so `us` is priced\nat the US-only prices."
           },
           "input_tokens": {
             "type": [
@@ -9033,14 +9033,14 @@
               "string",
               "null"
             ],
-            "description": "Anthropic and `OpenAI`: the service tier, such as `standard` or\n`batch`. Kept; does not count."
+            "description": "Anthropic: the service tier, such as `standard` or `batch`. `batch`\nbecomes the signal `service_tier`, priced at the Batch API prices."
           },
           "speed": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Anthropic: `standard` or `fast`. Kept; does not count."
+            "description": "Anthropic: `standard` or `fast`. `fast` becomes the signal\n`service_tier: fast`, priced at the fast mode prices."
           },
           "total_tokens": {
             "type": [
@@ -9877,15 +9877,19 @@
         "required": [
           "session_id",
           "messages",
-          "cost",
           "currency",
           "label",
-          "unknown_tags"
+          "unknown_tags",
+          "not_priced_yet",
+          "unpriced_kinds"
         ],
         "properties": {
           "cost": {
-            "type": "string",
-            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars.\n`null` when none of them is priced yet: not priced is never zero."
           },
           "currency": {
             "type": "string"
@@ -9899,6 +9903,11 @@
             "description": "How many messages the entry stands for.",
             "minimum": 0
           },
+          "not_priced_yet": {
+            "type": "integer",
+            "description": "How many of the session's messages are not priced yet: the price\ntable has no row for their model, or for their service tier. They\nadd nothing to `cost` and show on their own line in reports.",
+            "minimum": 0
+          },
           "session_id": {
             "type": "string",
             "description": "The session the messages were counted under."
@@ -9909,6 +9918,13 @@
               "type": "string"
             },
             "description": "Tags the entry named that are no value on record, as `name: key`.\nThey count as sent; add the values to see them in autocomplete."
+          },
+          "unpriced_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Token kinds of the session with tokens and no price row, such as\n`cache_write_12h`. They add nothing to `cost`; the rest is priced."
           }
         }
       },
@@ -10254,7 +10270,8 @@
         "description": "Whose usage object `usage` is.",
         "enum": [
           "anthropic",
-          "openai"
+          "openai",
+          "litellm"
         ]
       }
     },

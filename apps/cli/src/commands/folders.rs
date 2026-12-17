@@ -103,7 +103,7 @@ pub fn list(app: &mut App<'_>) -> Result<()> {
         "agents".to_owned(),
         "sessions".to_owned(),
         "last active".to_owned(),
-        "tracked".to_owned(),
+        "counts".to_owned(),
     ]];
     for (view, last_ms, labels) in &rows {
         table.push(vec![
@@ -119,10 +119,17 @@ pub fn list(app: &mut App<'_>) -> Result<()> {
         ]);
     }
     output::table(app.out, &table, &[2])?;
+    // "counts", not "tracked": with no folder chosen every folder counts,
+    // and a "tracked yes" beside "no folder is tracked" read as two answers.
     if scope.is_everything() {
         writeln!(
             app.out,
-            "No folder is tracked, so every folder counts. tc track DIR limits it."
+            "You have not chosen folders, so sessions in every folder count. tc track DIR limits it to one."
+        )?;
+    } else {
+        writeln!(
+            app.out,
+            "Sessions count in the folders you track and below them. tc track DIR adds one."
         )?;
     }
     Ok(())

@@ -11,7 +11,7 @@ Your providers may charge different prices for the same model, and you may have 
 | --- | --- |
 | Provider | `anthropic` |
 | Model | `claude-opus-5` |
-| Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`, or any other kind a source sends |
+| Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `cache_write_30m`, `cache_write_12h`, `web_search`, or any other kind a source sends |
 | Price per million tokens | `15.00`, in US dollars |
 | Valid from | `2026-09-01` |
 | Contract | Optional. A row for one contract wins over the rows for every contract from the same source. A row you entered by hand for every contract still wins over an [imported](#claude-code) row of one contract. |
@@ -39,7 +39,9 @@ On Vertex and Azure, where a model runs changes its price: a Vertex regional or 
 | Azure, a Global deployment | Nothing |
 | Bedrock | Nothing: a cross-region profile such as `eu.anthropic.…` has its own price. An in-region model can send its AWS region, such as `eu-central-1`. |
 
-With telemetry, add it to `OTEL_RESOURCE_ATTRIBUTES` in the same managed settings; see [Telemetry](/collect/telemetry#regions). With the token entries endpoint, send it as a signal. A region the table has no row for gets the global price.
+With telemetry, add it to `OTEL_RESOURCE_ATTRIBUTES` in the same managed settings; see [Telemetry](/collect/telemetry#regions). With the token entries endpoint, send it as a signal. A region the table has no row for gets the global price. Anthropic's US-only inference (`inference_geo: "us"`, 10 percent more) is read from its usage object.
+
+The Batch API, OpenAI's Flex processing and fast mode have prices of their own too, with the tier in front of the model, such as `batch/claude-sonnet-5`. A message says its tier with the signal `service_tier`; see [Service tiers](/reference/pricing-tables#tiers).
 
 ## Names a cloud gives a model {#names}
 

@@ -101,6 +101,30 @@ Thinking tokens are inside `output_tokens` too, and are not counted again. A fie
 
 `usage_format` says whose shape the object has, not who charges: an Anthropic model on Amazon Bedrock returns the Anthropic shape, so send `"usage_format": "anthropic"` with `"provider": "aws_bedrock"`. A field of the other shape that changes how the counts read, such as `prompt_tokens` or OpenAI's `cached_tokens` with `"usage_format": "anthropic"`, gets `400` naming it, and a provider's field put into `tokens`, such as `input_tokens`, gets `400` pointing to `usage`.
 
+## Through LiteLLM or OpenRouter {#routers}
+
+A call through a router comes back with the router's `usage` object. Send it as it came, the same way:
+
+| Router | `usage_format` | What is read |
+| --- | --- | --- |
+| LiteLLM (SDK or proxy) | `"litellm"` (`"openai"` reads it too) | OpenAI's Chat Completions shape with Anthropic's `cache_creation_input_tokens` and `cache_read_input_tokens`. `prompt_tokens` holds the cache reads and writes, so both come out of input; `cache_creation_token_details` gives the writes by length. For a Claude model, `service_tier`, `inference_geo` and an advisor step in `iterations` are read as from Anthropic. |
+| OpenRouter | `"openai"` | Its Chat Completions or Responses `usage`. Its `cost` is kept as the message's `reported_cost`, a fact shown next to the figure, never the figure. For a multi-turn run, `deferred_tools_details` holds the whole run's input and output, which is what is counted. |
+
+`provider` says who charges. With `"provider": "openrouter"` the message is [not priced yet](/reference/pricing-tables#unknown) until you add rows for OpenRouter's model names, such as `anthropic/claude-sonnet-5`, in your [price table](/account/price-table); its `reported_cost` is kept meanwhile. To price it at the model maker's list price instead, send that provider, such as `"provider": "anthropic"`, and the model's own name. Behind LiteLLM, send the provider LiteLLM calls, such as `anthropic` or `aws_bedrock`.
+
+## Service tiers and regions {#tiers}
+
+The same tokens cost less on a provider's Batch API and more in fast mode or with US-only inference. Token Controller prices each message at the tier and region it says, with the signals `service_tier` and `cloud.region`:
+
+| The call | What to send |
+| --- | --- |
+| Anthropic Batch API, fast mode, US-only inference | Nothing more: the usage object's `service_tier: "batch"`, `speed: "fast"` and `inference_geo: "us"` are read. |
+| OpenAI Batch API | `"signals": { "service_tier": "batch" }`: the batch output does not say it. |
+| OpenAI Flex, Fast or Ultrafast | `"signals": { "service_tier": "flex" }`, `"fast"` or `"ultrafast"`: copy the response's own `service_tier`. Its old name `priority` reads as `fast`. |
+| OpenAI data residency | `"signals": { "cloud.region": "us" }` or `"eu"`. |
+
+A standard tier (`standard`, `default`, `auto`) needs nothing. A tier the price table has no row for, such as Flex on a model without Flex processing, is not priced yet, never priced as standard. See [Service tiers](/reference/pricing-tables#tiers).
+
 ## Sending again {#retries}
 
 A call that timed out may have arrived. Send it again as it was: with a `response_id`, it is the same message, counted once, with or without a `session_id`. Without a `session_id`, the provider's response id is also the session id the answer names. Several calls of one session, each sent on its own with the same `session_id` and its own `response_id`, add up in that session. A token entry with neither a `session_id`, a `local_id` nor a `response_id` gets a new session each time it is sent, so a retry would count twice.
@@ -120,11 +144,13 @@ The endpoint stores the body it received as a received record before it reads it
   "cost": "0.02",
   "currency": "USD",
   "label": "project_overhead",
-  "unknown_tags": []
+  "unknown_tags": [],
+  "not_priced_yet": 0,
+  "unpriced_kinds": []
 }
 ```
 
-`cost` is the session's cost from the price table as of now. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports. Token Controller accepts every token entry and fits the pieces together afterwards:
+`cost` is the session's cost from the price table as of now. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports; `not_priced_yet` counts those messages, and `cost` is `null` when none of the session's messages is priced, never `"0.00"`. `unpriced_kinds` names token kinds the table has no price for, such as a new cache write; the rest of the message is priced. Token Controller accepts every token entry and fits the pieces together afterwards:
 
 - A tag the entry names counts under that value at once, even a new one. A value not on record yet is listed in `unknown_tags` until someone with assign records it or reverses the tag.
 - A token entry for a message Token Controller already has, by session id and message id, or by `response_id`, is the same record, counted once.
@@ -137,7 +163,7 @@ Only a request that is not a token entry at all gets an error, as JSON with a co
 | `415` | No `Content-Type: application/json` header. | `send the token entries as JSON with the header Content-Type: application/json` |
 | `400` | Broken JSON. | `the body is not valid JSON: EOF while parsing a value at line 1 column 10` |
 | `400` | A field is missing, has the wrong type or is not in the schema. In a list, the entry is named too. | `token entry 1: tokens.output must be a whole number of tokens, 0 or more` |
-| `400` | A provider's usage object in `tokens`, or `usage` without `usage_format`. | `usage_format is missing: say whose usage object usage is, "anthropic" or "openai"` |
+| `400` | A provider's usage object in `tokens`, or `usage` without `usage_format`. | `usage_format is missing: say whose usage object usage is, "anthropic", "openai" or "litellm"` |
 | `400` | A tag name the organization does not have. | `purpose is not a tag or attribute name of the organization; an org manager adds names` |
 
 ## Tags {#placing}

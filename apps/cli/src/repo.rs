@@ -91,25 +91,12 @@ fn origin_url(config: &str) -> Option<String> {
     None
 }
 
-/// The repository name in a remote URL: its last two path parts, such as
-/// `kestrel/storefront` for `git@github.com:kestrel/storefront.git`. Azure
-/// DevOps' `_git` part is skipped.
+/// The repository name in a remote URL, spelled as every route spells it
+/// (`tokencontroller_core::repository::name`): its last two path parts,
+/// lowercased, such as `kestrel/storefront` for
+/// `git@github.com:kestrel/storefront.git`.
 pub fn name_from_url(url: &str) -> Option<String> {
-    let url = url.trim().trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    let path = match url.split_once("://") {
-        Some((_, rest)) => rest.split_once('/').map(|(_, path)| path)?,
-        // scp-like: git@host:owner/repo
-        None => url.split_once(':').map_or(url, |(_, path)| path),
-    };
-    let parts: Vec<&str> = path
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != "_git")
-        .collect();
-    match parts.as_slice() {
-        [.., owner, repository] => Some(format!("{owner}/{repository}")),
-        _ => None,
-    }
+    tokencontroller_core::repository::name(url)
 }
 
 #[cfg(test)]

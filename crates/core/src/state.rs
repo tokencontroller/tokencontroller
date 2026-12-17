@@ -758,7 +758,8 @@ impl State {
             .cost_for(
                 message.value.tokens.as_ref(),
                 Priced::model(model.provider.as_deref(), &model.model)
-                    .in_region(message.value.region()),
+                    .in_region(message.value.region())
+                    .in_tier(message.value.service_tier()),
                 message.value.at,
                 contract.as_ref(),
                 &person,

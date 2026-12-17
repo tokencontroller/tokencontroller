@@ -30,6 +30,10 @@ export interface StoredEntry {
   label: string
   /** Tags the entry named that are no value on record yet, as `name: key`. They count as sent; someone with assign creates the value. */
   unknown_tags: string[]
+  /** How many of the session's messages the price table cannot price yet. */
+  not_priced_yet?: number
+  /** Token kinds with tokens and no price row, such as `cache_write_12h`; the rest is priced. */
+  unpriced_kinds?: string[]
   [field: string]: unknown
 }
 
