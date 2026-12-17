@@ -3,7 +3,7 @@
 //!
 //! Each bill of a flat contract with a known fee is spread over the tag sets
 //! of the messages under that contract in the bill's range, in proportion
-//! to what each tag set's messages cost at the price table (ADR 0037): a
+//! to what each tag set's messages cost at the price table (ADR 0040): a
 //! Copilot seat plan's fee stays on the people and teams who used Copilot.
 //! A plan with no messages of its own in the range, such as chat seats, is
 //! spread over all the organization's usage in the range instead. A report

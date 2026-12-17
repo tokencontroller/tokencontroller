@@ -1,6 +1,6 @@
 # Seat fees stay with their plan
 
-Two seat plans and two agents that must stay apart (ADR 0037): a Copilot seat plan's fee goes only to the people who used Copilot, never to someone who only used Gemini. Prices per million, input 10 for each model: `gpt-5` at `github`, `gemini-2.5-pro` at `google`, `claude-sonnet-4-5` at `anthropic`.
+Two seat plans and two agents that must stay apart (ADR 0040): a Copilot seat plan's fee goes only to the people who used Copilot, never to someone who only used Gemini. Prices per million, input 10 for each model: `gpt-5` at `github`, `gemini-2.5-pro` at `google`, `claude-sonnet-4-5` at `anthropic`.
 
 ## The contracts and the month
 

@@ -12,7 +12,7 @@ March costs 500 at the price table: `acme` 300, `globex` 100, no client 100. The
 
 ## The fees by client
 
-Without fixed shares a fee follows the usage under its own contract in its bill's range (ADR 0037). `claude-team`'s only March message is Tom's S2 on `portal`, so all of its 150 goes to `globex`. `chatgpt-business` has no messages of its own, so its fee follows all of March's usage, whatever the usage's contract: `acme` 300 of 500, `globex` 100, no client 100.
+Without fixed shares a fee follows the usage under its own contract in its bill's range (ADR 0040). `claude-team`'s only March message is Tom's S2 on `portal`, so all of its 150 goes to `globex`. `chatgpt-business` has no messages of its own, so its fee follows all of March's usage, whatever the usage's contract: `acme` 300 of 500, `globex` 100, no client 100.
 
 | As of | Fee | `acme` | `globex` | No client |
 | --- | --- | --- | --- | --- |
