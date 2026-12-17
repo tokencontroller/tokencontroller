@@ -92,11 +92,11 @@ KINDS = {
 
 # A model with a 12-hour cache write price (OpenAI) keeps its cache for 30
 # minutes by default: its plain cache write price is the 30-minute one, and
-# OpenAI's usage object tells the two apart (ADR 0034).
+# OpenAI's usage object tells the two apart (ADR 0035).
 HALF_HOUR_WRITE = ("cache_write_30m", "cache_write", "cache_write_12h")
 
 # LiteLLM's suffix for a service tier's prices -> the tier name the rows get
-# in front of the model (ADR 0034). OpenAI renamed Priority processing to
+# in front of the model (ADR 0035). OpenAI renamed Priority processing to
 # Fast mode; its API answers "priority" for it, which the price table reads
 # as "fast".
 TIERS = {

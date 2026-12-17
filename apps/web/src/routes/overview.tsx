@@ -10,7 +10,7 @@ import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
 import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
-import { useMe } from "@/lib/queries";
+import { useMe, usePeople } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 import { today } from "@/lib/today";
 
@@ -135,13 +135,14 @@ interface Step {
 }
 
 // Docs: Overview, quick start. Until each step is done from real data, a new
-// organization sees what leads to its first number. Usage, a bill and tags;
-// the panel goes once all three are done.
+// organization sees what leads to its first number. Usage, a bill, tags and
+// the people whose work it is; the panel goes once all four are done.
 function FirstSteps() {
   const sessions = useQuery({ queryKey: ["first-steps", "sessions"], queryFn: () => api.sessions() });
   const bills = useQuery({ queryKey: ["bills"], queryFn: api.bills });
   const tags = useQuery({ queryKey: ["tags"], queryFn: api.tags });
-  if (!sessions.data || !bills.data || !tags.data) return null;
+  const people = usePeople();
+  if (!sessions.data || !bills.data || !tags.data || !people.data) return null;
   const steps: Step[] = [
     {
       title: "Send usage",
@@ -161,12 +162,18 @@ function FirstSteps() {
       done: tags.data.some((t) => t.name !== "contract" && t.values.length > 0),
       action: <Link to="/tags" className={linkClass}>Tags</Link>,
     },
+    {
+      title: "Invite your team",
+      detail: "Invite people one by one or import a CSV file with their teams. Their email says how to install and connect.",
+      done: people.data.length > 1,
+      action: <Link to="/people" className={linkClass}>People</Link>,
+    },
   ];
   const done = steps.filter((s) => s.done).length;
   if (done === steps.length) return null;
   return (
     <Section title="First steps" badge={<Badge>{`${String(done)} of ${String(steps.length)} done`}</Badge>}>
-      <ol className="grid gap-3 sm:grid-cols-3" aria-label="First steps">
+      <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="First steps">
         {steps.map((step, i) => (
           <li key={step.title} className={`flex flex-col gap-1.5 rounded-lg border p-4 ${step.done ? "border-line bg-hover/60" : "border-line-strong"}`}>
             <span className="flex items-center gap-2 text-body font-medium text-ink">

@@ -338,9 +338,14 @@ async fn invite_code_for(
         None => {}
     }
     super::check_room_for_one_more(state, organization_id).await?;
+    new_invite_code(&organization.slug)
+}
+
+/// A new invite code: the organization's slug and a random part, such as
+/// `kestrel-4f2a9c1e7b03`.
+pub(super) fn new_invite_code(slug: &str) -> Result<String, ApiError> {
     Ok(format!(
-        "{}-{}",
-        organization.slug,
+        "{slug}-{}",
         secret::short_code()
             .map_err(|error| ApiError::Internal(anyhow::anyhow!("no randomness: {error}")))?
     ))
@@ -491,11 +496,11 @@ pub(super) async fn resend_invite(
     }))
 }
 
-fn invite_url(config: &Config, code: &str) -> String {
+pub(super) fn invite_url(config: &Config, code: &str) -> String {
     format!("{}/i/{code}", config.public_url)
 }
 
-async fn send_invite(
+pub(super) async fn send_invite(
     state: &AppState,
     inviter_id: Uuid,
     person_id: Uuid,

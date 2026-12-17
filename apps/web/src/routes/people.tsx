@@ -1,0 +1,214 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import type { Member, PeopleImported } from "@/api/contract";
+import { api } from "@/api/endpoints";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { CheckField } from "@/components/ui/checkbox";
+import { Dialog } from "@/components/ui/dialog";
+import { Loading, Note, PageHeader, Section } from "@/components/ui/display";
+import { Field, FormError, Input } from "@/components/ui/form";
+import { DataTable } from "@/components/ui/table";
+import { notify } from "@/components/ui/toast";
+import { additions } from "@/lib/additions";
+import { describeFilter, displayName } from "@/lib/format";
+import { refreshAll, useMe, usePeople } from "@/lib/queries";
+import { hasRole, roleLabel } from "@/lib/roles";
+import { FileDrop } from "@/routes/bills-upload";
+
+// Docs: People. Everyone in the organization, their attributes and the ids
+// their agents report; an org manager invites one person or imports many
+// from a CSV file.
+export function PeoplePage(): ReactNode {
+  const me = useMe();
+  const people = usePeople();
+  const orgManager = hasRole(me.person, "org_manager");
+  const [inviting, setInviting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [naming, setNaming] = useState<Member | null>(null);
+  const resend = useMutation({ mutationFn: (p: Member) => api.resendInvite(p.id), onSuccess: (answer) => notify(`Invite sent again to ${answer.member.email}`) });
+  return (
+    <>
+      <PageHeader
+        title="People"
+        lead="Everyone in the organization, their attributes, and the ids their agents report."
+        actions={
+          orgManager ? (
+            <>
+              <Button onClick={() => setImporting(true)}>Import people</Button>
+              <Button variant="primary" onClick={() => setInviting(true)}>Invite a person</Button>
+            </>
+          ) : null
+        }
+      />
+      {additions.parts.PeopleNote ? <additions.parts.PeopleNote /> : null}
+      <Section title="Members" flush hint="Roles and grants are under Grants and roles. Attributes such as team come from here or from Attributes, never from what an agent sends.">
+        {!people.data ? (
+          <div className="px-5 pb-5"><Loading /></div>
+        ) : (
+          <DataTable
+            caption="People"
+            stack
+            rows={people.data}
+            rowKey={(p) => p.id}
+            columns={[
+              { key: "name", header: "Person", cell: (p) => <span className="inline-flex flex-col items-end sm:items-start"><span className="flex items-center gap-1.5 font-medium">{displayName(p)}{p.status === "invited" ? <Badge>invited</Badge> : null}</span><span className="text-caption text-muted">{p.email}</span></span> },
+              { key: "role", header: "Role", wide: true, cell: (p) => roleLabel[p.role] },
+              { key: "attributes", header: "Attributes", cell: (p) => <span className="text-ink-soft">{Object.keys(p.attributes).length ? describeFilter(p.attributes) : "none"}</span> },
+              {
+                key: "other_ids",
+                header: "Other ids",
+                cell: (p) => (
+                  <span className="inline-flex items-center gap-2">
+                    <span className="text-ink-soft">{p.other_ids.join(", ") || "none"}</span>
+                    {orgManager ? <Button size="sm" variant="ghost" aria-label={`Other ids of ${displayName(p)}`} onClick={() => setNaming(p)}>Edit</Button> : null}
+                  </span>
+                ),
+              },
+              { key: "act", header: "", align: "right", cell: (p) => (orgManager && p.status === "invited" ? <Button size="sm" variant="ghost" aria-label={`Send the invite to ${displayName(p)} again`} onClick={() => resend.mutate(p)}>Send again</Button> : null) },
+            ]}
+          />
+        )}
+        {resend.error ? <div className="px-5 py-3"><FormError error={resend.error} /></div> : null}
+      </Section>
+      {inviting ? <InviteDialog onClose={() => setInviting(false)} /> : null}
+      {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+      {naming ? <OtherIdsDialog person={naming} onClose={() => setNaming(null)} /> : null}
+    </>
+  );
+}
+
+// Docs: Telemetry push, who a message belongs to. Telemetry that names any
+// of these ids is the person's.
+function OtherIdsDialog({ person, onClose }: { person: Member; onClose: () => void }) {
+  const [ids, setIds] = useState(person.other_ids.join(", "));
+  const save = useMutation({
+    mutationFn: () => api.updateMember(person.id, { other_ids: ids.split(/[\s,;]+/).filter((id) => id.length > 0) }),
+    onSuccess: async () => {
+      await refreshAll();
+      notify("Other ids saved");
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Other ids" description={`Telemetry that names one of these is ${displayName(person)}'s, besides ${person.email}.`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <Field label="Emails and account ids" hint="Such as a claude.ai login. Separate several with a comma."><Input value={ids} onChange={(e) => setIds(e.target.value)} /></Field>
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={save.isPending}>Save</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Invites one person; their mail says how to install and connect. */
+export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [link, setLink] = useState<string | null>(null);
+  const invite = useMutation({
+    mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
+    onSuccess: async (answer) => {
+      await refreshAll();
+      setLink(answer.invite_url);
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They get record and view on themselves, and an email that says how to install and connect.">
+      {link ? (
+        <div className="flex flex-col gap-3 text-body">
+          <p>Invited. They got an email; this is the same link:</p>
+          <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
+          <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
+        </div>
+      ) : (
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
+          <Field label="Work email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+          <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <FormError error={invite.error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={!email.trim() || invite.isPending}>Invite</Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+const outcomeText: Record<string, string> = { invite: "invite", update: "change", unchanged: "no change", error: "error" };
+
+// Docs: People, import from a file. The file is checked first; nothing is
+// written while a row has an error.
+function ImportDialog({ onClose }: { onClose: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [sendInvites, setSendInvites] = useState(true);
+  const preview = useQuery({
+    queryKey: ["people-import-preview", file?.name, file?.size, file?.lastModified],
+    enabled: file !== null,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async () => {
+      if (!file) throw new Error("Choose a file first.");
+      const csv = await file.text();
+      return { csv, read: await api.importPeople({ csv, preview: true, send_invites: false }) };
+    },
+  });
+  const save = useMutation({
+    mutationFn: () => {
+      if (!preview.data) throw new Error("Choose a file first.");
+      return api.importPeople({ csv: preview.data.csv, preview: false, send_invites: sendInvites });
+    },
+    onSuccess: async (done) => {
+      await refreshAll();
+      notify(`${String(done.invited)} invited, ${String(done.updated)} changed`);
+      onClose();
+    },
+  });
+  const read = preview.data?.read;
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department.">
+      <div className="flex flex-col gap-4">
+        <FileDrop file={file} onFile={setFile} />
+        <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,team,other_ids\nmei@example.com,Mei Lin,data,mei-gh\narjun@example.com,Arjun Rao,web,"}</pre>
+        {preview.isFetching ? <Loading /> : null}
+        <FormError error={preview.error} />
+        {read ? <ImportPreview read={read} /> : null}
+        <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label="Email each new person an invite" />
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!read || read.errors > 0 || save.isPending} onClick={() => save.mutate()}>Import</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ImportPreview({ read }: { read: PeopleImported }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-small text-ink-soft">
+        {`${String(read.invited)} to invite, ${String(read.updated)} to change.`}
+        {read.new_values.length ? ` New values: ${read.new_values.join(", ")}.` : ""}
+      </p>
+      {read.errors ? <Note tone="exception">{`${String(read.errors)} rows have an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
+      <div className="max-h-64 overflow-y-auto rounded-md ring-1 ring-inset ring-line">
+        <DataTable
+          caption="Rows in the file"
+          rows={read.rows}
+          rowKey={(r) => String(r.line)}
+          columns={[
+            { key: "line", header: "Line", cell: (r) => <span className="num text-muted">{r.line}</span> },
+            { key: "email", header: "Email", cell: (r) => <span className="inline-flex flex-col"><span>{r.email}</span>{r.error ? <span className="text-caption text-exception">{r.error}</span> : null}</span> },
+            { key: "attributes", header: "Attributes", wide: true, cell: (r) => (Object.keys(r.attributes).length ? describeFilter(r.attributes) : "") },
+            { key: "outcome", header: "", align: "right", cell: (r) => <Badge tone={r.outcome === "error" ? "exception" : r.outcome === "invite" ? "accent" : "neutral"}>{outcomeText[r.outcome] ?? r.outcome}</Badge> },
+          ]}
+        />
+      </div>
+    </div>
+  );
+}

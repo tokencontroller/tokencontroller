@@ -27,7 +27,7 @@ tc tag 4 purpose=learning           # any other tag
 tc split 3 KD-231=60 KD-240=40      # one session, two features
 ```
 
-The project and the client follow from the feature as default tags. Every fix is a new split that supersedes the rule's; the old one stays in the log. Add `--remember` to make the fix a [rule](/attribute/rules#remember) for next time.
+The project and the client follow from the feature as default tags. Every fix is a new split that supersedes the rule's; the old one stays in the log. A fix before your first submit stays on your machine and goes with the session when you submit. You can fix a session you already submitted too: the split counts at once, and the session is back in your review list until you submit again. Add `--remember` to make the fix a [rule](/attribute/rules#remember) for next time.
 
 ## Which contract {#contract}
 
@@ -40,4 +40,4 @@ tc submit
 submitted · 5 sessions · $212.40 · 95% on features
 ```
 
-A submit covers every message of yours since your last submit. Submit whenever you like; before moving the cutoff, your org manager may ask everyone to. If your organization approves submissions and a people manager [rejects](/account/submit#approval) yours, it comes back to your review list with a reason.
+A submit covers every message of yours since your last submit, and every session that arrived or changed since, even on a day you already submitted. A session shows as submitted only once the service has it. Submit whenever you like; before moving the cutoff, your org manager may ask everyone to. If your organization approves submissions and a people manager [rejects](/account/submit#approval) yours, it comes back to your review list with a reason.

@@ -9,10 +9,10 @@ import { ErrorBox, Loading, PageHeader, Section } from "@/components/ui/display"
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
-import { additions } from "@/lib/additions";
 import { describeFilter, displayName, filterFromText } from "@/lib/format";
 import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole, roleLabel } from "@/lib/roles";
+import { InviteDialog } from "@/routes/people";
 
 const capabilities = ["view", "assign", "approve", "plan", "grant"] as const;
 
@@ -28,8 +28,6 @@ export function GrantsPage(): ReactNode {
   const [inviting, setInviting] = useState(false);
   // A people manager is granted on filters, so picking that role asks for one.
   const [promoting, setPromoting] = useState<Member | null>(null);
-  // Other ids: the addresses and account ids a person's agents report.
-  const [naming, setNaming] = useState<Member | null>(null);
   const changeRole = useMutation({ mutationFn: ({ id, role }: { id: string; role: Role }) => api.updateMember(id, { role }), onSuccess: async () => { await refreshAll(); notify("Role changed"); } });
   const revoke = useMutation({ mutationFn: (g: Grant) => api.reverse(g.id), onSuccess: async () => { await refreshAll(); notify("Grant taken away"); } });
   // Grants that come with a role are shown by the role; the card lists the extra ones unless asked.
@@ -46,7 +44,6 @@ export function GrantsPage(): ReactNode {
           </>
         }
       />
-      {additions.parts.PeopleNote ? <additions.parts.PeopleNote /> : null}
       <Section
         title="Roles"
         flush
@@ -75,16 +72,6 @@ export function GrantsPage(): ReactNode {
                   ),
               },
               { key: "filters", header: "On", cell: (p) => <span className="text-ink-soft">{p.role === "people_manager" ? p.filters.map((f) => describeFilter(f)).join("; ") || "no filter yet" : p.role === "org_manager" ? "Whole organization" : "Themselves"}</span> },
-              {
-                key: "other_ids",
-                header: "Other ids",
-                cell: (p) => (
-                  <span className="inline-flex items-center gap-2">
-                    <span className="text-ink-soft">{p.other_ids.join(", ") || "none"}</span>
-                    {orgManager ? <Button size="sm" variant="ghost" aria-label={`Other ids of ${displayName(p)}`} onClick={() => setNaming(p)}>Edit</Button> : null}
-                  </span>
-                ),
-              },
             ]}
           />
         )}
@@ -120,7 +107,6 @@ export function GrantsPage(): ReactNode {
       {granting ? <GrantDialog onClose={() => setGranting(false)} /> : null}
       {inviting ? <InviteDialog onClose={() => setInviting(false)} /> : null}
       {promoting ? <PeopleManagerDialog person={promoting} onClose={() => setPromoting(null)} /> : null}
-      {naming ? <OtherIdsDialog person={naming} onClose={() => setNaming(null)} /> : null}
     </>
   );
 }
@@ -183,66 +169,6 @@ function PeopleManagerDialog({ person, onClose }: { person: Member; onClose: () 
           <Button type="submit" variant="primary" disabled={!filter.trim() || save.isPending}>Make people manager</Button>
         </div>
       </form>
-    </Dialog>
-  );
-}
-
-// Docs: Telemetry push, who a message belongs to. Telemetry that names any
-// of these ids is the person's.
-function OtherIdsDialog({ person, onClose }: { person: Member; onClose: () => void }) {
-  const [ids, setIds] = useState(person.other_ids.join(", "));
-  const save = useMutation({
-    mutationFn: () => api.updateMember(person.id, { other_ids: ids.split(/[\s,;]+/).filter((id) => id.length > 0) }),
-    onSuccess: async () => {
-      await refreshAll();
-      notify("Other ids saved");
-      onClose();
-    },
-  });
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Other ids" description={`Telemetry that names one of these is ${displayName(person)}'s, besides ${person.email}.`}>
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-        <Field label="Emails and account ids" hint="Such as a claude.ai login. Separate several with a comma."><Input value={ids} onChange={(e) => setIds(e.target.value)} /></Field>
-        <FormError error={save.error} />
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={save.isPending}>Save</Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-function InviteDialog({ onClose }: { onClose: () => void }) {
-  const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [link, setLink] = useState<string | null>(null);
-  const invite = useMutation({
-    mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
-    onSuccess: async (answer) => {
-      await refreshAll();
-      setLink(answer.invite_url);
-    },
-  });
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They get record and view on themselves.">
-      {link ? (
-        <div className="flex flex-col gap-3 text-body">
-          <p>Invited. They got an email; this is the same link:</p>
-          <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
-          <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
-        </div>
-      ) : (
-        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
-          <Field label="Work email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-          <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <FormError error={invite.error} />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={!email.trim() || invite.isPending}>Invite</Button>
-          </div>
-        </form>
-      )}
     </Dialog>
   );
 }

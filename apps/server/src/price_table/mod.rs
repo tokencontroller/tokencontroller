@@ -766,7 +766,7 @@ mod tests {
             Some("3.6")
         );
         // Names with anything else in front are still left out. A service
-        // tier may stand in front of the region (ADR 0034).
+        // tier may stand in front of the region (ADR 0035).
         let tiers = ["batch", "flex", "fast", "ultrafast"];
         for row in &rows {
             let name = row
