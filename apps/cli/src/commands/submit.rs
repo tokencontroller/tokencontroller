@@ -271,11 +271,12 @@ pub fn run(app: &mut App<'_>, tags: &[String], signals: &[String]) -> Result<()>
     for part in open.chunks(ENTRIES_PER_CALL) {
         let entries: Vec<TokenEntry> = part.iter().map(token_entry).collect();
         let saved = client.post_token_entries(&entries)?;
-        for (entry, answer) in entries.iter().zip(&saved) {
+        // Named by the number tc lists sessions by.
+        for (session, answer) in part.iter().zip(&saved) {
             if !answer.unknown_tags.is_empty() {
                 eprintln!(
-                    "tc: {}: no tag value yet for {}; someone with assign can add it",
-                    entry.session_id,
+                    "tc: session {}: no tag value yet for {}; someone with assign can add it",
+                    session.number,
                     answer.unknown_tags.join(", ")
                 );
             }
