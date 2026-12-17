@@ -1661,6 +1661,18 @@ fn received_cases(b: &Bravo) -> Vec<Case> {
     vec![
         case(
             "GET",
+            "/api/v1/telemetry-people",
+            vec![
+                // Alpha's own telemetry named Bruno's address: it is
+                // Alpha's no-person spend, and stays off Bravo.
+                get("/api/v1/telemetry-people")
+                    .expect(OK)
+                    .check("/claimed", json!([]))
+                    .allow(&ALPHA_STORED),
+            ],
+        ),
+        case(
+            "GET",
             "/api/v1/received-records",
             vec![get("/api/v1/received-records").expect(OK)],
         ),

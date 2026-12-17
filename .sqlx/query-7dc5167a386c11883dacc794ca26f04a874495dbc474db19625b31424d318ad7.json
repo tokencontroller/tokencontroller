@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.kind, t.name, t.shown_prefix, t.person_id, t.created_at, t.last_used_at,\n                  p.removed_at IS NOT NULL AS \"needs_owner!\"\n           FROM api_tokens t JOIN people p ON p.id = t.person_id\n           WHERE t.organization_id = $1 AND t.revoked_at IS NULL AND ($2 OR t.person_id = $3)\n           ORDER BY t.created_at",
+  "query": "SELECT t.id, t.kind, t.name, t.shown_prefix, t.person_id, t.created_at, t.last_used_at,\n                  t.pins_person, p.removed_at IS NOT NULL AS \"needs_owner!\"\n           FROM api_tokens t JOIN people p ON p.id = t.person_id\n           WHERE t.organization_id = $1 AND t.revoked_at IS NULL AND ($2 OR t.person_id = $3)\n           ORDER BY t.created_at",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "pins_person",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "pins_person"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "needs_owner!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -102,8 +113,9 @@
       false,
       false,
       true,
+      false,
       null
     ]
   },
-  "hash": "5a089c238cd6db58cc7193c974843ec185799af2a6984a3d95775436d7ce80b5"
+  "hash": "7dc5167a386c11883dacc794ca26f04a874495dbc474db19625b31424d318ad7"
 }

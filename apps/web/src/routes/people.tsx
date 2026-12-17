@@ -1,18 +1,19 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { Member, PeopleImported } from "@/api/contract";
+import type { Member, PeopleImported, TelemetryPeople, UnmatchedId } from "@/api/contract";
 import { api } from "@/api/endpoints";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CheckField } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { Loading, Note, PageHeader, Section } from "@/components/ui/display";
-import { Field, FormError, Input } from "@/components/ui/form";
+import { Field, FormError, Input, Select } from "@/components/ui/form";
+import { Amount } from "@/components/controls";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
-import { describeFilter, displayName } from "@/lib/format";
-import { refreshAll, useMe, usePeople } from "@/lib/queries";
+import { describeFilter, displayName, formatDate } from "@/lib/format";
+import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole, roleLabel } from "@/lib/roles";
 import { FileDrop } from "@/routes/bills-upload";
 
@@ -71,6 +72,7 @@ export function PeoplePage(): ReactNode {
         )}
         {resend.error ? <div className="px-5 py-3"><FormError error={resend.error} /></div> : null}
       </Section>
+      {orgManager ? <TelemetryIds /> : null}
       {inviting ? <InviteDialog onClose={() => setInviting(false)} /> : null}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
       {naming ? <OtherIdsDialog person={naming} onClose={() => setNaming(null)} /> : null}
@@ -93,7 +95,7 @@ function OtherIdsDialog({ person, onClose }: { person: Member; onClose: () => vo
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Other ids" description={`Telemetry that names one of these is ${displayName(person)}'s, besides ${person.email}.`}>
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-        <Field label="Emails and account ids" hint="Such as a claude.ai login. Separate several with a comma."><Input value={ids} onChange={(e) => setIds(e.target.value)} /></Field>
+        <Field label="Emails and account ids" hint="Such as a claude.ai login or a GitHub login. Separate several with a comma."><Input value={ids} onChange={(e) => setIds(e.target.value)} /></Field>
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -210,5 +212,105 @@ function ImportPreview({ read }: { read: PeopleImported }) {
         />
       </div>
     </div>
+  );
+}
+
+// Docs: People, spend on no person and ids that named someone. Telemetry
+// that named no member waits on no person with the ids it carried; giving a
+// member one of them moves it. Ids that named a member are claims nobody
+// checked.
+function TelemetryIds() {
+  const telemetry = useQuery({ queryKey: ["telemetry-people"], queryFn: api.telemetryPeople });
+  if (!telemetry.data) return null;
+  return (
+    <>
+      <NoPerson data={telemetry.data} />
+      <Claims data={telemetry.data} />
+    </>
+  );
+}
+
+function NoPerson({ data }: { data: TelemetryPeople }) {
+  return (
+    <Section
+      title="Spend on no person"
+      flush
+      badge={data.no_person_messages ? <Badge tone="exception">{`${String(data.no_person_messages)} messages`}</Badge> : undefined}
+      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them."
+    >
+      {data.no_person_messages ? (
+        <p className="px-5 pb-3 text-small text-ink-soft">
+          <Amount value={data.no_person_cost} currency={data.currency} /> on no person, from these ids:
+        </p>
+      ) : null}
+      <DataTable
+        caption="Ids on no person"
+        stack
+        rows={data.no_person}
+        rowKey={(u) => `${u.attribute}=${u.id}`}
+        empty="Every message names a member."
+        columns={[
+          { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span></span> },
+          { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
+          { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
+          { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
+          { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
+          { key: "act", header: "", align: "right", cell: (u) => <ThisIs unmatched={u} /> },
+        ]}
+      />
+    </Section>
+  );
+}
+
+/** Picks the member an id belongs to and adds it to their other ids. */
+function ThisIs({ unmatched }: { unmatched: UnmatchedId }) {
+  const people = usePeople();
+  const [person, setPerson] = useState("");
+  const save = useMutation({
+    mutationFn: () => {
+      const target = people.data?.find((p) => p.id === person);
+      if (!target) throw new Error("Pick a member first.");
+      return api.updateMember(target.id, { other_ids: [...target.other_ids, unmatched.id] });
+    },
+    onSuccess: async (member) => {
+      await refreshAll();
+      notify(`Moved to ${displayName(member)}`);
+    },
+  });
+  const chosen = people.data?.find((p) => p.id === person);
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-2">
+      <Select aria-label={`Whose is ${unmatched.id}`} className="w-40" value={person} onChange={(e) => setPerson(e.target.value)}>
+        <option value="">Whose is it?</option>
+        {(people.data ?? []).map((p) => <option key={p.id} value={p.id}>{displayName(p)}</option>)}
+      </Select>
+      <Button size="sm" variant="primary" disabled={!chosen || save.isPending} onClick={() => save.mutate()}>{chosen ? `This is ${displayName(chosen)}` : "This is…"}</Button>
+      {save.error ? <FormError error={save.error} /> : null}
+    </span>
+  );
+}
+
+function Claims({ data }: { data: TelemetryPeople }) {
+  const personName = usePersonName();
+  return (
+    <Section
+      title="Ids that named someone"
+      flush
+      hint="Anyone with the organization token can send any id, so these are unverified. One person on several machines may be fine; for proof, give them an organization token of their own under Settings."
+    >
+      <DataTable
+        caption="Ids that named someone"
+        stack
+        rows={data.claimed}
+        rowKey={(c) => `${c.person}:${c.attribute}=${c.id}`}
+        empty="No telemetry named anyone by an id yet."
+        columns={[
+          { key: "person", header: "Person", cell: (c) => <span className="font-medium">{personName(c.person)}</span> },
+          { key: "id", header: "Id", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span>{c.id}</span><span className="text-caption text-muted">{c.attribute}</span></span> },
+          { key: "messages", header: "Messages", align: "right", wide: true, cell: (c) => c.messages },
+          { key: "hosts", header: "Machines", cell: (c) => <span className="inline-flex items-center gap-2"><Badge tone={c.hosts.length > 1 ? "exception" : "neutral"}>unverified</Badge><span className="text-ink-soft">{c.hosts.length ? `${String(c.hosts.length)}: ${c.hosts.join(", ")}` : "not named"}</span></span> },
+        ]}
+      />
+    </Section>
   );
 }

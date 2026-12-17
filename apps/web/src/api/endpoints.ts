@@ -143,6 +143,7 @@ export const api = {
   memberLimit: () => ok(typed.GET("/api/v1/organization/member-limit")),
   addMember: (body: NewMember) => ok(typed.POST("/api/v1/members", { body })),
   importPeople: (body: PeopleImport) => ok(typed.POST("/api/v1/members/import", { body })),
+  telemetryPeople: () => ok(typed.GET("/api/v1/telemetry-people")),
   updateMember: (id: string, body: MemberChange) => ok(typed.PATCH("/api/v1/members/{id}", { ...path(id), body })),
   resendInvite: (id: string) => ok(typed.POST("/api/v1/members/{id}/invite", path(id))),
   removeMember: (id: string) => ok(typed.DELETE("/api/v1/members/{id}", path(id))),
@@ -232,7 +233,7 @@ export const api = {
 
   // Settings: API tokens, Jira, the raw export
   apiTokens: () => ok(typed.GET("/api/v1/api-tokens")),
-  createApiToken: (kind: ApiTokenKind, name: string) => ok(typed.POST("/api/v1/api-tokens", { body: { kind, name } })),
+  createApiToken: (kind: ApiTokenKind, name: string, personId?: string) => ok(typed.POST("/api/v1/api-tokens", { body: { kind, name, ...(personId ? { person_id: personId } : {}) } })),
   revokeApiToken: (id: string) => ok(typed.DELETE("/api/v1/api-tokens/{id}", path(id))),
   tagSources: () => ok(typed.GET("/api/v1/tag-sources")),
   connectTagSource: (body: NewTagSource) => ok(typed.POST("/api/v1/tag-sources", { body })),

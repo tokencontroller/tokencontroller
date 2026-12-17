@@ -13,6 +13,7 @@ pub mod entry;
 pub mod entry_body;
 pub mod http;
 pub mod model;
+pub mod no_person;
 pub mod otlp;
 pub mod provider;
 mod quota;
@@ -44,5 +45,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
             received::delete_received_before
         ))
         .routes(routes!(received::delete_received))
+        .routes(routes!(no_person::telemetry_people))
         .layer(DefaultBodyLimit::max(http::MAX_REQUEST_BYTES))
 }

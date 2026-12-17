@@ -4914,6 +4914,35 @@
         }
       }
     },
+    "/api/v1/telemetry-people": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Telemetry on _no person_ with the ids it carries, and the ids that\nnamed members without a token for one person. Org managers only.",
+        "operationId": "telemetry_people",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryPeople"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/token-entries": {
       "post": {
         "tags": [
@@ -5201,6 +5230,7 @@
           "shown_prefix",
           "person_id",
           "needs_owner",
+          "pins_person",
           "created_at"
         ],
         "properties": {
@@ -5234,6 +5264,10 @@
             "type": "string",
             "format": "uuid",
             "description": "The person it belongs to: for a service token, the agent manager of\neverything it reports."
+          },
+          "pins_person": {
+            "type": "boolean",
+            "description": "An organization token made for one person: all telemetry sent with\nit is `person_id`'s, whatever ids the agent sends."
           },
           "shown_prefix": {
             "type": "string",
@@ -5768,6 +5802,41 @@
           "ok",
           "failing"
         ]
+      },
+      "ClaimedId": {
+        "type": "object",
+        "description": "One id by which telemetry named a member. The agent sent it, nobody\nchecked it: anyone with the organization token can send any id.",
+        "required": [
+          "person",
+          "attribute",
+          "id",
+          "messages",
+          "hosts"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The machines they came from, where the agent named one. More than\none may be fine (a laptop and a desktop), or someone else's machine\nusing the id."
+          },
+          "id": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "person": {
+            "type": "string",
+            "description": "The member's email."
+          }
+        }
       },
       "Clash": {
         "type": "object",
@@ -7427,6 +7496,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For an organization token: the member it is for. Telemetry sent\nwith it is always theirs, so nobody with it can put cost on a\ncolleague. Left out, the token is for everyone, and each message is\nthe member the agent names."
           }
         }
       },
@@ -10262,6 +10339,46 @@
           "project": "shop"
         }
       },
+      "TelemetryPeople": {
+        "type": "object",
+        "description": "Telemetry's people: the ids that came with spend on _no person_, and\nthe unchecked ids that named members.",
+        "required": [
+          "currency",
+          "no_person_messages",
+          "no_person_cost",
+          "no_person",
+          "claimed"
+        ],
+        "properties": {
+          "claimed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimedId"
+            },
+            "description": "Ids that named a member, by member. Messages sent with an\norganization token for one person are not here: the token, not the\nagent, named them."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "no_person": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedId"
+            },
+            "description": "Each id those messages carry, most messages first. A message with\nseveral ids shows under each."
+          },
+          "no_person_cost": {
+            "type": "string",
+            "description": "Their cost."
+          },
+          "no_person_messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_.",
+            "minimum": 0
+          }
+        }
+      },
       "TokenEntries": {
         "oneOf": [
           {
@@ -10329,6 +10446,49 @@
           "format": "int64",
           "description": "Any other kind, by its name: small letters, digits and `_`.",
           "minimum": 0
+        }
+      },
+      "UnmatchedId": {
+        "type": "object",
+        "description": "One id that came with telemetry on _no person_.",
+        "required": [
+          "attribute",
+          "id",
+          "messages",
+          "cost",
+          "hosts",
+          "last_at"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "Where the agent sent it, such as `user.email` or `user.name`."
+          },
+          "cost": {
+            "type": "string",
+            "description": "Their cost, in `currency`; messages not priced yet add nothing."
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The machines they came from, where the agent named one."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id as the agent sent it."
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ that carry it.",
+            "minimum": 0
+          }
         }
       },
       "UsageFormat": {
