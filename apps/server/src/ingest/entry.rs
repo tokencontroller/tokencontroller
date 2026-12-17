@@ -270,8 +270,9 @@ pub struct NewTokenEntry {
     #[serde(default)]
     #[schema(value_type = Option<super::usage::ProviderUsageSchema>)]
     pub usage: Option<serde_json::Value>,
-    /// Whose usage object `usage` is: `anthropic` (Messages API) or
-    /// `openai` (Responses or Chat Completions API). Required with `usage`.
+    /// Whose usage object `usage` is: `anthropic` (Messages API), `openai`
+    /// (Responses or Chat Completions API, and `OpenRouter`) or `litellm`.
+    /// Required with `usage`.
     #[serde(default)]
     #[schema(value_type = Option<super::usage::UsageFormat>)]
     pub usage_format: Option<String>,
@@ -465,6 +466,9 @@ impl NewTokenEntry {
         optional_label("response_id", self.response_id.as_ref())?;
         let read = self.read_tokens()?;
         self.tokens = Some(read.tokens);
+        if self.reported_cost.is_none() {
+            self.reported_cost = read.reported_cost.map(Amount::Number);
+        }
         for (name, value) in read.signals {
             self.signals
                 .other
@@ -550,7 +554,7 @@ impl NewTokenEntry {
                 super::usage::read(super::usage::UsageFormat::parse(format)?, usage)
             }
             (None, Some(_), None) => Err(EntryError(
-                "usage_format is missing: say whose usage object usage is, \"anthropic\" or \"openai\"".to_owned(),
+                "usage_format is missing: say whose usage object usage is, \"anthropic\", \"openai\" or \"litellm\"".to_owned(),
             )),
             (None, None, None) => Err(EntryError(
                 "tokens is missing: send the counts by kind as tokens, or the provider's usage object as usage with usage_format".to_owned(),
@@ -1000,7 +1004,7 @@ mod tests {
         );
         assert!(
             refused(&|body| body["usage_format"] = serde_json::json!("azure"))
-                .contains("must be \"anthropic\" or \"openai\"")
+                .contains("must be \"anthropic\", \"openai\" or \"litellm\"")
         );
         assert!(
             refused(&|body| {

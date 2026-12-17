@@ -1428,6 +1428,69 @@ async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_litellm_usage_object_is_taken_as_it_came(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let usage = json!({
+        "prompt_tokens": 2_100_000,
+        "completion_tokens": 400_000,
+        "total_tokens": 2_500_000,
+        "prompt_tokens_details": {
+            "cached_tokens": 1_800_000,
+            "cache_creation_tokens": 200_000,
+            "cache_creation_token_details": { "ephemeral_5m_input_tokens": 200_000 }
+        },
+        "completion_tokens_details": { "reasoning_tokens": 0 },
+        "cache_creation_input_tokens": 200_000,
+        "cache_read_input_tokens": 1_800_000
+    });
+    for (format, id) in [
+        ("litellm", "chatcmpl-litellm1"),
+        ("openai", "chatcmpl-litellm2"),
+    ] {
+        let mut call = anthropic_call();
+        call["response_id"] = json!(id);
+        call["usage_format"] = json!(format);
+        call["usage"] = usage.clone();
+        let answer = post_json(&kestrel, &call).await.unwrap();
+        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+        // Sonnet 5: 100,000 input × 2 + 1,800,000 cache read × 0.2 +
+        // 200,000 5-minute writes × 2.5 + 400,000 output × 10.
+        assert_eq!(answer.json["cost"], "5.06", "{format}: {}", answer.json);
+    }
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn openrouters_cost_is_kept_as_the_reported_cost(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    let call = json!({
+        "agent_harness": "support-desk",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "started_at": "2026-12-17T10:00:00Z",
+        "ended_at": "2026-12-17T10:00:02Z",
+        "response_id": "gen-kestrel-1",
+        "usage_format": "openai",
+        "usage": {
+            "prompt_tokens": 194, "completion_tokens": 2, "total_tokens": 196,
+            "prompt_tokens_details": { "cached_tokens": 0, "cache_write_tokens": 100 },
+            "cost": 0.00095, "is_byok": false
+        }
+    });
+    let answer = post_json(&kestrel, &call).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // OpenRouter has no rows in the price table: not priced yet.
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    let reported: Value = sqlx::query_scalar(
+        "SELECT payload->'message'->'reported_cost' FROM events WHERE organization_id = $1 AND kind = 'message'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_ne!(reported, Value::Null, "{reported}");
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_openai_responses_usage_object_is_priced_as_the_price_table_says(pool: PgPool) {
     let kestrel = priced(&pool).await.unwrap();
     let answer = post_json(&kestrel, &openai_call("resp_0kestrel1", false))

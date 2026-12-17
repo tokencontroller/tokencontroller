@@ -31,8 +31,12 @@ use super::entry::{EntryError, TokensInput};
 pub enum UsageFormat {
     /// The `usage` of an Anthropic Messages response.
     Anthropic,
-    /// The `usage` of an `OpenAI` Responses or Chat Completions response.
+    /// The `usage` of an `OpenAI` Responses or Chat Completions response,
+    /// and of the APIs that copy its shape, such as `OpenRouter`.
     Openai,
+    /// The `usage` of a `LiteLLM` response: `OpenAI`'s Chat Completions
+    /// shape with Anthropic's cache fields added.
+    Litellm,
 }
 
 impl UsageFormat {
@@ -45,8 +49,9 @@ impl UsageFormat {
         match name {
             "anthropic" => Ok(Self::Anthropic),
             "openai" => Ok(Self::Openai),
+            "litellm" => Ok(Self::Litellm),
             other => Err(EntryError(format!(
-                "usage_format must be \"anthropic\" or \"openai\", not {other:?}"
+                "usage_format must be \"anthropic\", \"openai\" or \"litellm\", not {other:?}"
             ))),
         }
     }
@@ -88,6 +93,9 @@ pub struct UsageRead {
     /// `service_tier` (such as `batch` or `fast`) and `cloud.region` (such
     /// as `us`). A signal the sender set wins.
     pub signals: BTreeMap<String, String>,
+    /// The cost the provider or router reported in the object, such as
+    /// `OpenRouter`'s `cost`: a fact about the message, never its figure.
+    pub reported_cost: Option<serde_json::Number>,
 }
 
 /// A call inside one API response that another model made, such as an
@@ -121,11 +129,32 @@ pub fn read(format: UsageFormat, usage: &Value) -> Result<UsageRead, EntryError>
     }
     match format {
         UsageFormat::Anthropic => anthropic(usage),
+        UsageFormat::Openai if is_litellm(usage) => litellm(usage),
         UsageFormat::Openai => Ok(UsageRead {
             tokens: openai(usage)?,
+            reported_cost: reported_cost(usage),
             ..UsageRead::default()
         }),
+        UsageFormat::Litellm => litellm(usage),
     }
+}
+
+/// Whether an object sent as `OpenAI`'s is `LiteLLM`'s: the Chat
+/// Completions shape with Anthropic's cache fields, which `OpenAI` itself
+/// never sends.
+fn is_litellm(usage: &Value) -> bool {
+    at(usage, &["prompt_tokens"]).is_some()
+        && ["cache_creation_input_tokens", "cache_read_input_tokens"]
+            .iter()
+            .any(|name| at(usage, &[name]).is_some())
+}
+
+/// `OpenRouter`'s `cost`, when it is a number of 0 or more.
+fn reported_cost(usage: &Value) -> Option<serde_json::Number> {
+    at(usage, &["cost"])
+        .and_then(Value::as_number)
+        .filter(|number| number.as_f64().is_some_and(|cost| cost >= 0.0))
+        .cloned()
 }
 
 /// The value at `path`, or `None` when it is left out or `null`.
@@ -222,8 +251,8 @@ fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
     }
     let mut read = UsageRead {
         tokens: anthropic_counts(usage, "usage")?,
-        other_model_calls: Vec::new(),
         signals: anthropic_signals(usage),
+        ..UsageRead::default()
     };
     // The top-level counts cover the iterations of type "message" only.
     // Every other iteration, such as a compaction, is billed on top: by
@@ -255,6 +284,109 @@ fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
         }
     }
     Ok(read)
+}
+
+/// `LiteLLM`'s usage object: `prompt_tokens` holds every input token, the
+/// cache reads (`cached_tokens`, also `cache_read_input_tokens`) and the
+/// cache writes (`cache_creation_input_tokens`) included, so both are taken
+/// out of input. For an Anthropic model it also copies `server_tool_use`,
+/// `service_tier`, `inference_geo`, `speed` and `iterations`; its counts
+/// already hold every step but an advisor's.
+fn litellm(usage: &Value) -> Result<UsageRead, EntryError> {
+    let input = required(usage, &["prompt_tokens"])?;
+    let output = required(usage, &["completion_tokens"])?;
+    let cached = match count(usage, &["prompt_tokens_details", "cached_tokens"])? {
+        Some(cached) => cached,
+        None => count(usage, &["cache_read_input_tokens"])?.unwrap_or(0),
+    };
+    let written = match count(usage, &["cache_creation_input_tokens"])? {
+        Some(written) => written,
+        None => count(usage, &["prompt_tokens_details", "cache_creation_tokens"])?.unwrap_or(0),
+    };
+    let after_reads = uncached(
+        input,
+        "prompt_tokens",
+        cached,
+        "prompt_tokens_details.cached_tokens",
+    )?;
+    let fresh = uncached(
+        after_reads,
+        "prompt_tokens",
+        written,
+        "cache_creation_input_tokens",
+    )?;
+    let mut tokens = TokensInput {
+        input: Some(fresh),
+        output: Some(output),
+        cache_read: Some(cached),
+        ..TokensInput::default()
+    };
+    let by_length = ["prompt_tokens_details", "cache_creation_token_details"];
+    if written > 0 && at(usage, &by_length).is_some() {
+        let lengths = [
+            (
+                "ephemeral_5m_input_tokens",
+                TokenKind::CACHE_WRITE_5M.to_string(),
+            ),
+            ("ephemeral_30m_input_tokens", "cache_write_30m".to_owned()),
+            (
+                "ephemeral_1h_input_tokens",
+                TokenKind::CACHE_WRITE_1H.to_string(),
+            ),
+            ("ephemeral_12h_input_tokens", "cache_write_12h".to_owned()),
+        ];
+        let mut sum = 0_u64;
+        for (field, kind) in lengths {
+            if let Some(tokens_of) = count(
+                usage,
+                &[
+                    "prompt_tokens_details",
+                    "cache_creation_token_details",
+                    field,
+                ],
+            )? {
+                sum = sum.checked_add(tokens_of).ok_or_else(|| {
+                    EntryError("usage.prompt_tokens_details.cache_creation_token_details is too large to add up".to_owned())
+                })?;
+                tokens.other.insert(kind, tokens_of);
+            }
+        }
+        if sum != written {
+            return Err(EntryError(format!(
+                "usage.cache_creation_input_tokens is {written} but usage.prompt_tokens_details.cache_creation_token_details adds up to {sum}; LiteLLM sends them equal"
+            )));
+        }
+    } else if written > 0 {
+        tokens.cache_write = Some(written);
+    }
+    if let Some(searches) = count(usage, &["server_tool_use", "web_search_requests"])? {
+        tokens
+            .other
+            .insert(TokenKind::WEB_SEARCH.to_string(), searches);
+    }
+    let mut other_model_calls = Vec::new();
+    if let Some(iterations) = at(usage, &["iterations"]).and_then(Value::as_array) {
+        for (index, iteration) in iterations.iter().enumerate() {
+            let Some(model) = iteration.get("model").and_then(Value::as_str) else {
+                continue;
+            };
+            let kind = iteration
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            other_model_calls.push(OtherModelCall {
+                kind: kind.to_owned(),
+                model: Some(model.to_owned()),
+                tokens: anthropic_counts(iteration, &format!("usage.iterations[{index}]"))?,
+            });
+        }
+    }
+    Ok(UsageRead {
+        tokens,
+        other_model_calls,
+        signals: anthropic_signals(usage),
+        reported_cost: reported_cost(usage),
+    })
 }
 
 /// How Anthropic says the call is priced: fast mode (`speed: "fast"`) and
@@ -380,8 +512,20 @@ fn openai(usage: &Value) -> Result<TokensInput, EntryError> {
         ),
         _ => ("input_tokens", "output_tokens", "input_tokens_details"),
     };
-    let input = required(usage, &[input_field])?;
-    let output = required(usage, &[output_field])?;
+    // OpenRouter's multi-turn runs count the last turn in the native
+    // fields and the whole run in deferred_tools_details: the whole run is
+    // what was billed.
+    let run = at(usage, &["deferred_tools_details"]).is_some();
+    let input = if run {
+        required(usage, &["deferred_tools_details", input_field])?
+    } else {
+        required(usage, &[input_field])?
+    };
+    let output = if run {
+        required(usage, &["deferred_tools_details", output_field])?
+    } else {
+        required(usage, &[output_field])?
+    };
     let cached = count(usage, &[details, "cached_tokens"])?.unwrap_or(0);
     let written = count(usage, &[details, "cache_write_tokens"])?.unwrap_or(0);
     let cached_field = format!("{details}.cached_tokens");
@@ -730,7 +874,7 @@ mod tests {
             UsageFormat::parse("anthropic-messages")
                 .unwrap_err()
                 .0
-                .contains("must be \"anthropic\" or \"openai\"")
+                .contains("must be \"anthropic\", \"openai\" or \"litellm\"")
         );
         assert_eq!(UsageFormat::parse("openai").unwrap(), UsageFormat::Openai);
     }
@@ -869,5 +1013,138 @@ mod tests {
         )
         .unwrap_err();
         assert!(not_a_list.0.contains("must be a list"), "{not_a_list}");
+    }
+
+    /// `LiteLLM`'s object for a Claude call with prompt caching, as its
+    /// Anthropic transformation builds it.
+    fn litellm_usage() -> Value {
+        json!({
+            "prompt_tokens": 2100,
+            "completion_tokens": 300,
+            "total_tokens": 2400,
+            "prompt_tokens_details": {
+                "cached_tokens": 1800,
+                "cache_creation_tokens": 200,
+                "cache_creation_token_details": {
+                    "ephemeral_5m_input_tokens": 150, "ephemeral_1h_input_tokens": 50
+                },
+                "text_tokens": 100
+            },
+            "completion_tokens_details": {"reasoning_tokens": 40},
+            "cache_creation_input_tokens": 200,
+            "cache_read_input_tokens": 1800,
+            "server_tool_use": {"web_search_requests": 1},
+            "service_tier": "batch",
+            "inference_geo": "us"
+        })
+    }
+
+    #[test]
+    fn a_litellm_usage_object_is_read_in_either_format() {
+        let litellm = read(UsageFormat::Litellm, &litellm_usage()).unwrap();
+        assert_eq!(litellm.tokens.input, Some(100));
+        assert_eq!(litellm.tokens.cache_read, Some(1800));
+        assert_eq!(litellm.tokens.output, Some(300));
+        assert_eq!(litellm.tokens.cache_write, None);
+        assert_eq!(kind(&litellm.tokens, "cache_write_5m"), Some(150));
+        assert_eq!(kind(&litellm.tokens, "cache_write_1h"), Some(50));
+        assert_eq!(kind(&litellm.tokens, "web_search"), Some(1));
+        assert_eq!(
+            litellm.signals.get("service_tier").map(String::as_str),
+            Some("batch")
+        );
+        assert_eq!(
+            litellm.signals.get("cloud.region").map(String::as_str),
+            Some("us")
+        );
+        // Sent as OpenAI's, LiteLLM's object is recognised.
+        let openai = read(UsageFormat::Openai, &litellm_usage()).unwrap();
+        assert_eq!(openai, litellm);
+        assert_eq!(UsageFormat::parse("litellm").unwrap(), UsageFormat::Litellm);
+
+        // Only the top-level fields, as an older LiteLLM sends them.
+        let plain = tokens_read(
+            UsageFormat::Litellm,
+            &json!({"prompt_tokens": 1000, "completion_tokens": 10,
+                    "cache_creation_input_tokens": 300, "cache_read_input_tokens": 600}),
+        )
+        .unwrap();
+        assert_eq!(
+            (plain.input, plain.cache_read, plain.cache_write),
+            (Some(100), Some(600), Some(300))
+        );
+        let uneven = read(
+            UsageFormat::Litellm,
+            &json!({"prompt_tokens": 1000, "completion_tokens": 10,
+                    "cache_creation_input_tokens": 300,
+                    "prompt_tokens_details": {"cache_creation_token_details": {"ephemeral_5m_input_tokens": 1}}}),
+        )
+        .unwrap_err();
+        assert!(uneven.0.contains("adds up to 1"), "{uneven}");
+        let too_many = read(
+            UsageFormat::Litellm,
+            &json!({"prompt_tokens": 10, "completion_tokens": 1, "cache_read_input_tokens": 11}),
+        )
+        .unwrap_err();
+        assert!(
+            too_many.0.contains("is more than usage.prompt_tokens"),
+            "{too_many}"
+        );
+    }
+
+    #[test]
+    fn a_litellm_advisor_step_is_a_call_of_its_own_model() {
+        let got = read(
+            UsageFormat::Litellm,
+            &json!({"prompt_tokens": 500, "completion_tokens": 50, "iterations": [
+                {"type": "compaction", "input_tokens": 400, "output_tokens": 40},
+                {"type": "message", "input_tokens": 100, "output_tokens": 10},
+                {"type": "advisor_message", "model": "claude-opus-5-5",
+                 "input_tokens": 70, "output_tokens": 7}
+            ]}),
+        )
+        .unwrap();
+        // LiteLLM's counts already hold the compaction step.
+        assert_eq!(got.tokens.input, Some(500));
+        assert_eq!(got.other_model_calls.len(), 1);
+        assert_eq!(
+            got.other_model_calls.first().unwrap().tokens.input,
+            Some(70)
+        );
+    }
+
+    #[test]
+    fn openrouters_cost_is_kept_and_a_runs_totals_count() {
+        let got = read(
+            UsageFormat::Openai,
+            &json!({"prompt_tokens": 194, "completion_tokens": 2, "total_tokens": 196,
+                    "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 100},
+                    "cost": 0.000_95, "is_byok": false,
+                    "cost_details": {"upstream_inference_cost": null}}),
+        )
+        .unwrap();
+        assert_eq!(got.tokens.input, Some(94));
+        assert_eq!(got.tokens.cache_write, Some(100));
+        assert_eq!(got.reported_cost.unwrap().as_f64(), Some(0.000_95));
+        let negative = read(
+            UsageFormat::Openai,
+            &json!({"prompt_tokens": 1, "completion_tokens": 1, "cost": -1}),
+        )
+        .unwrap();
+        assert_eq!(negative.reported_cost, None);
+
+        // A multi-turn run: the native fields are the last turn only.
+        let run = tokens_read(
+            UsageFormat::Openai,
+            &json!({"prompt_tokens": 300, "completion_tokens": 20,
+                    "prompt_tokens_details": {"cached_tokens": 200},
+                    "deferred_tools_details": {"turns": 3, "prompt_tokens": 900,
+                        "completion_tokens": 70, "total_tokens": 970}}),
+        )
+        .unwrap();
+        assert_eq!(
+            (run.input, run.cache_read, run.output),
+            (Some(700), Some(200), Some(70))
+        );
     }
 }

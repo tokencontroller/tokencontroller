@@ -8060,7 +8060,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UsageFormat",
-                "description": "Whose usage object `usage` is: `anthropic` (Messages API) or\n`openai` (Responses or Chat Completions API). Required with `usage`."
+                "description": "Whose usage object `usage` is: `anthropic` (Messages API), `openai`\n(Responses or Chat Completions API, and `OpenRouter`) or `litellm`.\nRequired with `usage`."
               },
               {
                 "type": "null"
@@ -10049,7 +10049,8 @@
         "description": "Whose usage object `usage` is.",
         "enum": [
           "anthropic",
-          "openai"
+          "openai",
+          "litellm"
         ]
       }
     },
