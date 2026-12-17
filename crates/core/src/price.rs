@@ -9,7 +9,9 @@
 //! cannot price is "not priced yet". Neither is ever a silent zero. A kind
 //! with tokens and no price is listed and leaves the rest priced. A message
 //! that says which region it ran in is priced at that region's row where
-//! the table has one ([`regional_names`]).
+//! the table has one ([`regional_names`]); one that says which service
+//! tier served it, such as `batch`, only at that tier's rows
+//! ([`priced_names`]).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,13 +92,14 @@ impl PriceRow {
 }
 
 /// The model a message is priced as: who charges for it when the sender
-/// or the contract says, its name, and the region it ran in when the
-/// sender says.
+/// or the contract says, its name, and the region it ran in and the
+/// service tier that served it when the sender says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Priced<'a> {
     pub provider: Option<&'a str>,
     pub model: &'a str,
     pub region: Option<&'a str>,
+    pub tier: Option<&'a str>,
 }
 
 impl<'a> Priced<'a> {
@@ -107,6 +110,7 @@ impl<'a> Priced<'a> {
             provider,
             model,
             region: None,
+            tier: None,
         }
     }
 
@@ -114,6 +118,56 @@ impl<'a> Priced<'a> {
     #[must_use]
     pub const fn in_region(self, region: Option<&'a str>) -> Self {
         Self { region, ..self }
+    }
+
+    /// The same model served by a service tier.
+    #[must_use]
+    pub const fn in_tier(self, tier: Option<&'a str>) -> Self {
+        Self { tier, ..self }
+    }
+}
+
+/// Service tier names that mean the standard price: Anthropic's
+/// `standard`, `OpenAI`'s `default` and `auto`, and the like.
+pub const STANDARD_TIERS: [&str; 6] = [
+    "standard",
+    "standard_only",
+    "default",
+    "auto",
+    "on_demand",
+    "scale",
+];
+
+/// The tier a service tier name is priced as: `None` for a standard one,
+/// `fast` for `OpenAI`'s `priority` (its old name for Fast mode), else the
+/// name in small letters.
+#[must_use]
+pub fn tier_name(tier: Option<&str>) -> Option<String> {
+    let tier = tier?.trim().to_ascii_lowercase();
+    if tier.is_empty() || STANDARD_TIERS.contains(&tier.as_str()) {
+        None
+    } else if tier == "priority" {
+        Some("fast".to_owned())
+    } else {
+        Some(tier)
+    }
+}
+
+/// The names a model's rows go by in a region and a service tier, most
+/// specific first: the region's names ([`regional_names`]), each with the
+/// tier in front when the tier is not a standard one (`batch/us/<model>`,
+/// `batch/<model>`). A tier never falls back to the standard price: a
+/// message of a tier the table has no row for is not priced yet, never
+/// priced as standard.
+#[must_use]
+pub fn priced_names(model: &str, region: Option<&str>, tier: Option<&str>) -> Vec<String> {
+    let regional = regional_names(model, region);
+    match tier_name(tier) {
+        Some(tier) => regional
+            .into_iter()
+            .map(|name| format!("{tier}/{name}"))
+            .collect(),
+        None => regional,
     }
 }
 
@@ -424,7 +478,8 @@ impl PriceTable {
         self.cost_for(
             message.tokens.as_ref(),
             Priced::model(message.model.provider.as_deref(), &message.model.model)
-                .in_region(message.region()),
+                .in_region(message.region())
+                .in_tier(message.service_tier()),
             message.at,
             None,
             &Tags::new(),
@@ -476,7 +531,7 @@ impl PriceTable {
             return Ok(MessageCost::without(CostLabel::CountError));
         };
         let on = date_of(at);
-        let regional = regional_names(model.model, model.region);
+        let regional = priced_names(model.model, model.region, model.tier);
         let names: Vec<&str> = regional.iter().map(String::as_str).collect();
         let providers: Vec<&str> = match model.provider {
             Some(provider) if names.iter().any(|name| self.knows(provider, name, on)) => {
@@ -793,6 +848,126 @@ mod tests {
             in_region(Some("us-gov-east-1"), tokens).unwrap().amount,
             Some(usd("18.6"))
         );
+    }
+
+    #[test]
+    fn a_tier_puts_its_name_in_front_and_a_standard_tier_puts_none() {
+        assert_eq!(tier_name(None), None);
+        for standard in [
+            "",
+            " ",
+            "standard",
+            "Default",
+            "auto",
+            "standard_only",
+            "on_demand",
+            "scale",
+        ] {
+            assert_eq!(tier_name(Some(standard)), None, "{standard}");
+        }
+        assert_eq!(tier_name(Some(" Batch ")), Some("batch".to_owned()));
+        assert_eq!(tier_name(Some("priority")), Some("fast".to_owned()));
+        assert_eq!(tier_name(Some("ultrafast")), Some("ultrafast".to_owned()));
+        assert_eq!(priced_names(SONNET, None, None), vec![SONNET.to_owned()]);
+        assert_eq!(
+            priced_names(SONNET, None, Some("standard")),
+            vec![SONNET.to_owned()]
+        );
+        assert_eq!(
+            priced_names(SONNET, Some("us"), Some("batch")),
+            vec![
+                format!("batch/us/{SONNET}"),
+                format!("batch/regional/{SONNET}"),
+                format!("batch/{SONNET}")
+            ]
+        );
+        let priced = Priced::model(Some("anthropic"), SONNET);
+        assert_eq!(priced.tier, None);
+        assert_eq!(priced.in_tier(Some("batch")).tier, Some("batch"));
+        assert_eq!(priced.in_tier(Some("batch")).model, SONNET);
+    }
+
+    fn in_tier(
+        tier: Option<&str>,
+        region: Option<&str>,
+        tokens: TokenCounts,
+    ) -> Result<MessageCost, MoneyError> {
+        let mut sent = message(Some(tokens), MARCH);
+        if let Some(tier) = tier {
+            sent.signals.other.insert(
+                crate::message::SERVICE_TIER_SIGNAL.to_owned(),
+                serde_json::Value::from(tier),
+            );
+        }
+        if let Some(region) = region {
+            sent.signals
+                .resource
+                .insert(crate::message::REGION_SIGNAL.to_owned(), region.to_owned());
+        }
+        let mut table = table_with_regions();
+        for row in [
+            named(
+                &format!("batch/{SONNET}"),
+                TokenKind::INPUT,
+                "1.5",
+                PriceSource::Managed,
+            ),
+            named(
+                &format!("batch/{SONNET}"),
+                TokenKind::OUTPUT,
+                "7.5",
+                PriceSource::Managed,
+            ),
+            named(
+                &format!("batch/us/{SONNET}"),
+                TokenKind::INPUT,
+                "1.65",
+                PriceSource::Managed,
+            ),
+        ] {
+            table.insert(row).unwrap();
+        }
+        table.cost(&sent)
+    }
+
+    #[test]
+    fn a_tier_is_priced_at_its_own_rows_and_never_at_the_standard_ones() {
+        let tokens = input(1_000_000).with(TokenKind::OUTPUT, 1_000_000);
+        assert_eq!(
+            in_tier(None, None, tokens.clone()).unwrap().amount,
+            Some(usd("18"))
+        );
+        assert_eq!(
+            in_tier(Some("standard"), None, tokens.clone())
+                .unwrap()
+                .amount,
+            Some(usd("18"))
+        );
+        assert_eq!(
+            in_tier(Some("batch"), None, tokens.clone()).unwrap().amount,
+            Some(usd("9"))
+        );
+        // The tier's row for the region wins; output takes the tier's own.
+        assert_eq!(
+            in_tier(Some("batch"), Some("us"), tokens.clone())
+                .unwrap()
+                .amount,
+            Some(usd("9.15"))
+        );
+        // A tier the table has no row for is not priced yet, never the
+        // standard price.
+        let flex = in_tier(Some("flex"), None, tokens.clone()).unwrap();
+        assert_eq!(flex.label, CostLabel::NotPricedYet);
+        assert_eq!(flex.amount, None);
+        // A kind the tier has no row for is listed, the rest priced.
+        let cached = in_tier(
+            Some("batch"),
+            None,
+            tokens.with(TokenKind::CACHE_READ, 1_000_000),
+        )
+        .unwrap();
+        assert_eq!(cached.amount, Some(usd("9")));
+        assert!(cached.unpriced_kinds.contains(&TokenKind::CACHE_READ));
     }
 
     #[test]

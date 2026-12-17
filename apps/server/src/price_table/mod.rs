@@ -765,9 +765,16 @@ mod tests {
             .as_deref(),
             Some("3.6")
         );
-        // Names with anything else in front are still left out.
+        // Names with anything else in front are still left out. A service
+        // tier may stand in front of the region (ADR 0034).
+        let tiers = ["batch", "flex", "fast", "ultrafast"];
         for row in &rows {
-            let Some((region, rest)) = row.model.split_once('/') else {
+            let name = row
+                .model
+                .split_once('/')
+                .filter(|(tier, _)| tiers.contains(tier))
+                .map_or(row.model.as_str(), |(_, rest)| rest);
+            let Some((region, rest)) = name.split_once('/') else {
                 continue;
             };
             assert!(!rest.contains('/'), "{}", row.model);

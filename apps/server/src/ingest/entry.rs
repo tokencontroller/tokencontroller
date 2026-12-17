@@ -465,6 +465,12 @@ impl NewTokenEntry {
         optional_label("response_id", self.response_id.as_ref())?;
         let read = self.read_tokens()?;
         self.tokens = Some(read.tokens);
+        for (name, value) in read.signals {
+            self.signals
+                .other
+                .entry(name)
+                .or_insert(serde_json::Value::String(value));
+        }
         optional_label("agent_name", self.agent_name.as_ref())?;
         label("model", &self.model)?;
         optional_label("feature", self.feature.as_ref())?;
@@ -530,7 +536,7 @@ impl NewTokenEntry {
             )),
             (Some(tokens), None, None) => Ok(super::usage::UsageRead {
                 tokens: tokens.clone(),
-                other_model_calls: Vec::new(),
+                ..super::usage::UsageRead::default()
             }),
             (Some(_) | None, None, Some(_)) => Err(EntryError(
                 "usage_format goes with usage: send the provider's usage object as usage".to_owned(),

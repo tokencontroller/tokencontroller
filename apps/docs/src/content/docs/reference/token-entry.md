@@ -69,7 +69,7 @@ Each split has its own `tags` and a `fraction`; the fractions add up to 1. A spl
 
 ## Usage objects {#usage}
 
-A `usage` object is read into token kinds as each provider documents its fields. Any other field, such as `service_tier`, `inference_geo`, `speed` or `total_tokens`, or one a provider adds later, is kept in the received record and does not count; it never gets the entry refused. A count that is missing or `null` is 0, except the two every response carries: input and output.
+A `usage` object is read into token kinds as each provider documents its fields. Anthropic's `service_tier: "batch"` and `speed: "fast"` become the signal `service_tier`, and `inference_geo` other than `global` the signal `cloud.region`, unless the entry sends that signal itself; they choose the [prices](/reference/pricing-tables#tiers). Any other field, such as `total_tokens`, or one a provider adds later, is kept in the received record and does not count; it never gets the entry refused. A count that is missing or `null` is 0, except the two every response carries: input and output.
 
 | `usage_format` | Field | Token kind |
 | --- | --- | --- |
