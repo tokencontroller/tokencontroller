@@ -85,7 +85,7 @@ Every answer carries an `x-request-id` header; quote it when you write to suppor
 
 **Dates** are `YYYY-MM-DD` in UTC, both ends of a range included. Moments are RFC 3339, such as `2026-03-18T09:00:00Z`.
 
-**Money** is a decimal string, such as `"580.00"`, never a float. Cost is in US dollars unless a report converts it; a price per million tokens is written in full, such as `"0.3"`. Fractions are decimal strings that add up to 1, such as `"0.6"`. Counts are integers.
+**Money** is a decimal string, such as `"580.00"`, never a float. Cost is in US dollars unless a report converts it; a price per million tokens is written in full, such as `"0.3"`. Report amounts are rounded to the cent; the token entries answer's `cost` and a report's `amount_exact` and `total_exact` carry every digit, such as `"0.0051"`, so they add up. Fractions are decimal strings that add up to 1, such as `"0.6"`. Counts are integers.
 
 **Tags** are a JSON object of tag name to key, such as `{"feature": "KD-1", "client": "acme"}`. One value per tag name.
 
