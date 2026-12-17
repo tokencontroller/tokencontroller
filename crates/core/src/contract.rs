@@ -8,9 +8,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 use crate::money::Money;
 use crate::split::SplitTarget;
-use crate::tags::TagValue;
+use crate::tags::{TagName, TagValue};
 
 /// How a provider charges under a contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -47,6 +49,35 @@ pub struct ContractTerms {
     /// The fee per calendar month of a flat contract, when known.
     #[serde(default)]
     pub fee: Option<Money>,
+    /// Fixed shares of a flat contract's fee, set by hand. Without them the
+    /// fee is spread by each tag set's share of the month's usage
+    /// (ADR 0033).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee_shares: Option<FeeShares>,
+}
+
+/// Fixed shares of a flat contract's fee over the values of one tag name,
+/// such as client `acme` 60 and `globex` 40. The percents add up to 100;
+/// the fee is divided in proportion to them, so parts always add up to the
+/// fee.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeeShares {
+    /// The tag name the shares are on, such as `client`.
+    pub by: TagName,
+    /// Each value's percent of the fee.
+    pub percents: BTreeMap<TagValue, u8>,
+}
+
+impl FeeShares {
+    /// Whether the percents add up to exactly 100.
+    #[must_use]
+    pub fn add_up(&self) -> bool {
+        self.percents
+            .values()
+            .map(|percent| u32::from(*percent))
+            .sum::<u32>()
+            == 100
+    }
 }
 
 impl ContractTerms {
@@ -57,6 +88,7 @@ impl ContractTerms {
             provider: provider.to_owned(),
             kind: ContractKind::Metered,
             fee: None,
+            fee_shares: None,
         }
     }
 }
@@ -142,6 +174,7 @@ mod tests {
             provider: "anthropic".to_owned(),
             kind: ContractKind::Flat,
             fee: Some(Money::parse("150", Currency::USD).unwrap()),
+            fee_shares: None,
         };
         let again: ContractTerms =
             serde_json::from_str(&serde_json::to_string(&flat).unwrap()).unwrap();
@@ -153,6 +186,36 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&assignment).unwrap(),
             r#"{"target":{"session":"s1"},"contract":"claude-team"}"#
+        );
+    }
+
+    #[test]
+    fn fixed_fee_shares_add_up_to_a_hundred() {
+        let shares = |percents: &[(&str, u8)]| FeeShares {
+            by: TagName::client(),
+            percents: percents
+                .iter()
+                .map(|(key, percent)| (TagValue::new(key).unwrap(), *percent))
+                .collect(),
+        };
+        assert!(shares(&[("acme", 60), ("globex", 40)]).add_up());
+        assert!(shares(&[("acme", 100)]).add_up());
+        assert!(!shares(&[("acme", 60), ("globex", 39)]).add_up());
+        assert!(!shares(&[("acme", 60), ("globex", 41)]).add_up());
+        assert!(!shares(&[]).add_up());
+        let terms = ContractTerms {
+            fee_shares: Some(shares(&[("acme", 25), ("globex", 75)])),
+            ..ContractTerms::metered("openai")
+        };
+        let text = serde_json::to_string(&terms).unwrap();
+        assert!(
+            text.contains(r#""fee_shares":{"by":"client","percents":{"acme":25,"globex":75}}"#)
+        );
+        assert_eq!(serde_json::from_str::<ContractTerms>(&text).unwrap(), terms);
+        assert!(
+            !serde_json::to_string(&ContractTerms::metered("openai"))
+                .unwrap()
+                .contains("fee_shares")
         );
     }
 }

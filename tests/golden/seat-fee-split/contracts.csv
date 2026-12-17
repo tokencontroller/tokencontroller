@@ -1,0 +1,5 @@
+id,recorded_at,key,provider,kind,fee,fee_shares
+c1,2026-01-01T00:00:00Z,anthropic-api,anthropic,metered,,
+c2,2026-01-01T00:00:00Z,claude-team,anthropic,flat,150,
+c3,2026-01-01T00:00:00Z,chatgpt-business,openai,flat,120,
+c4,2026-04-03T00:00:00Z,chatgpt-business,openai,flat,120,client acme=25;globex=75

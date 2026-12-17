@@ -30,6 +30,7 @@ import {
   costOf,
   days,
   dec,
+  feeParts,
   filterKey,
   fullTags,
   labelOf,
@@ -292,7 +293,20 @@ function runBackContract(db: Db, rule: Pick<Rule, "signal" | "pattern" | "key" |
 }
 
 function contractView(c: Db["contracts"][number]) {
-  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee) };
+  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), fee_shares: c.fee_shares ?? null };
+}
+
+/** Seat fees per row of a cost report and their total (core: fees_by_tag), or no rows when the grouping holds none. */
+function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
+  const parts = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter) && canSee(db, me, p.tags));
+  const total = parts.reduce((sum, p) => sum + p.nanos, 0);
+  if (by && ["label", "agent_harness", "agent_name", "model", "day"].includes(by)) return { rows: null, total };
+  const rows = new Map<string | null, number>();
+  for (const p of parts) {
+    const key = by ? (p.tags[by] ?? null) : null;
+    rows.set(key, (rows.get(key) ?? 0) + p.nanos);
+  }
+  return { rows, total };
 }
 
 /** On a plan, metered and no contract: the cost report's parts by contract kind. */
@@ -307,7 +321,7 @@ function contractParts(db: Db, ls: ReturnType<typeof lines>, total: number, shar
 }
 
 /** A value of `contract`: its terms are required the first time, kept after. */
-function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null } | null }) {
+function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number> } | null } | null }) {
   const key = body.key.trim();
   if (!key || /\s/.test(key)) return error(400, "bad_request", "Give the contract a key without spaces, such as anthropic-api.");
   const earlier = db.contracts.find((c) => c.key === key);
@@ -317,16 +331,27 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
   if (terms?.kind === "metered" && terms.fee) return error(400, "bad_request", "contract: only a flat contract has a fee");
   if (terms?.fee && !/^\d+(\.\d+)?$/.test(terms.fee)) return error(400, "bad_request", "contract: the fee is a decimal number, such as 200.00");
   if (terms && !terms.provider.trim()) return error(400, "bad_request", "contract: give its provider");
+  const shares = terms?.fee_shares ?? null;
+  if (shares) {
+    if (terms?.kind !== "flat") return error(400, "bad_request", "only a flat contract's fee has shares");
+    for (const [key, percent] of Object.entries(shares.percents)) {
+      if (!db.tagValues.some((t) => t.name === shares.by && t.key === key) && !db.attributeValues.some((a) => a.name === shares.by && a.key === key)) return error(400, "bad_request", `${shares.by}: ${key} is not a value on record; add it first`);
+      if (!percent) return error(400, "bad_request", `${shares.by}: ${key} has no share; leave it out`);
+    }
+    if (Object.values(shares.percents).reduce((sum, p) => sum + p, 0) !== 100) return error(400, "bad_request", "fixed shares of a fee add up to 100");
+  }
   const contract = {
     key,
     title: body.title?.trim() || earlier?.title || null,
     provider: terms?.provider.trim() ?? earlier?.provider ?? "",
     kind: (terms?.kind ?? earlier?.kind ?? "metered") as "metered" | "flat",
     fee: terms ? (terms.fee ? parseDec(terms.fee) : null) : (earlier?.fee ?? null),
+    fee_shares: terms ? shares : (earlier?.fee_shares ?? null),
   };
   db.contracts = [...db.contracts.filter((c) => c.key !== key), contract];
   const value = { id: nextId(db, "val"), name: "contract", key, title: contract.title, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() };
-  return HttpResponse.json({ ...valueView(value), contract: { provider: contract.provider, kind: contract.kind, fee: contract.fee === null ? null : dec(contract.fee) } }, { status: 201 });
+  const view = contractView(contract);
+  return HttpResponse.json({ ...valueView(value), contract: { provider: view.provider, kind: view.kind, fee: view.fee, fee_shares: view.fee_shares } }, { status: 201 });
 }
 
 function estimateView(db: Db, e: MockEstimate) {
@@ -1111,10 +1136,15 @@ export const handlers = [
     const q = reportSetup(url);
     const ls = visibleLines(db, me, q.filter, w, q.approved);
     const total = costOf(ls);
-    const rows = [...groups(ls, q.by).entries()].map(([key, group]) => {
+    const fees = seatFees(db, me, q.filter, w, q.by);
+    const grouped = groups(ls, q.by);
+    for (const key of fees.rows?.keys() ?? []) if (!grouped.has(key)) grouped.set(key, []);
+    const rows = [...grouped.entries()].map(([key, group]) => {
       const amount = costOf(group);
       const share = total ? (amount / total).toFixed(6) : "0";
-      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size };
+      const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
+      const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
+      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1131,6 +1161,7 @@ export const handlers = [
       not_priced_yet: notPricedYet(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => l.message)),
       unpriced_kinds: [...new Set(ls.flatMap((l) => l.unpricedKinds))].sort(),
       ...contractParts(db, ls, total, q.share),
+      seat_fees: dec(fees.total),
     };
     return HttpResponse.json(report);
   })),

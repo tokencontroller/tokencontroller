@@ -44,6 +44,11 @@
 //!    Labels direct, project overhead and organization overhead:
 //!    [`State::by_label`].
 //!
+//! Beside `C(F, w)` and never in it, a flat contract's fee is spread over
+//! the tag sets of the usage in its bill's range by their cost, or by the
+//! contract's fixed shares: [`State::fee_shares`], [`State::fees_by_tag`].
+//! The parts of a fee add up to the fee.
+//!
 //! Tier 2, management control, reads tier 1 through `C(F, w)` only:
 //!
 //! 6. `Ĉ(w) = f(description, H)`: `f` is any estimator; `H` is
@@ -70,6 +75,7 @@ pub mod contract;
 pub mod estimate;
 pub mod event;
 pub mod extension;
+pub mod fees;
 pub mod message;
 pub mod money;
 pub mod pattern;
@@ -86,10 +92,11 @@ pub mod values;
 pub use access::{Capability, Grant, Role, can};
 pub use activity::Activity;
 pub use bill::{Bill, Reconciliation};
-pub use contract::{ContractAssignment, ContractBy, ContractKind, ContractTerms};
+pub use contract::{ContractAssignment, ContractBy, ContractKind, ContractTerms, FeeShares};
 pub use estimate::{Accept, BASIS_POINTS, Band, Distribution, DistributionError, Estimate};
 pub use event::{DateRange, Event, EventId, EventIdError, RangeError, Record};
 pub use extension::{Extension, NoExtension};
+pub use fees::{FeeShare, FeeSplitBy};
 pub use message::{
     BUILT_ID_PREFIX, IdError, Message, MessageId, ModelRef, REGION_SIGNAL, SessionFacts, SessionId,
     Signals,

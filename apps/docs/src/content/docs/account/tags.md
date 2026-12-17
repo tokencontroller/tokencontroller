@@ -24,7 +24,7 @@ Every tag value is a record, never a bare string: `shop` under `project` exists 
 | `project` | A body of work. | Usually a `client`, and may name a `contract`. |
 | `feature` | Any unit of work: a ticket, a story, an epic, a task, a bug are all features. Synced from Jira or created by hand. | Its `project`. |
 | `client` | Who the work is for. | None. |
-| `contract` | One thing a provider charges you under, such as an API account or a seat plan: its provider, metered or flat, and the fee when flat. A message has at most one; a bill has exactly one. | None. |
+| `contract` | One thing a provider charges you under, such as an API account or a seat plan: its provider, metered or flat, the fee when flat, and how that fee goes to [clients](/account/bills#seat-fees). A message has at most one; a bill has exactly one. | None. |
 
 You rarely create a contract by hand: connecting or uploading a bill creates its contract, and a shipped sign-in rule creates one the first time it matches. How a message gets its contract is on [Bills](/account/bills#reconciliation) and the [data model](/reference/data-model#contract) page.
 
