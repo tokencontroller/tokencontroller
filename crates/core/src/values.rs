@@ -197,6 +197,15 @@ impl Values {
                 closed.insert(name.clone(), key.clone());
             }
         }
+        self.close_tags(&closed)
+    }
+
+    /// A tag set closed under the defaults of its tag values and attribute
+    /// values, with no person: what a fixed share of a fee carries, such as
+    /// `client: acme` with whatever that value brings.
+    #[must_use]
+    pub fn close_tags(&self, tags: &Tags) -> Tags {
+        let mut closed = tags.clone();
         let bound = self.tags.len().saturating_add(self.attributes.len());
         for _ in 0..=bound {
             let mut brought = Tags::new();

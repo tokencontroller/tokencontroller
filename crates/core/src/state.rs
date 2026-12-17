@@ -473,6 +473,7 @@ impl State {
                     provider: bill.value.provider.clone(),
                     kind: bill.value.contract_kind.unwrap_or(ContractKind::Metered),
                     fee: None,
+                    fee_shares: None,
                 });
             bill.value.contract = Some(key);
         }
@@ -3227,6 +3228,7 @@ mod tests {
                 provider: "anthropic".to_owned(),
                 kind: ContractKind::Flat,
                 fee: None,
+                fee_shares: None,
             }),
         };
         let mut with_rule = events;
@@ -3296,6 +3298,7 @@ mod tests {
                 provider: "anthropic".to_owned(),
                 kind: ContractKind::Flat,
                 fee: Some(usd("150")),
+                fee_shares: None,
             }),
         };
         let mut project = team.clone();

@@ -1,0 +1,621 @@
+//! Fee shares: a flat contract's fee spread over the work it paid for
+//! (ADR 0033).
+//!
+//! A seat plan's fee is paid whatever the seats were used for. Each bill of
+//! a flat contract with a known fee is spread over the tag sets of the
+//! organization's usage in the bill's range, in proportion to what each
+//! tag set's messages cost at the price table. A report by client then
+//! shows each client's share of the fee beside its cost, and so does a
+//! report by project, person or any other name, from the same parts. A
+//! contract may instead set fixed shares by hand on one tag name. A month
+//! with no usage leaves the fee in one part with no tags but the contract.
+//! The parts of one fee always add up to the fee.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use time::Date;
+
+use crate::bill::Bill;
+use crate::contract::{ContractKind, ContractTerms};
+use crate::event::{DateRange, EventId};
+use crate::money::{Money, MoneyError};
+use crate::state::State;
+use crate::tags::{Filter, TagName, TagValue, Tags};
+
+/// How a fee share was worked out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeeSplitBy {
+    /// In proportion to the cost of the usage in the bill's range.
+    Usage,
+    /// By the contract's fixed shares.
+    Fixed,
+    /// Not spread: no usage in the bill's range to spread it over.
+    Unsplit,
+}
+
+impl FeeSplitBy {
+    /// The way as reports write it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Usage => "usage",
+            Self::Fixed => "fixed",
+            Self::Unsplit => "unsplit",
+        }
+    }
+}
+
+/// One part of a flat contract's fee on one tag set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeeShare {
+    /// The bill whose fee this is a part of.
+    pub bill: EventId,
+    /// The flat contract.
+    pub contract: TagValue,
+    /// The first day of the bill's range: a report counts the part when
+    /// its range holds this day.
+    pub on: Date,
+    /// The tags of the part, with `contract` the flat contract: those of
+    /// the usage it was spread over, the fixed share's value closed under
+    /// its defaults, or only the contract when unsplit.
+    pub tags: Tags,
+    pub amount: Money,
+    pub by: FeeSplitBy,
+}
+
+/// The fee of a flat contract's bill, when known: the bill's own, else the
+/// contract's when the bill is for one whole month. `None` for a bill of a
+/// metered contract.
+fn fee_of(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Money> {
+    let kind = terms
+        .map(|terms| terms.kind)
+        .or(bill.contract_kind)
+        .unwrap_or(ContractKind::Metered);
+    if kind != ContractKind::Flat {
+        return None;
+    }
+    bill.fee.or_else(|| {
+        terms
+            .and_then(|terms| terms.fee)
+            .filter(|_| bill.is_full_month())
+    })
+}
+
+/// Divides `fee` over weighted tag sets, dropping the parts that come to
+/// nothing. `None` when no weight is above zero.
+fn spread(
+    fee: Money,
+    weighted: Vec<(Tags, u64)>,
+) -> Result<Option<Vec<(Tags, Money)>>, MoneyError> {
+    let weights: Vec<u64> = weighted.iter().map(|(_, weight)| *weight).collect();
+    let parts = match fee.allocate(&weights) {
+        Ok(parts) => parts,
+        Err(MoneyError::NoWeights) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(Some(
+        weighted
+            .into_iter()
+            .zip(parts)
+            .filter(|(_, part)| !part.is_zero())
+            .map(|((tags, _), part)| (tags, part))
+            .collect(),
+    ))
+}
+
+impl State {
+    /// Every flat contract's fee spread over tag sets, one part per tag
+    /// set, for every bill of a flat contract whose fee is known and in the
+    /// currency of the prices. The parts of one bill add up to its fee.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn fee_shares(&self) -> Result<Vec<FeeShare>, MoneyError> {
+        let mut shares = Vec::new();
+        for bill in self.bills() {
+            let contract = self.contract_of_bill(&bill.value);
+            let terms = self.contracts().get(&contract);
+            let Some(fee) = fee_of(&bill.value, terms) else {
+                continue;
+            };
+            if fee.currency() != self.currency() {
+                continue;
+            }
+            let fixed = match terms.and_then(|terms| terms.fee_shares.as_ref()) {
+                Some(fixed) => spread(
+                    fee,
+                    self.fixed_weights(&contract, &fixed.by, &fixed.percents),
+                )?
+                .map(|parts| (parts, FeeSplitBy::Fixed)),
+                None => None,
+            };
+            let parts = match fixed {
+                Some(parts) => Some(parts),
+                None => spread(fee, self.usage_weights(&contract, bill.value.range)?)?
+                    .map(|parts| (parts, FeeSplitBy::Usage)),
+            };
+            let (parts, by) = parts.unwrap_or_else(|| {
+                let mut tags = Tags::new();
+                tags.insert(TagName::contract(), contract.clone());
+                (vec![(tags, fee)], FeeSplitBy::Unsplit)
+            });
+            shares.extend(parts.into_iter().map(|(tags, amount)| FeeShare {
+                bill: bill.id.clone(),
+                contract: contract.clone(),
+                on: bill.value.range.from,
+                tags,
+                amount,
+                by,
+            }));
+        }
+        Ok(shares)
+    }
+
+    /// The tag sets of the usage in a range, with `contract` set to the
+    /// flat contract, weighted by what their messages cost.
+    fn usage_weights(
+        &self,
+        contract: &TagValue,
+        range: DateRange,
+    ) -> Result<Vec<(Tags, u64)>, MoneyError> {
+        let mut weights: BTreeMap<Tags, u64> = BTreeMap::new();
+        for line in self
+            .lines()
+            .iter()
+            .filter(|line| range.contains_moment(line.at))
+        {
+            let Ok(weight) = u64::try_from(line.amount.nanos()) else {
+                continue;
+            };
+            let mut tags = line.tags.clone();
+            tags.insert(TagName::contract(), contract.clone());
+            let sum = weights.entry(tags).or_insert(0);
+            *sum = sum.checked_add(weight).ok_or(MoneyError::Overflow)?;
+        }
+        Ok(weights.into_iter().collect())
+    }
+
+    /// The fixed shares' values closed under their defaults, with the
+    /// contract, weighted by their percents.
+    fn fixed_weights(
+        &self,
+        contract: &TagValue,
+        by: &TagName,
+        percents: &BTreeMap<TagValue, u8>,
+    ) -> Vec<(Tags, u64)> {
+        percents
+            .iter()
+            .map(|(value, percent)| {
+                let mut tags = Tags::new();
+                tags.insert(by.clone(), value.clone());
+                let mut closed = self.values().close_tags(&tags);
+                closed.insert(TagName::contract(), contract.clone());
+                (closed, u64::from(*percent))
+            })
+            .collect()
+    }
+
+    /// The fee shares a filter and a window select: `F ⊆ tags` and the
+    /// bill's first day in `w`.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn fees(&self, filter: &Filter, window: DateRange) -> Result<Vec<FeeShare>, MoneyError> {
+        Ok(self
+            .fee_shares()?
+            .into_iter()
+            .filter(|share| filter.matches(&share.tags) && window.contains(share.on))
+            .collect())
+    }
+
+    /// The fee shares of a filter and window partitioned by the values of
+    /// one tag name. The `None` line holds the parts without the tag, such
+    /// as a fee of a month with no usage: "not on a client".
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn fees_by_tag(
+        &self,
+        filter: &Filter,
+        window: DateRange,
+        by: &TagName,
+    ) -> Result<Vec<(Option<TagValue>, Money)>, MoneyError> {
+        let mut groups: BTreeMap<Option<TagValue>, Money> = BTreeMap::new();
+        for share in self.fees(filter, window)? {
+            let group = groups
+                .entry(share.tags.get(by).cloned())
+                .or_insert_with(|| Money::zero(self.currency()));
+            *group = group.checked_add(share.amount)?;
+        }
+        Ok(groups.into_iter().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::FeeShares;
+    use crate::event::{Event, Record};
+    use crate::message::{Message, MessageId, ModelRef, SessionFacts, SessionId, Signals};
+    use crate::money::Currency;
+    use crate::price::{PriceRow, PriceSource};
+    use crate::tokens::{TokenCounts, TokenKind};
+    use crate::values::TagValueRecord;
+    use time::OffsetDateTime;
+    use time::macros::{date, datetime};
+
+    const JANUARY: OffsetDateTime = datetime!(2026-01-01 00:00 UTC);
+    const MAY: OffsetDateTime = datetime!(2026-05-01 00:00 UTC);
+
+    fn usd(text: &str) -> Money {
+        Money::parse(text, Currency::USD).unwrap()
+    }
+
+    fn key(text: &str) -> TagValue {
+        TagValue::new(text).unwrap()
+    }
+
+    fn tags(pairs: &[&str]) -> Tags {
+        Tags::parse(pairs.iter().copied()).unwrap()
+    }
+
+    fn march() -> DateRange {
+        DateRange::new(date!(2026 - 03 - 01), date!(2026 - 03 - 31)).unwrap()
+    }
+
+    fn value(name: &str, key_text: &str, defaults: &[&str], terms: Option<ContractTerms>) -> Event {
+        Event::new(
+            &format!("v-{name}-{key_text}"),
+            JANUARY,
+            Record::TagValue(TagValueRecord {
+                name: TagName::new(name).unwrap(),
+                key: key(key_text),
+                title: None,
+                description: None,
+                source_id: None,
+                source_status: None,
+                defaults: tags(defaults),
+                contract: terms,
+            }),
+        )
+        .unwrap()
+    }
+
+    fn flat(fee: Option<&str>, fee_shares: Option<FeeShares>) -> ContractTerms {
+        ContractTerms {
+            provider: "anthropic".to_owned(),
+            kind: ContractKind::Flat,
+            fee: fee.map(usd),
+            fee_shares,
+        }
+    }
+
+    fn message(id: &str, person: &str, at: OffsetDateTime, millions: u64, sent: &[&str]) -> Event {
+        Event::new(
+            id,
+            at,
+            Record::Message(Box::new(Message {
+                session_id: SessionId::new(id).unwrap(),
+                message_id: MessageId::new("1").unwrap(),
+                person: key(person),
+                model: ModelRef::new("anthropic", "claude-sonnet-4-5"),
+                tokens: Some(
+                    TokenCounts::new().with(TokenKind::INPUT, millions.saturating_mul(1_000_000)),
+                ),
+                at,
+                agent_harness: "claude-code".to_owned(),
+                agent_name: None,
+                reported_cost: None,
+                tags: tags(sent),
+                signals: Signals::default(),
+                session: SessionFacts::default(),
+                received: None,
+            })),
+        )
+        .unwrap()
+    }
+
+    fn bill(id: &str, contract: &str, range: DateRange, fee: Option<&str>) -> Event {
+        Event::new(
+            id,
+            JANUARY,
+            Record::Bill(Bill {
+                provider: "anthropic".to_owned(),
+                contract: Some(key(contract)),
+                contract_kind: None,
+                range,
+                amount: usd("150"),
+                fee: fee.map(usd),
+                extra_usage: None,
+            }),
+        )
+        .unwrap()
+    }
+
+    /// Prices at 10 a million; acme's project shop and globex's project
+    /// portal; Mara 3 million on shop (30), Tom 1 million on portal (10)
+    /// and 1 million on nothing (10), all in March.
+    fn world(team: Option<ContractTerms>) -> Vec<Event> {
+        vec![
+            Event::new(
+                "p1",
+                JANUARY,
+                Record::PriceRow(PriceRow {
+                    provider: "anthropic".to_owned(),
+                    model: "claude-sonnet-4-5".to_owned(),
+                    kind: TokenKind::INPUT,
+                    per_million: usd("10"),
+                    valid_from: date!(2026 - 01 - 01),
+                    source: PriceSource::Managed,
+                    contract: None,
+                    attribute: None,
+                }),
+            )
+            .unwrap(),
+            value("client", "acme", &[], None),
+            value("client", "globex", &[], None),
+            value("project", "shop", &["client=acme"], None),
+            value("project", "portal", &["client=globex"], None),
+            value(
+                "contract",
+                "api",
+                &[],
+                Some(ContractTerms::metered("anthropic")),
+            ),
+            value("contract", "team", &[], team),
+            message(
+                "m1",
+                "mara",
+                datetime!(2026-03-02 10:00 UTC),
+                3,
+                &["project=shop", "contract=api"],
+            ),
+            message(
+                "m2",
+                "tom",
+                datetime!(2026-03-31 23:00 UTC),
+                1,
+                &["project=portal", "contract=team"],
+            ),
+            message(
+                "m3",
+                "tom",
+                datetime!(2026-03-10 10:00 UTC),
+                1,
+                &["contract=api"],
+            ),
+            // April usage stays out of March's spread.
+            message(
+                "m4",
+                "tom",
+                datetime!(2026-04-01 00:00 UTC),
+                7,
+                &["project=portal", "contract=api"],
+            ),
+        ]
+    }
+
+    fn fold(events: &[Event]) -> State {
+        State::fold(events, MAY, Currency::USD).unwrap()
+    }
+
+    /// The fee shares by one name, with `-` for the parts without it.
+    fn by(state: &State, name: &str, window: DateRange) -> Vec<(String, Money)> {
+        state
+            .fees_by_tag(&Filter(Tags::new()), window, &TagName::new(name).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|(key, amount)| (key.map_or_else(|| "-".to_owned(), String::from), amount))
+            .collect()
+    }
+
+    fn some(text: &str) -> String {
+        text.to_owned()
+    }
+
+    #[test]
+    fn a_fee_follows_the_months_usage() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(
+            by(&state, "client", march()),
+            vec![
+                (some("-"), usd("20")),
+                (some("acme"), usd("60")),
+                (some("globex"), usd("20"))
+            ]
+        );
+        assert_eq!(
+            by(&state, "person", march()),
+            vec![(some("mara"), usd("60")), (some("tom"), usd("40"))]
+        );
+        assert_eq!(
+            by(&state, "contract", march()),
+            vec![(some("team"), usd("100"))]
+        );
+        let shares = state
+            .fees(&Filter(tags(&["client=acme"])), march())
+            .unwrap();
+        assert_eq!(shares.len(), 1);
+        let acme = shares.first().unwrap();
+        assert_eq!(acme.by, FeeSplitBy::Usage);
+        assert_eq!(acme.on, date!(2026 - 03 - 01));
+        assert_eq!(acme.bill.as_str(), "b1");
+        assert_eq!(acme.contract, key("team"));
+        assert_eq!(acme.tags.get(&TagName::project()), Some(&key("shop")));
+        // A window that does not hold the bill's first day has no fee.
+        let april = DateRange::new(date!(2026 - 04 - 01), date!(2026 - 04 - 30)).unwrap();
+        assert!(by(&state, "client", april).is_empty());
+        let late_march = DateRange::new(date!(2026 - 03 - 02), date!(2026 - 03 - 31)).unwrap();
+        assert!(by(&state, "client", late_march).is_empty());
+        let first_day = DateRange::day(date!(2026 - 03 - 01));
+        assert_eq!(by(&state, "client", first_day).len(), 3);
+    }
+
+    #[test]
+    fn the_bills_own_fee_wins_and_a_part_month_needs_one() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(bill("b1", "team", march(), Some("50")));
+        let state = fold(&events);
+        let total = Money::sum(
+            by(&state, "client", march())
+                .into_iter()
+                .map(|(_, amount)| amount),
+            Currency::USD,
+        )
+        .unwrap();
+        assert_eq!(total, usd("50"));
+
+        let half = DateRange::new(date!(2026 - 03 - 01), date!(2026 - 03 - 15)).unwrap();
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(bill("b1", "team", half, None));
+        assert!(fold(&events).fee_shares().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fixed_shares_win_over_usage() {
+        let fixed = FeeShares {
+            by: TagName::client(),
+            percents: [(key("acme"), 25), (key("globex"), 75)]
+                .into_iter()
+                .collect(),
+        };
+        let mut events = world(Some(flat(Some("120"), Some(fixed))));
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(
+            by(&state, "client", march()),
+            vec![(some("acme"), usd("30")), (some("globex"), usd("90"))]
+        );
+        assert!(
+            state
+                .fee_shares()
+                .unwrap()
+                .iter()
+                .all(|share| share.by == FeeSplitBy::Fixed)
+        );
+        // Fixed shares are on clients, not people.
+        assert_eq!(by(&state, "person", march()), vec![(some("-"), usd("120"))]);
+
+        // Shares of nothing fall back to usage.
+        let none = FeeShares {
+            by: TagName::client(),
+            percents: [(key("acme"), 0)].into_iter().collect(),
+        };
+        let mut events = world(Some(flat(Some("120"), Some(none))));
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(
+            by(&state, "client", march()),
+            vec![
+                (some("-"), usd("24")),
+                (some("acme"), usd("72")),
+                (some("globex"), usd("24"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_month_without_usage_leaves_the_fee_unsplit() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        let february = DateRange::new(date!(2026 - 02 - 01), date!(2026 - 02 - 28)).unwrap();
+        events.push(bill("b1", "team", february, None));
+        let state = fold(&events);
+        let shares = state.fee_shares().unwrap();
+        assert_eq!(shares.len(), 1);
+        let only = shares.first().unwrap();
+        assert_eq!(only.by, FeeSplitBy::Unsplit);
+        assert_eq!(only.tags, tags(&["contract=team"]));
+        assert_eq!(only.amount, usd("100"));
+        assert_eq!(
+            by(&state, "client", february),
+            vec![(some("-"), usd("100"))]
+        );
+    }
+
+    #[test]
+    fn metered_bills_zero_fees_and_other_currencies_spread_nothing() {
+        let mut events = world(Some(flat(Some("0"), None)));
+        events.push(bill("b1", "team", march(), None));
+        events.push(bill("b2", "api", march(), Some("40")));
+        assert!(fold(&events).fee_shares().unwrap().is_empty());
+
+        let mut events = world(Some(flat(None, None)));
+        events.push(bill("b1", "team", march(), None));
+        assert!(fold(&events).fee_shares().unwrap().is_empty());
+
+        let mut events = world(Some(flat(None, None)));
+        events.push(
+            Event::new(
+                "b3",
+                JANUARY,
+                Record::Bill(Bill {
+                    provider: "anthropic".to_owned(),
+                    contract: Some(key("team")),
+                    contract_kind: None,
+                    range: march(),
+                    amount: Money::parse("90", Currency::EUR).unwrap(),
+                    fee: Some(Money::parse("90", Currency::EUR).unwrap()),
+                    extra_usage: None,
+                }),
+            )
+            .unwrap(),
+        );
+        assert!(fold(&events).fee_shares().unwrap().is_empty());
+
+        // A bill that creates its flat contract spreads its own fee.
+        let mut events = world(None);
+        events.retain(|event| event.id.as_str() != "v-contract-team");
+        events.push(
+            Event::new(
+                "b4",
+                JANUARY,
+                Record::Bill(Bill {
+                    provider: "anthropic".to_owned(),
+                    contract: Some(key("seats")),
+                    contract_kind: Some(ContractKind::Flat),
+                    range: march(),
+                    amount: usd("10"),
+                    fee: Some(usd("10")),
+                    extra_usage: None,
+                }),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            by(&fold(&events), "contract", march()),
+            vec![(some("seats"), usd("10"))]
+        );
+    }
+
+    #[test]
+    fn parts_always_add_up_to_the_fee() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(message(
+            "m5",
+            "mara",
+            datetime!(2026-03-03 10:00 UTC),
+            1,
+            &["project=shop"],
+        ));
+        events.push(bill("b1", "team", march(), Some("0.000000007")));
+        events.push(bill("b2", "team", march(), Some("0.000000001")));
+        let state = fold(&events);
+        let parts = state.fee_shares().unwrap();
+        let total = Money::sum(parts.iter().map(|share| share.amount), Currency::USD).unwrap();
+        assert_eq!(total, usd("0.000000008"));
+        // Weights 40, 10 and 10: 7 nanos go 5, 1, 1, and 1 nano to one
+        // part only; parts of nothing are left out.
+        assert_eq!(parts.len(), 4);
+        assert!(parts.iter().all(|share| !share.amount.is_zero()));
+        assert_eq!(FeeSplitBy::Usage.as_str(), "usage");
+        assert_eq!(FeeSplitBy::Fixed.as_str(), "fixed");
+        assert_eq!(FeeSplitBy::Unsplit.as_str(), "unsplit");
+    }
+}

@@ -5772,6 +5772,17 @@
             "description": "The fee per calendar month of a flat contract, in US dollars, when\nknown.",
             "example": "200.00"
           },
+          "fee_shares": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FeeSharesView",
+                "description": "Fixed shares of a flat contract's fee, set by hand. `null`: the fee\nfollows each value's share of the month's usage."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "type": "string",
             "description": "`metered` (paid per token) or `flat` (a fee, such as a seat plan).",
@@ -5830,7 +5841,8 @@
           "unpriced_kinds",
           "on_a_plan",
           "metered",
-          "no_contract"
+          "no_contract",
+          "seat_fees"
         ],
         "properties": {
           "as_of": {
@@ -5901,6 +5913,11 @@
               "$ref": "#/components/schemas/CostRow"
             }
           },
+          "seat_fees": {
+            "type": "string",
+            "description": "The fees of flat contracts, such as seat plans, whose bill starts in\nthe range, spread over the filter by each value's share of the\nusage or by the contract's fixed shares (ADR 0033). Beside the\ntotal, never in it.",
+            "example": "270.00"
+          },
           "to": {
             "type": "string",
             "format": "date"
@@ -5945,6 +5962,14 @@
           "messages": {
             "type": "integer",
             "minimum": 0
+          },
+          "seat_fees": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The row's share of seat fees: the part of flat contracts' fees\nspread to this value, beside its cost and never in it. `null` when\nthe grouping cannot hold fees, such as model or day.",
+            "example": "90.00"
           },
           "share": {
             "type": "string",
@@ -6439,6 +6464,33 @@
           }
         ],
         "description": "Facts about the session. All optional. A fact with no field of its own\nis kept as a signal."
+      },
+      "FeeSharesView": {
+        "type": "object",
+        "description": "Fixed shares of a flat contract's fee: a percent for each value of one\ntag or attribute name, adding up to 100.",
+        "required": [
+          "by",
+          "percents"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "The tag or attribute name, such as `client`.",
+            "example": "client"
+          },
+          "percents": {
+            "type": "object",
+            "description": "Each value's percent of the fee, such as `{\"acme\": 60, \"globex\": 40}`.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
       },
       "ForecastReport": {
         "type": "object",
@@ -7200,6 +7252,17 @@
               {
                 "$ref": "#/components/schemas/Amount",
                 "description": "The fee per calendar month of a flat contract, in US dollars."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fee_shares": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FeeSharesView",
+                "description": "Fixed shares of a flat contract's fee. Left out, the fee follows\neach value's share of the month's usage."
               },
               {
                 "type": "null"
