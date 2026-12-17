@@ -2988,3 +2988,55 @@ async fn last_seen_moves_at_most_once_a_minute_and_never_waits(pool: PgPool) {
     assert_eq!(me.status, StatusCode::OK, "{}", me.text);
     holder.rollback().await.unwrap();
 }
+
+// Docs: People, invite a person. An organization that collects telemetry
+// for everyone invites with nothing to install.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_organization_sends_telemetry_once_it_has_an_org_token_or_telemetry(pool: PgPool) {
+    let app = app(&pool);
+    let (organization_id, session) = organization(&pool, "Larch", "priya@larch.example")
+        .await
+        .unwrap();
+    let sends = || tokencontroller_server::organizations::sends_telemetry(&pool, organization_id);
+    assert!(!sends().await.unwrap());
+    let token = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Auth::Cookie(&session),
+        Some(json!({"kind": "organization", "name": "every agent"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(token.status, StatusCode::CREATED, "{}", token.text);
+    assert!(sends().await.unwrap());
+    let id = token.json["id"].as_str().unwrap().to_owned();
+    let revoked = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/api-tokens/{id}"),
+        Auth::Cookie(&session),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(revoked.status.is_success(), "{}", revoked.text);
+    assert!(!sends().await.unwrap());
+    // Usage from a service token is not telemetry; an OTLP export is.
+    for (id, endpoint, expected) in [
+        ("rcv_a", "token-entries", false),
+        ("rcv_b", "otlp-traces", true),
+    ] {
+        sqlx::query(
+            "INSERT INTO received_records (id, organization_id, endpoint, content_type, body, bytes, delete_after)
+             VALUES ($1, $2, $3, 'application/json', '\\x7b7d', 2, now() + interval '400 days')",
+        )
+        .bind(id)
+        .bind(organization_id)
+        .bind(endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(sends().await.unwrap(), expected, "{endpoint}");
+    }
+}
