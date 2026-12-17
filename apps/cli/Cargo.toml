@@ -26,6 +26,12 @@ ureq = { version = "3", features = ["json"] }
 
 [dev-dependencies]
 tempfile = "3"
+# The real service, for the quick start run against it (tests/real_service.rs).
+tokencontroller-server = { path = "../server" }
+axum.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

@@ -17,10 +17,10 @@ import { formatDateTime } from "@/lib/format";
 import { refreshAll, useMe, usePersonName } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 
-const tokenKinds: { kind: ApiTokenKind; label: string; orgManager?: boolean }[] = [
-  { kind: "service", label: "Service token: CI and automation report as you" },
-  { kind: "read", label: "Read token: reads what you may view" },
-  { kind: "organization", label: "Organization token", orgManager: true },
+const tokenKinds: { kind: ApiTokenKind; label: string; hint: string; orgManager?: boolean }[] = [
+  { kind: "service", label: "Service token: CI and automation report as you", hint: "Starts with tc_svc_. Token entries sent with it are yours." },
+  { kind: "read", label: "Read token: reads what you may view", hint: "Starts with tc_read_. For reports and scripts that only read." },
+  { kind: "organization", label: "Organization token: telemetry from every agent", hint: "Starts with tc_org_. Agents push telemetry with it, for example from Claude Code's managed settings. Each message lands on the member the agent names, or on no person.", orgManager: true },
 ];
 
 // Docs: Organizations; Roles (the person of a message). The organization's
@@ -148,7 +148,7 @@ function ApiTokens() {
             create.mutate();
           }}
         >
-          <Field label="Access">
+          <Field label="Access" hint={tokenKinds.find((k) => k.kind === kind)?.hint}>
             <Select value={kind} onChange={(e) => setKind(e.target.value as ApiTokenKind)}>
               {tokenKinds.filter((k) => !k.orgManager || hasRole(me.person, "org_manager")).map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
             </Select>

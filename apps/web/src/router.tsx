@@ -11,6 +11,7 @@ import { AttributesPage } from "@/routes/attributes";
 import { BillsPage } from "@/routes/bills";
 import { CutoffPage } from "@/routes/cutoff";
 import { GrantsPage } from "@/routes/grants";
+import { PeoplePage } from "@/routes/people";
 import { OverviewPage } from "@/routes/overview";
 import { PlansPage } from "@/routes/plans";
 import { PriceTablePage } from "@/routes/price-table";
@@ -129,6 +130,7 @@ const routeTree = rootRoute.addChildren([
     page("/plans", PlansPage, "people_manager"),
     page("/tags", TagsPage, "people_manager"),
     page("/attributes", AttributesPage, "people_manager"),
+    page("/people", PeoplePage, "people_manager"),
     page("/grants", GrantsPage, "people_manager"),
     page("/rules", RulesPage),
     page("/bills", BillsPage, "org_manager"),

@@ -138,7 +138,7 @@ pub fn run(app: &mut App<'_>, input: &mut dyn Read) -> Result<()> {
     app.read_sessions()?;
 
     let state = app.fold()?;
-    let all = crate::log::sessions(&state, &app.store.sessions()?)?;
+    let all = app.sessions_of(&state)?;
     let views: Vec<&crate::log::SessionView> = sessions
         .iter()
         .filter_map(|(harness, session_id)| {

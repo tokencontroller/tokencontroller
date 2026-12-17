@@ -204,6 +204,10 @@ _Avoid_: Unknown model
 **On a plan**:
 The mark on cost under a flat contract. Reports show a subtotal per kind of contract, so cost paid per token and cost covered by a fee are never mixed up.
 
+**Seat plan fees**:
+A flat contract's fee for a bill's range, divided over the work of that range by each tag value's share of its agent cost, or by fixed shares set on the contract. Reports show it beside the cost, never in it; a range with no agent use leaves it on no client.
+_Also known as_: Cost allocation, overhead allocation (cost accounting)
+
 **Covered by the plan**:
 For a flat contract over a full month with a known fee: the cost of its messages minus extra usage. What the plan was worth that month.
 _Also known as_: Variance (cost accounting)

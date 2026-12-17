@@ -995,6 +995,19 @@ fn member_cases(b: &Bravo) -> Vec<Case> {
             ],
         ),
         case(
+            "POST",
+            "/api/v1/members/import",
+            vec![
+                post("/api/v1/members/import")
+                    .json(json!({"csv": "email,name\nbruno@bravo.example,Taken over\n", "preview": true}))
+                    .expect(OK)
+                    .check("/rows/0/outcome", json!("error")),
+                post("/api/v1/members/import")
+                    .json(json!({"csv": "email,name\nbruno@bravo.example,Taken over\n", "send_invites": false}))
+                    .expect(BAD_REQUEST),
+            ],
+        ),
+        case(
             "PATCH",
             "/api/v1/members/{id}",
             vec![
@@ -2431,7 +2444,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 102, "{documented:?}");
+    assert_eq!(documented.len(), 103, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

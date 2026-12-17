@@ -12,7 +12,8 @@ import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
 import { parseAmount, sum, toDecimal } from "@/lib/money";
-import { refreshAll } from "@/lib/queries";
+import { refreshAll, useTags } from "@/lib/queries";
+import { Segmented } from "@/components/ui/tabs";
 import { today } from "@/lib/today";
 import { currencies } from "./sign-in";
 import { UploadCsvDialog } from "./bills-upload";
@@ -85,8 +86,17 @@ function feeOf(c: Contract, bills: Bill[]): ReactNode {
   return latest ? <Amount value={latest.fee} currency={latest.currency} /> : <span className="text-muted">not known</span>;
 }
 
+/** How a seat plan's fee is divided over clients: by their use, or by fixed shares. */
+function feeSplitText(c: Contract): ReactNode {
+  if (c.kind !== "flat") return null;
+  const shares = c.fee_shares;
+  if (!shares) return <span className="text-muted">by use</span>;
+  return Object.entries(shares.percents).map(([key, percent]) => `${key} ${String(percent)} %`).join(", ");
+}
+
 /** Every contract of the organization: from its bills, its values of `contract` and its rules. */
 function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefined; bills: Bill[]; error: Error | null }) {
+  const [editing, setEditing] = useState<Contract | null>(null);
   return (
     <Section title="Contracts" flush hint="Each bill and each message is under one contract. A new contract comes with a bill, a value of contract under Tags, or a rule.">
       {error ? <div className="px-5 pb-5"><ErrorBox error={error} /></div> : null}
@@ -104,10 +114,83 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
             { key: "provider", header: "Provider", cell: (c) => c.provider },
             { key: "kind", header: "Kind", cell: (c) => <KindBadge kind={c.kind} fee={false} /> },
             { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
+            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c) },
+            { key: "edit", header: "", align: "right", cell: (c) => (c.kind === "flat" ? <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>Change</Button> : null) },
           ]}
         />
       )}
+      {editing ? <FeeSplitDialog key={editing.key} contract={editing} onClose={() => setEditing(null)} /> : null}
     </Section>
+  );
+}
+
+// Docs: Bills, "Seat plans and clients". A seat plan's fee goes to each
+// client by its share of the month's use, unless the contract sets fixed
+// shares that add up to 100.
+function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose: () => void }) {
+  const tags = useTags();
+  const [mode, setMode] = useState<"use" | "fixed">(c.fee_shares ? "fixed" : "use");
+  const [by, setBy] = useState(c.fee_shares?.by ?? "client");
+  const [percents, setPercents] = useState<Record<string, string>>(Object.fromEntries(Object.entries(c.fee_shares?.percents ?? {}).map(([k, p]) => [k, String(p)])));
+  const values = tags.data?.find((n) => n.name === by)?.values ?? [];
+  const chosen = Object.entries(percents).filter(([key, p]) => p.trim() !== "" && Number(p) !== 0 && values.some((v) => v.key === key));
+  const total = chosen.reduce((sum, [, p]) => sum + Number(p), 0);
+  const save = useMutation({
+    mutationFn: () =>
+      api.addTagValue("contract", {
+        key: c.key,
+        ...(c.title ? { title: c.title } : {}),
+        contract: {
+          provider: c.provider,
+          kind: c.kind,
+          ...(c.fee ? { fee: c.fee } : {}),
+          ...(mode === "fixed" ? { fee_shares: { by, percents: Object.fromEntries(chosen.map(([key, p]) => [key, Number(p)])) } } : {}),
+        },
+      }),
+    onSuccess: async () => {
+      await refreshAll();
+      notify("Fee split saved", c.title ?? c.key);
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={`Fee of ${c.title ?? c.key}`} description="How each month's fee goes to clients in reports.">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <Segmented label="Divide the fee" value={mode} onValueChange={setMode} options={[{ value: "use", label: "By each one's use" }, { value: "fixed", label: "Fixed shares" }]} />
+        {mode === "fixed" ? (
+          <>
+            <Field label="Shares of">
+              <Select value={by} onChange={(e) => { setBy(e.target.value); setPercents({}); }}>
+                {(tags.data ?? []).filter((n) => n.name !== "contract").map((n) => <option key={n.name} value={n.name}>{n.name}</option>)}
+              </Select>
+            </Field>
+            {values.length ? (
+              <div className="flex flex-col gap-2">
+                {values.map((v) => (
+                  <label key={v.key} className="grid grid-cols-[1fr_6rem] items-center gap-3 text-body">
+                    <span>{v.title ?? v.key}</span>
+                    <Input aria-label={`Percent for ${v.key}`} inputMode="numeric" value={percents[v.key] ?? ""} placeholder="0" onChange={(e) => setPercents({ ...percents, [v.key]: e.target.value.replace(/[^0-9]/g, "") })} />
+                  </label>
+                ))}
+                <div className={`flex justify-between text-small ${total === 100 ? "text-muted" : "text-exception"}`}>
+                  <span>Total</span>
+                  <span className="num">{total} %</span>
+                </div>
+              </div>
+            ) : (
+              <Empty title={`No values of ${by} yet.`} />
+            )}
+          </>
+        ) : (
+          <p className="text-small text-muted">Each month, each client gets the part of the fee that matches its part of the agents' cost.</p>
+        )}
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={save.isPending || (mode === "fixed" && total !== 100)}>Save</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

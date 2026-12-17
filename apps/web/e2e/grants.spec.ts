@@ -31,17 +31,3 @@ test("an org manager makes someone a people manager on a team", async ({ page })
   const row = page.getByRole("table", { name: "People and roles" }).locator("tr").filter({ hasText: "Tom Lindqvist" });
   await expect(row.getByText("team: web").filter({ visible: true })).toBeVisible();
 });
-
-// Docs: Telemetry push, who a message belongs to. An org manager adds the
-// address a person's agent reports, such as a claude.ai login.
-test("an org manager adds another id a person's agent reports", async ({ page }) => {
-  await signIn(page, "nadia");
-  await openFromMenu(page, "Grants and roles");
-  await page.getByRole("button", { name: "Other ids of Tom Lindqvist" }).filter({ visible: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Other ids" });
-  await dialog.getByLabel("Emails and account ids").fill("Tom.Home@Example.com");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Other ids saved")).toBeVisible();
-  const row = page.getByRole("table", { name: "People and roles" }).locator("tr").filter({ hasText: "Tom Lindqvist" });
-  await expect(row.getByText("tom.home@example.com").filter({ visible: true })).toBeVisible();
-});

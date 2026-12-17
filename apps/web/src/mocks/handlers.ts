@@ -7,6 +7,7 @@ import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 
 import { addedMocks } from "@/additions/mocks";
 import type {
   CostReport,
+  ImportRow,
   PriceConnection,
   DeviationReport,
   ForecastReport,
@@ -30,6 +31,7 @@ import {
   costOf,
   days,
   dec,
+  feeParts,
   filterKey,
   fullTags,
   labelOf,
@@ -292,7 +294,20 @@ function runBackContract(db: Db, rule: Pick<Rule, "signal" | "pattern" | "key" |
 }
 
 function contractView(c: Db["contracts"][number]) {
-  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee) };
+  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), fee_shares: c.fee_shares ?? null };
+}
+
+/** Seat fees per row of a cost report and their total (core: fees_by_tag), or no rows when the grouping holds none. */
+function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
+  const parts = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter) && canSee(db, me, p.tags));
+  const total = parts.reduce((sum, p) => sum + p.nanos, 0);
+  if (by && ["label", "agent_harness", "agent_name", "model", "day"].includes(by)) return { rows: null, total };
+  const rows = new Map<string | null, number>();
+  for (const p of parts) {
+    const key = by ? (p.tags[by] ?? null) : null;
+    rows.set(key, (rows.get(key) ?? 0) + p.nanos);
+  }
+  return { rows, total };
 }
 
 /** On a plan, metered and no contract: the cost report's parts by contract kind. */
@@ -307,7 +322,7 @@ function contractParts(db: Db, ls: ReturnType<typeof lines>, total: number, shar
 }
 
 /** A value of `contract`: its terms are required the first time, kept after. */
-function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null } | null }) {
+function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number> } | null } | null }) {
   const key = body.key.trim();
   if (!key || /\s/.test(key)) return error(400, "bad_request", "Give the contract a key without spaces, such as anthropic-api.");
   const earlier = db.contracts.find((c) => c.key === key);
@@ -317,16 +332,27 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
   if (terms?.kind === "metered" && terms.fee) return error(400, "bad_request", "contract: only a flat contract has a fee");
   if (terms?.fee && !/^\d+(\.\d+)?$/.test(terms.fee)) return error(400, "bad_request", "contract: the fee is a decimal number, such as 200.00");
   if (terms && !terms.provider.trim()) return error(400, "bad_request", "contract: give its provider");
+  const shares = terms?.fee_shares ?? null;
+  if (shares) {
+    if (terms?.kind !== "flat") return error(400, "bad_request", "only a flat contract's fee has shares");
+    for (const [key, percent] of Object.entries(shares.percents)) {
+      if (!db.tagValues.some((t) => t.name === shares.by && t.key === key) && !db.attributeValues.some((a) => a.name === shares.by && a.key === key)) return error(400, "bad_request", `${shares.by}: ${key} is not a value on record; add it first`);
+      if (!percent) return error(400, "bad_request", `${shares.by}: ${key} has no share; leave it out`);
+    }
+    if (Object.values(shares.percents).reduce((sum, p) => sum + p, 0) !== 100) return error(400, "bad_request", "fixed shares of a fee add up to 100");
+  }
   const contract = {
     key,
     title: body.title?.trim() || earlier?.title || null,
     provider: terms?.provider.trim() ?? earlier?.provider ?? "",
     kind: (terms?.kind ?? earlier?.kind ?? "metered") as "metered" | "flat",
     fee: terms ? (terms.fee ? parseDec(terms.fee) : null) : (earlier?.fee ?? null),
+    fee_shares: terms ? shares : (earlier?.fee_shares ?? null),
   };
   db.contracts = [...db.contracts.filter((c) => c.key !== key), contract];
   const value = { id: nextId(db, "val"), name: "contract", key, title: contract.title, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() };
-  return HttpResponse.json({ ...valueView(value), contract: { provider: contract.provider, kind: contract.kind, fee: contract.fee === null ? null : dec(contract.fee) } }, { status: 201 });
+  const view = contractView(contract);
+  return HttpResponse.json({ ...valueView(value), contract: { provider: view.provider, kind: view.kind, fee: view.fee, fee_shares: view.fee_shares } }, { status: 201 });
 }
 
 function estimateView(db: Db, e: MockEstimate) {
@@ -582,6 +608,68 @@ export const handlers = [
       return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}` }, { status: 201 });
     }, "people_manager"),
   ),
+  // Mirrors POST /members/import: a header row with email and any of name,
+  // role, other_ids and attribute names; nothing is written while a row has
+  // an error.
+  http.post(`${API}/members/import`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { csv: string; preview?: boolean };
+    const lines = body.csv.replace(/^\uFEFF/, "").split(/\r?\n/);
+    const separator = (lines[0] ?? "").split(";").length > (lines[0] ?? "").split(",").length ? ";" : ",";
+    const headers = (lines[0] ?? "").split(separator).map((h) => h.trim().toLowerCase());
+    if (!headers.includes("email")) return error(400, "bad_request", "The file needs an email column, such as: email,name,team");
+    const columns = headers.filter((h) => h && !["email", "name", "role", "other_ids", "other ids"].includes(h));
+    const unknown = columns.find((c) => !db.attributeNames.some((n) => n.name === c));
+    if (unknown) return error(400, "bad_request", `The column "${unknown}" is no attribute name of the organization. Add it under Attributes, or leave the column out.`);
+    const newValues = new Set<string>();
+    const seen = new Set<string>();
+    const rows = lines.slice(1).map((line, i) => ({ line: i + 2, cells: Object.fromEntries(headers.map((h, j) => [h, (line.split(separator)[j] ?? "").trim()])) })).filter((r) => Object.values(r.cells).some((v) => v)).map(({ line, cells }) => {
+      const email = (cells.email ?? "").toLowerCase();
+      const found = db.people.find((p) => p.email === email && p.status !== "removed");
+      const attributes = Object.fromEntries(columns.filter((c) => cells[c]).map((c) => [c, cells[c] ?? ""]));
+      for (const [name, key] of Object.entries(attributes)) if (!db.attributeValues.some((v) => v.name === name && v.key === key)) newValues.add(`${name}: ${key}`);
+      const otherIds = [...new Set([...(found?.other_ids ?? []), ...(cells.other_ids ?? cells["other ids"] ?? "").split(/[\s,;]+/).map((id) => id.toLowerCase()).filter((id) => id && id !== email)])].sort();
+      const role = (cells.role ?? "").toLowerCase().replace(/[_-]/g, " ");
+      let problem: string | null = null;
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) problem = email ? `"${email}" is no email address.` : "The email is missing.";
+      else if (seen.has(email)) problem = `${email} is in the file twice.`;
+      else if (role && role !== "agent manager" && role !== "org manager") problem = role === "people manager" ? "A people manager needs filters: import them as agent manager, then change the role under Grants and roles." : `"${role}" is no role: agent manager or org manager.`;
+      const taken = otherIds.find((id) => db.people.some((p) => p.email !== email && (p.email === id || p.other_ids.includes(id))));
+      if (!problem && taken) problem = `${taken} already names another member.`;
+      seen.add(email);
+      const name = cells.name || found?.name || "";
+      const changes = found ? found.name !== name || found.other_ids.join() !== otherIds.join() || Object.entries(attributes).some(([n, k]) => found.attributes[n] !== k) : true;
+      return {
+        line,
+        email,
+        name,
+        role: found?.role ?? (role === "org manager" ? "org_manager" : "agent_manager"),
+        attributes,
+        other_ids: otherIds,
+        outcome: problem ? "error" : !found ? "invite" : changes ? "update" : "unchanged",
+        error: problem,
+      } satisfies ImportRow;
+    });
+    if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
+    const answer = { rows, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, new_values: [...newValues].sort(), imported: false };
+    if (body.preview) return HttpResponse.json(answer);
+    const first = rows.find((r) => r.error);
+    if (first) return error(400, "bad_request", `Line ${String(first.line)}: ${first.error ?? ""} Nothing was imported; fix the file and try again.`);
+    for (const v of newValues) {
+      const [name = "", key = ""] = v.split(": ");
+      db.attributeValues.push({ id: nextId(db, "val"), name, key, title: null, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() });
+    }
+    for (const r of rows) {
+      const found = db.people.find((p) => p.email === r.email && p.status !== "removed");
+      if (found) {
+        Object.assign(found, { name: r.name, other_ids: r.other_ids, attributes: { ...found.attributes, ...r.attributes } });
+      } else {
+        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), joined_at: null };
+        db.people.push(person);
+        db.invites.push({ code: `${db.organization.slug}-${String(db.nextId++).slice(-4)}`, person: person.id });
+      }
+    }
+    return HttpResponse.json({ ...answer, imported: true });
+  }, "org_manager")),
   http.patch(
     `${API}/members/:id`,
     member(async ({ db, params, request }) => {
@@ -1124,10 +1212,15 @@ export const handlers = [
     const q = reportSetup(url);
     const ls = visibleLines(db, me, q.filter, w, q.approved);
     const total = costOf(ls);
-    const rows = [...groups(ls, q.by).entries()].map(([key, group]) => {
+    const fees = seatFees(db, me, q.filter, w, q.by);
+    const grouped = groups(ls, q.by);
+    for (const key of fees.rows?.keys() ?? []) if (!grouped.has(key)) grouped.set(key, []);
+    const rows = [...grouped.entries()].map(([key, group]) => {
       const amount = costOf(group);
       const share = total ? (amount / total).toFixed(6) : "0";
-      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size };
+      const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
+      const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
+      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1144,6 +1237,7 @@ export const handlers = [
       not_priced_yet: notPricedYet(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => l.message)),
       unpriced_kinds: [...new Set(ls.flatMap((l) => l.unpricedKinds))].sort(),
       ...contractParts(db, ls, total, q.share),
+      seat_fees: dec(fees.total),
     };
     return HttpResponse.json(report);
   })),
