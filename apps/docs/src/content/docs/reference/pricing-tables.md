@@ -39,7 +39,7 @@ The provider is the contract's provider when the message has a contract, else th
 
 ## Regions {#regions}
 
-Clouds charge more in some regions than in others: a Vertex regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global endpoint, and so does an Azure Data Zone deployment in the EU or the US. A message says where it ran with the signal `cloud.region`: a [telemetry resource attribute](/collect/telemetry#regions) or a [token entry signal](/reference/token-entry). Without it, a message is priced at the model's own row, the global price.
+Clouds charge more in some regions than in others: a regional or multi-region endpoint of Google Cloud's Agent Platform (formerly Vertex AI), such as `europe-west1` or `eu`, costs 10 percent more than the global endpoint, and so does an Azure Data Zone deployment in the EU or the US. A message says where it ran with the signal `cloud.region`: a [telemetry resource attribute](/collect/telemetry#regions) or a [token entry signal](/reference/token-entry). Without it, a message is priced at the model's own row, the global price.
 
 For a message in region _r_, each token kind takes the first of these that has a row, under the rules [above](#which):
 
@@ -80,7 +80,7 @@ LiteLLM's regional multipliers give rows of their own, every token price times t
 
 | LiteLLM field | Rows |
 | --- | --- |
-| `regional_endpoint_uplift_multiplier` on a Vertex model | `regional/model` on `gcp_vertex` |
+| `regional_endpoint_uplift_multiplier` on an Agent Platform model | `regional/model` on `gcp_vertex` |
 | `regional_processing_uplift_multiplier_eu`, `_us` on an OpenAI model | `eu/model` and `us/model` on `openai`, for data residency |
 | `provider_specific_entry.us` on an Anthropic model | `us/model` on `anthropic`, for US-only inference |
 

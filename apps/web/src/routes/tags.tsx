@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import type { TagValue, TagSource } from "@/api/contract";
+import type { Contract, TagValue, TagSource } from "@/api/contract";
 import { api } from "@/api/endpoints";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ import { hasRole } from "@/lib/roles";
 export function TagsPage(): ReactNode {
   const me = useMe();
   const tags = useTags();
+  const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
   const orgManager = hasRole(me.person, "org_manager");
   const [adding, setAdding] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -46,7 +48,7 @@ export function TagsPage(): ReactNode {
           title={name.name}
           flush
           badge={name.built_in ? <Badge>built in</Badge> : null}
-          hint={name.name === "feature" ? "A feature brings its project; a project brings its client." : undefined}
+          hint={name.name === "feature" ? "A feature brings its project; a project brings its client." : name.name === "contract" ? <>Bills and rules bring contracts too. Their terms are on <Link to="/bills" className="underline">Bills</Link>.</> : undefined}
           actions={
             <>
               <Button size="sm" onClick={() => setAdding(name.name)} aria-label={`Add a ${name.name} value`}>Add a value</Button>
@@ -57,14 +59,14 @@ export function TagsPage(): ReactNode {
           <DataTable
             caption={`Values of ${name.name}`}
             stack
-            rows={name.values}
+            rows={name.name === "contract" ? withContracts(name.values, contracts.data) : name.values}
             rowKey={(v) => v.id}
             empty="No values yet."
             columns={[
               { key: "key", header: "Key", className: "sm:w-40", cell: (v) => <span className="font-mono text-small">{v.key}</span>, csv: (v) => v.key },
               { key: "title", header: "Title", cell: (v) => <span className="inline-flex max-w-sm flex-col items-end text-right sm:items-start sm:text-left"><span>{v.title ?? ""}</span>{v.description ? <span className="text-caption text-muted">{v.description}</span> : null}</span>, csv: (v) => v.title ?? "" },
               { key: "defaults", header: "Default tags", className: "sm:w-56", cell: (v) => (Object.keys(v.defaults).length ? <TagRow tags={v.defaults} /> : null) },
-              { key: "source", header: "Source", wide: true, className: "sm:w-48", cell: (v) => (v.source_id ? <span className="flex items-center gap-1.5"><span className="font-mono text-caption">{v.source_id}</span>{v.source_status ? <Badge>{v.source_status}</Badge> : null}</span> : null) },
+              { key: "source", header: "Source", wide: true, className: "sm:w-48", cell: (v) => (v.source_id ? <span className="flex items-center gap-1.5"><span className="font-mono text-caption">{v.source_id}</span>{v.source_status ? <Badge>{v.source_status}</Badge> : null}</span> : v.id.startsWith(FROM_BILLS) ? <span className="text-caption text-muted">from a bill or rule</span> : null) },
             ]}
           />
         </Section>
@@ -83,6 +85,18 @@ export function TagsPage(): ReactNode {
       </Dialog>
     </>
   );
+}
+
+const FROM_BILLS = "contract:";
+
+// A contract that a bill or a rule brought has no value record of its
+// own, but it is a value of contract all the same: list it beside them.
+function withContracts(values: TagValue[], contracts: Contract[] | undefined): TagValue[] {
+  const known = new Set(values.map((v) => v.key));
+  const brought = (contracts ?? [])
+    .filter((c) => !known.has(c.key))
+    .map((c): TagValue => ({ id: `${FROM_BILLS}${c.key}`, name: "contract", key: c.key, title: c.title ?? null, description: null, source_id: null, source_status: null, defaults: {}, contract: { provider: c.provider, kind: c.kind, fee: c.fee ?? null, fee_shares: c.fee_shares ?? null }, recorded_at: "" }));
+  return [...values, ...brought];
 }
 
 function ValueDialog({ name, onClose, value }: { name: string; onClose: () => void; value?: TagValue }) {

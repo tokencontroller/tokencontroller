@@ -267,7 +267,7 @@ function AuditLog() {
   );
 }
 
-const cloudName: Record<CloudProvider, string> = { bedrock: "Bedrock", vertex: "Vertex", foundry: "Foundry" };
+const cloudName: Record<CloudProvider, string> = { bedrock: "Bedrock", vertex: "Agent Platform", foundry: "Foundry" };
 
 function CloudConnectors() {
   const connectors = useQuery({ queryKey: ["enterprise", "connectors"], queryFn: enterprise.connectors, retry: false });
@@ -312,7 +312,7 @@ export function EnterpriseSettings(): ReactNode {
           <Section title="Audit log" hint="Who changed what, newest first.">
             <AuditLog />
           </Section>
-          <Section title="Cloud bill connectors" hint="Bills from Bedrock, Vertex and Foundry, pulled from the cloud.">
+          <Section title="Cloud bill connectors" hint="Bills from Bedrock, Google Cloud's Agent Platform and Foundry, pulled from the cloud.">
             <CloudConnectors />
           </Section>
         </>
