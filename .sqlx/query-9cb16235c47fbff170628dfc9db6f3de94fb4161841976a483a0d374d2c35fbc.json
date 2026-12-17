@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO api_tokens (organization_id, kind, name, person_id, token_hash, shown_prefix)\n           VALUES ($1, $2, $3, $4, $5, $6)\n           RETURNING id, created_at",
+  "query": "INSERT INTO api_tokens (organization_id, kind, name, person_id, token_hash, shown_prefix, pins_person)\n           VALUES ($1, $2, $3, $4, $5, $6, $7)\n           RETURNING id, created_at",
   "describe": {
     "columns": [
       {
@@ -33,7 +33,8 @@
         "Text",
         "Uuid",
         "Bytea",
-        "Text"
+        "Text",
+        "Bool"
       ]
     },
     "nullable": [
@@ -41,5 +42,5 @@
       false
     ]
   },
-  "hash": "cc9a5ffb680ad150e3a391599dd166f1562a04aec994841d78b64e2ebe6bbc28"
+  "hash": "9cb16235c47fbff170628dfc9db6f3de94fb4161841976a483a0d374d2c35fbc"
 }

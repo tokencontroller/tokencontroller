@@ -610,6 +610,7 @@ export const handlers = [
       return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}` }, { status: 201 });
     }, "people_manager"),
   ),
+  http.get(`${API}/telemetry-people`, member(({ db }) => HttpResponse.json(db.telemetryPeople), "org_manager")),
   // Mirrors POST /members/import: a header row with email and any of name,
   // role, other_ids and attribute names; nothing is written while a row has
   // an error.
@@ -690,6 +691,14 @@ export const handlers = [
         const taken = others.find((id) => db.people.some((p) => p.id !== person.id && (p.email === id || p.other_ids.includes(id))));
         if (taken) return error(409, "conflict", `${taken} already names another member.`);
         person.other_ids = others;
+        // Telemetry that waited on no person under one of these ids moves to them.
+        const t = db.telemetryPeople;
+        for (const moved of t.no_person.filter((u) => others.includes(u.id.toLowerCase()))) {
+          t.no_person_messages -= moved.messages;
+          t.no_person_cost = (Number(t.no_person_cost) - Number(moved.cost)).toFixed(2);
+          t.claimed.push({ person: person.email, attribute: moved.attribute, id: moved.id, messages: moved.messages, hosts: moved.hosts });
+        }
+        t.no_person = t.no_person.filter((u) => !others.includes(u.id.toLowerCase()));
       }
       if (person.role !== "people_manager") person.filters = [];
       return HttpResponse.json(person);
@@ -1319,10 +1328,12 @@ export const handlers = [
   // API tokens, Jira, the raw export
   http.get(`${API}/api-tokens`, member(({ db, me }) => HttpResponse.json(db.tokens.filter((t) => me.role === "org_manager" || t.person_id === me.id)))),
   http.post(`${API}/api-tokens`, member(async ({ db, me, request }) => {
-    const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string };
+    const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string; person_id?: string | null };
     if (body.kind === "organization" && me.role !== "org_manager") return error(403, "forbidden", "Only an org manager creates an organization token.");
+    if (body.person_id && body.kind !== "organization") return error(400, "bad_request", "Only an organization token is made for one person.");
+    if (body.person_id && !db.people.some((p) => p.id === body.person_id && p.status !== "removed")) return error(400, "bad_request", "The token's person must be a member of the organization.");
     const secret = `tc_${body.kind.slice(0, 3)}_${crypto.randomUUID().replace(/-/g, "")}`;
-    const token = { id: nextId(db, "tok"), name: body.name?.trim() || body.kind, kind: body.kind, person_id: me.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false };
+    const token = { id: nextId(db, "tok"), name: body.name?.trim() || body.kind, kind: body.kind, person_id: body.person_id ?? me.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: Boolean(body.person_id) };
     db.tokens.push(token);
     return HttpResponse.json({ ...token, token: secret }, { status: 201 });
   })),

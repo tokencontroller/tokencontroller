@@ -1,0 +1,292 @@
+//! Telemetry on _no person_, and the ids telemetry named people by (docs:
+//! Account > People, Collect > Telemetry push). A message whose agent named
+//! no member waits on [`NO_PERSON`] with the ids it carried; once a member
+//! has one of those ids, as their email or an other id, [`claim`] moves it
+//! to them with a new message event that supersedes the old one (ADR 0036).
+//! The log keeps both, and who moved it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::Json;
+use axum::extract::State;
+use serde::Serialize;
+use time::OffsetDateTime;
+use tokencontroller_core::{Capability, Event, Filter, Money, Record, TagValue};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::model::PersonId;
+use super::otlp::PERSON_ATTRIBUTES;
+use super::store::{self, BY_TOKEN, NO_PERSON, PERSON_BY};
+use crate::AppState;
+use crate::error::ApiError;
+use crate::events::{self, Log, access, json};
+use crate::sign_in::Member;
+
+/// The signal agents name their machine by (OpenTelemetry's `host.name`).
+const HOST: &str = "host.name";
+
+/// One id that came with telemetry on _no person_.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UnmatchedId {
+    /// Where the agent sent it, such as `user.email` or `user.name`.
+    pub attribute: String,
+    /// The id as the agent sent it.
+    pub id: String,
+    /// Messages on _no person_ that carry it.
+    pub messages: u64,
+    /// Their cost, in `currency`; messages not priced yet add nothing.
+    pub cost: String,
+    /// The machines they came from, where the agent named one.
+    pub hosts: Vec<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub last_at: OffsetDateTime,
+}
+
+/// One id by which telemetry named a member. The agent sent it, nobody
+/// checked it: anyone with the organization token can send any id.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ClaimedId {
+    /// The member's email.
+    pub person: String,
+    pub attribute: String,
+    pub id: String,
+    pub messages: u64,
+    /// The machines they came from, where the agent named one. More than
+    /// one may be fine (a laptop and a desktop), or someone else's machine
+    /// using the id.
+    pub hosts: Vec<String>,
+}
+
+/// Telemetry's people: the ids that came with spend on _no person_, and
+/// the unchecked ids that named members.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TelemetryPeople {
+    pub currency: String,
+    /// Messages on _no person_.
+    pub no_person_messages: u64,
+    /// Their cost.
+    pub no_person_cost: String,
+    /// Each id those messages carry, most messages first. A message with
+    /// several ids shows under each.
+    pub no_person: Vec<UnmatchedId>,
+    /// Ids that named a member, by member. Messages sent with an
+    /// organization token for one person are not here: the token, not the
+    /// agent, named them.
+    pub claimed: Vec<ClaimedId>,
+}
+
+/// The ids a message's agent sent, in the order they are looked up.
+fn ids_of(resource: &BTreeMap<String, String>) -> Vec<PersonId> {
+    PERSON_ATTRIBUTES
+        .iter()
+        .filter_map(|attribute| {
+            resource
+                .get(*attribute)
+                .map(|value| PersonId::new(attribute, value))
+        })
+        .collect()
+}
+
+/// Telemetry on _no person_ with the ids it carries, and the ids that
+/// named members without a token for one person. Org managers only.
+#[utoipa::path(
+    get,
+    path = "/telemetry-people",
+    tag = "members",
+    responses(
+        (status = OK, body = TelemetryPeople),
+        (status = FORBIDDEN, body = crate::error::ErrorBody),
+    ),
+)]
+pub(super) async fn telemetry_people(
+    State(state): State<AppState>,
+    member: Member,
+) -> Result<Json<TelemetryPeople>, ApiError> {
+    let log = Log::load(&state, member.organization_id).await?;
+    let fold = log.fold(OffsetDateTime::now_utc())?;
+    access::require_org_manager(&fold, &member.person()?)?;
+    let currency = fold.currency();
+    let costs: BTreeMap<_, Money> = fold
+        .message_costs()
+        .iter()
+        .map(|line| {
+            (
+                (line.session_id.clone(), line.message_id.clone()),
+                line.cost.amount_or_zero(currency),
+            )
+        })
+        .collect();
+    let money_error = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+
+    let mut total_messages: u64 = 0;
+    let mut total_cost = Money::zero(currency);
+    let mut unmatched: BTreeMap<(String, String), (UnmatchedId, Money)> = BTreeMap::new();
+    let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
+    for recorded in fold.messages() {
+        let message = &recorded.value;
+        let resource = &message.signals.resource;
+        let host = resource.get(HOST);
+        if message.person.as_str() == NO_PERSON {
+            let cost = costs
+                .get(&message.key())
+                .copied()
+                .unwrap_or_else(|| Money::zero(currency));
+            total_messages = total_messages.saturating_add(1);
+            total_cost = total_cost.checked_add(cost).map_err(money_error)?;
+            for id in ids_of(resource) {
+                let (entry, entry_cost) = unmatched
+                    .entry((id.attribute.clone(), id.value.clone()))
+                    .or_insert_with(|| {
+                        (
+                            UnmatchedId {
+                                attribute: id.attribute.clone(),
+                                id: id.value.clone(),
+                                messages: 0,
+                                cost: String::new(),
+                                hosts: Vec::new(),
+                                last_at: message.at,
+                            },
+                            Money::zero(currency),
+                        )
+                    });
+                entry.messages = entry.messages.saturating_add(1);
+                *entry_cost = entry_cost.checked_add(cost).map_err(money_error)?;
+                entry.last_at = entry.last_at.max(message.at);
+                add_host(&mut entry.hosts, host);
+            }
+        } else if let Some(attribute) = resource.get(PERSON_BY)
+            && attribute != BY_TOKEN
+            && let Some(id) = resource.get(attribute)
+        {
+            let entry = claimed
+                .entry((
+                    message.person.to_string(),
+                    attribute.clone(),
+                    id.to_lowercase(),
+                ))
+                .or_insert_with(|| ClaimedId {
+                    person: message.person.to_string(),
+                    attribute: attribute.clone(),
+                    id: id.clone(),
+                    messages: 0,
+                    hosts: Vec::new(),
+                });
+            entry.messages = entry.messages.saturating_add(1);
+            add_host(&mut entry.hosts, host);
+        }
+    }
+    let mut no_person: Vec<UnmatchedId> = unmatched
+        .into_values()
+        .map(|(mut id, cost)| {
+            id.cost = json::money(cost);
+            id.hosts.sort();
+            id
+        })
+        .collect();
+    no_person.sort_by(|a, b| b.messages.cmp(&a.messages).then_with(|| a.id.cmp(&b.id)));
+    let mut claimed: Vec<ClaimedId> = claimed.into_values().collect();
+    for id in &mut claimed {
+        id.hosts.sort();
+    }
+    Ok(Json(TelemetryPeople {
+        currency: currency.code(),
+        no_person_messages: total_messages,
+        no_person_cost: json::money(total_cost),
+        no_person,
+        claimed,
+    }))
+}
+
+/// Adds a machine to a list once.
+fn add_host(hosts: &mut Vec<String>, host: Option<&String>) {
+    if let Some(host) = host
+        && !hosts.contains(host)
+    {
+        hosts.push(host.clone());
+    }
+}
+
+/// What [`claim`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Claimed {
+    /// Messages moved from _no person_ to a member.
+    pub moved: usize,
+    /// Messages a member's id names that stay on _no person_ because they
+    /// are dated before the cutoff and `by` holds no adjust.
+    pub before_cutoff: usize,
+}
+
+/// Moves every message on _no person_ whose ids now name a member to that
+/// member: each gets a new message event, recorded by `by`, that
+/// supersedes the old one and says by which attribute the member was
+/// found. Called whenever members or their other ids change. Messages
+/// dated before the cutoff move only when `by` holds adjust.
+///
+/// # Errors
+///
+/// A database error, or a log that cannot be folded.
+pub async fn claim(
+    state: &AppState,
+    organization_id: Uuid,
+    by: &TagValue,
+) -> Result<Claimed, ApiError> {
+    let log = Log::load(state, organization_id).await?;
+    let fold = log.fold(OffsetDateTime::now_utc())?;
+    let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
+    let may_adjust = access::require(&fold, by, Capability::Adjust, &Filter::default()).is_ok();
+    let cutoff = fold.cutoff();
+    let mut done = Claimed::default();
+    let mut new_events: Vec<Event> = Vec::new();
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    for recorded in fold.messages() {
+        let message = &recorded.value;
+        if message.person.as_str() != NO_PERSON {
+            continue;
+        }
+        let ids = ids_of(&message.signals.resource);
+        let Some((email, attribute)) = store::person_and_attribute(&people, &ids) else {
+            continue;
+        };
+        if !may_adjust
+            && cutoff
+                .is_some_and(|cutoff| tokencontroller_core::price::date_of(message.at) < cutoff)
+        {
+            done.before_cutoff = done.before_cutoff.saturating_add(1);
+            continue;
+        }
+        if !seen.insert(message.key()) {
+            continue;
+        }
+        let mut moved = message.clone();
+        moved.person = events::person(email)?;
+        moved
+            .signals
+            .resource
+            .insert(PERSON_BY.to_owned(), attribute.to_owned());
+        let event = events::event(Record::Message(Box::new(moved)))?
+            .superseding(recorded.id.clone())
+            .by(by.clone());
+        rows.push((
+            message.session_id.to_string(),
+            message.message_id.to_string(),
+            event.id.clone(),
+        ));
+        new_events.push(event);
+    }
+    if new_events.is_empty() {
+        return Ok(done);
+    }
+    log.check_with(&new_events)?;
+    let mut tx = state.db.begin().await?;
+    for event in &new_events {
+        events::append(&mut tx, organization_id, event).await?;
+    }
+    store::remember_message_events(&mut tx, organization_id, &rows).await?;
+    tx.commit().await?;
+    done.moved = new_events.len();
+    tracing::info!(%organization_id, moved = done.moved, "messages moved from no person");
+    Ok(done)
+}

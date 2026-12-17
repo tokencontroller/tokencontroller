@@ -434,6 +434,8 @@ pub(super) async fn invite_member(
         events::append(&mut tx, member.organization_id, &event).await?;
     }
     tx.commit().await?;
+    // Telemetry that waited on no person under this address is theirs now.
+    crate::ingest::no_person::claim(&state, member.organization_id, &caller).await?;
 
     super::record_audit_event(
         &state,
@@ -628,6 +630,11 @@ pub(super) async fn update_member(
         grants::set_role_grants(&mut tx, &log, id, &person, role, &filters, Some(&caller)).await?;
     }
     tx.commit().await?;
+    if other_ids.is_some() || email.is_some() {
+        // Telemetry that waited on no person under one of their ids is
+        // theirs now.
+        crate::ingest::no_person::claim(&state, member.organization_id, &caller).await?;
+    }
     super::record_audit_event(
         &state,
         member.organization_id,

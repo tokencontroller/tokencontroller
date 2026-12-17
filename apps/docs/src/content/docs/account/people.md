@@ -43,4 +43,12 @@ The same import is `POST /members/import` in the [API](/reference/api/organizati
 
 ## Other ids {#other-ids}
 
-An agent may report a person by another address or id than the one they sign in with, such as a personal claude.ai login or an account id. Add those under _Other ids_ on the person's row, so their [telemetry](/collect/telemetry#person) is theirs. A member's own email always names them, and one id names one member.
+An agent may report a person by another address or id than the one they sign in with, such as a personal claude.ai login, an account id or a GitHub login. Add those under _Other ids_ on the person's row, so their [telemetry](/collect/telemetry#person) is theirs. A member's own email always names them, and one id names one member.
+
+## Spend on no person {#no-person}
+
+Telemetry whose agent names no member waits on _no person_, for example during a rollout before everyone's address is known. An org manager sees it under _Spend on no person_: its cost, and each id it carried, such as `user.email` or Copilot's `user.name`, with the machines it came from. _This is_ with a member adds the id to their other ids, and the messages that carry it move to them at once. Inviting or importing someone whose address waited there moves their messages too. See [who a message belongs to](/collect/telemetry#person).
+
+## Ids that named someone {#claims}
+
+The ids an agent sends are not checked: anyone with the organization token can send a colleague's address. _Ids that named someone_ lists, per member, the ids by which telemetry named them and from how many machines, marked unverified. Telemetry sent with an [organization token for one person](/collect/telemetry#claims) is theirs by the token, and is not listed.
