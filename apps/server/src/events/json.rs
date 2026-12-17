@@ -19,19 +19,43 @@ use crate::error::ApiError;
 pub struct TagsSchema(pub BTreeMap<String, String>);
 
 /// An amount of money as the API writes it: a decimal string with the
-/// currency's minor units, such as `139.50`, never a float.
+/// currency's minor units, such as `139.50`, never a float. An amount that
+/// is not zero but rounds to zero keeps two significant digits, such as
+/// `0.0042`, so a small cost never reads as no cost.
 #[must_use]
 pub fn money(amount: Money) -> String {
-    amount
-        .currency()
-        .format_minor_units(amount.round_to_minor_units())
+    let minor = amount.round_to_minor_units();
+    if minor == 0
+        && amount.nanos() != 0
+        && let Some(small) = Decimal::new(amount.nanos(), 9).round_sf(SMALL_DIGITS)
+    {
+        return small.normalize().to_string();
+    }
+    amount.currency().format_minor_units(minor)
 }
+
+/// Significant digits of an amount under half a minor unit.
+const SMALL_DIGITS: u32 = 2;
 
 /// An amount in full, for figures finer than a cent such as a price per
 /// million tokens: `12.5`, `0.000031`.
 #[must_use]
 pub fn money_exact(amount: Money) -> String {
     Decimal::new(amount.nanos(), 9).normalize().to_string()
+}
+
+/// An amount with every digit it has, but at least the currency's minor
+/// units: `0.0051`, `3.00`, `0.000031`. For figures a sender adds up
+/// itself, such as the cost in the token entries answer: amounts rounded
+/// to the cent do not add up to their rounded sum.
+#[must_use]
+pub fn money_full(amount: Money) -> String {
+    let mut exact = Decimal::new(amount.nanos(), 9).normalize();
+    let minor = amount.currency().minor_unit_digits();
+    if exact.scale() < minor {
+        exact.rescale(minor);
+    }
+    exact.to_string()
 }
 
 /// Reads a decimal string, or a JSON number, as money in `currency`.
@@ -213,9 +237,22 @@ mod tests {
     fn money_is_written_with_the_minor_units_of_its_currency() {
         let usd = |text: &str| Money::parse(text, Currency::USD).unwrap();
         assert_eq!(money(usd("139.5")), "139.50");
-        assert_eq!(money(usd("0.000031")), "0.00");
+        assert_eq!(money(usd("0")), "0.00");
+        assert_eq!(money(usd("0.004")), "0.004");
+        assert_eq!(money(usd("0.004249")), "0.0042");
+        assert_eq!(money(usd("0.000031")), "0.000031");
+        assert_eq!(money(usd("-0.003")), "-0.003");
+        assert_eq!(money(usd("0.005")), "0.01", "half a cent rounds up");
+        assert_eq!(money(usd("0.0049999")), "0.005");
         assert_eq!(money_exact(usd("0.000031")), "0.000031");
         assert_eq!(money_exact(usd("12.50")), "12.5");
+        assert_eq!(money_full(usd("0.0051")), "0.0051");
+        assert_eq!(money_full(usd("3")), "3.00");
+        assert_eq!(money_full(usd("12.5")), "12.50");
+        assert_eq!(money_full(usd("0.000000001")), "0.000000001");
+        assert_eq!(money_full(usd("-0.105")), "-0.105");
+        let yen = Money::parse("120", Currency::new("JPY").unwrap()).unwrap();
+        assert_eq!(money_full(yen), "120");
         assert_eq!(parse_money(" 7.25 ", Currency::USD).unwrap(), usd("7.25"));
         assert!(parse_money("seven", Currency::USD).is_err());
     }

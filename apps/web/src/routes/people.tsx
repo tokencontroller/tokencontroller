@@ -1,0 +1,341 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import type { Member, NoIdSpend, PeopleImported, TelemetryPeople, UnmatchedId } from "@/api/contract";
+import { api } from "@/api/endpoints";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { CheckField } from "@/components/ui/checkbox";
+import { Dialog } from "@/components/ui/dialog";
+import { Loading, Note, PageHeader, Section } from "@/components/ui/display";
+import { Field, FormError, Input, Select } from "@/components/ui/form";
+import { Amount } from "@/components/controls";
+import { DataTable } from "@/components/ui/table";
+import { notify } from "@/components/ui/toast";
+import { additions } from "@/lib/additions";
+import { describeFilter, displayName, formatDate } from "@/lib/format";
+import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
+import { hasRole, roleLabel } from "@/lib/roles";
+import { FileDrop } from "@/routes/bills-upload";
+
+// Docs: People. Everyone in the organization, their attributes and the ids
+// their agents report; an org manager invites one person or imports many
+// from a CSV file.
+export function PeoplePage(): ReactNode {
+  const me = useMe();
+  const people = usePeople();
+  const orgManager = hasRole(me.person, "org_manager");
+  const [inviting, setInviting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [naming, setNaming] = useState<Member | null>(null);
+  const resend = useMutation({ mutationFn: (p: Member) => api.resendInvite(p.id), onSuccess: (answer) => notify(`Invite sent again to ${answer.member.email}`) });
+  return (
+    <>
+      <PageHeader
+        title="People"
+        lead="Everyone in the organization, their attributes, and the ids their agents report."
+        actions={
+          orgManager ? (
+            <>
+              <Button onClick={() => setImporting(true)}>Import people</Button>
+              <Button variant="primary" onClick={() => setInviting(true)}>Invite a person</Button>
+            </>
+          ) : null
+        }
+      />
+      {additions.parts.PeopleNote ? <additions.parts.PeopleNote /> : null}
+      <Section title="Members" flush hint="Roles and grants are under Grants and roles. Attributes such as team come from here or from Attributes, never from what an agent sends.">
+        {!people.data ? (
+          <div className="px-5 pb-5"><Loading /></div>
+        ) : (
+          <DataTable
+            caption="People"
+            stack
+            rows={people.data}
+            rowKey={(p) => p.id}
+            columns={[
+              { key: "name", header: "Person", cell: (p) => <span className="inline-flex flex-col items-end sm:items-start"><span className="flex items-center gap-1.5 font-medium">{displayName(p)}{p.status === "invited" ? <Badge>invited</Badge> : null}</span><span className="text-caption text-muted">{p.email}</span></span> },
+              { key: "role", header: "Role", wide: true, cell: (p) => roleLabel[p.role] },
+              { key: "attributes", header: "Attributes", cell: (p) => <span className="text-ink-soft">{Object.keys(p.attributes).length ? describeFilter(p.attributes) : "none"}</span> },
+              {
+                key: "other_ids",
+                header: "Other ids",
+                cell: (p) => (
+                  <span className="inline-flex items-center gap-2">
+                    <span className="text-ink-soft">{p.other_ids.join(", ") || "none"}</span>
+                    {orgManager ? <Button size="sm" variant="ghost" aria-label={`Other ids of ${displayName(p)}`} onClick={() => setNaming(p)}>Edit</Button> : null}
+                  </span>
+                ),
+              },
+              { key: "act", header: "", align: "right", cell: (p) => (orgManager && p.status === "invited" ? <Button size="sm" variant="ghost" aria-label={`Send the invite to ${displayName(p)} again`} onClick={() => resend.mutate(p)}>Send again</Button> : null) },
+            ]}
+          />
+        )}
+        {resend.error ? <div className="px-5 py-3"><FormError error={resend.error} /></div> : null}
+      </Section>
+      {orgManager ? <TelemetryIds /> : null}
+      {inviting ? <InviteDialog onClose={() => setInviting(false)} /> : null}
+      {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+      {naming ? <OtherIdsDialog person={naming} onClose={() => setNaming(null)} /> : null}
+    </>
+  );
+}
+
+// Docs: Telemetry push, who a message belongs to. Telemetry that names any
+// of these ids is the person's.
+function OtherIdsDialog({ person, onClose }: { person: Member; onClose: () => void }) {
+  const [ids, setIds] = useState(person.other_ids.join(", "));
+  const save = useMutation({
+    mutationFn: () => api.updateMember(person.id, { other_ids: ids.split(/[\s,;]+/).filter((id) => id.length > 0) }),
+    onSuccess: async () => {
+      await refreshAll();
+      notify("Other ids saved");
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Other ids" description={`Telemetry that names one of these is ${displayName(person)}'s, besides ${person.email}.`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <Field label="Emails and account ids" hint="Such as a claude.ai login or a GitHub login. Separate several with a comma."><Input value={ids} onChange={(e) => setIds(e.target.value)} /></Field>
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={save.isPending}>Save</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Invites one person; their mail says how to install and connect. */
+export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [link, setLink] = useState<string | null>(null);
+  const invite = useMutation({
+    mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
+    onSuccess: async (answer) => {
+      await refreshAll();
+      setLink(answer.invite_url);
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They get record and view on themselves, and an email that says how to install and connect.">
+      {link ? (
+        <div className="flex flex-col gap-3 text-body">
+          <p>Invited. They got an email; this is the same link:</p>
+          <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
+          <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
+        </div>
+      ) : (
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
+          <Field label="Work email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+          <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <FormError error={invite.error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={!email.trim() || invite.isPending}>Invite</Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+const outcomeText: Record<string, string> = { invite: "invite", update: "change", unchanged: "no change", error: "error" };
+
+// Docs: People, import from a file. The file is checked first; nothing is
+// written while a row has an error.
+function ImportDialog({ onClose }: { onClose: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [sendInvites, setSendInvites] = useState(true);
+  const preview = useQuery({
+    queryKey: ["people-import-preview", file?.name, file?.size, file?.lastModified],
+    enabled: file !== null,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async () => {
+      if (!file) throw new Error("Choose a file first.");
+      const csv = await file.text();
+      return { csv, read: await api.importPeople({ csv, preview: true, send_invites: false }) };
+    },
+  });
+  const save = useMutation({
+    mutationFn: () => {
+      if (!preview.data) throw new Error("Choose a file first.");
+      return api.importPeople({ csv: preview.data.csv, preview: false, send_invites: sendInvites });
+    },
+    onSuccess: async (done) => {
+      await refreshAll();
+      notify(`${String(done.invited)} invited, ${String(done.updated)} changed`);
+      onClose();
+    },
+  });
+  const read = preview.data?.read;
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department.">
+      <div className="flex flex-col gap-4">
+        <FileDrop file={file} onFile={setFile} />
+        <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,team,other_ids\nmei@example.com,Mei Lin,data,mei-gh\narjun@example.com,Arjun Rao,web,"}</pre>
+        {preview.isFetching ? <Loading /> : null}
+        <FormError error={preview.error} />
+        {read ? <ImportPreview read={read} /> : null}
+        <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label="Email each new person an invite" />
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!read || read.errors > 0 || save.isPending} onClick={() => save.mutate()}>Import</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ImportPreview({ read }: { read: PeopleImported }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-small text-ink-soft">
+        {`${String(read.invited)} to invite, ${String(read.updated)} to change.`}
+        {read.new_values.length ? ` New values: ${read.new_values.join(", ")}.` : ""}
+      </p>
+      {read.errors ? <Note tone="exception">{`${String(read.errors)} rows have an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
+      <div className="max-h-64 overflow-y-auto rounded-md ring-1 ring-inset ring-line">
+        <DataTable
+          caption="Rows in the file"
+          rows={read.rows}
+          rowKey={(r) => String(r.line)}
+          columns={[
+            { key: "line", header: "Line", cell: (r) => <span className="num text-muted">{r.line}</span> },
+            { key: "email", header: "Email", cell: (r) => <span className="inline-flex flex-col"><span>{r.email}</span>{r.error ? <span className="text-caption text-exception">{r.error}</span> : null}</span> },
+            { key: "attributes", header: "Attributes", wide: true, cell: (r) => (Object.keys(r.attributes).length ? describeFilter(r.attributes) : "") },
+            { key: "outcome", header: "", align: "right", cell: (r) => <Badge tone={r.outcome === "error" ? "exception" : r.outcome === "invite" ? "accent" : "neutral"}>{outcomeText[r.outcome] ?? r.outcome}</Badge> },
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
+// Docs: People, spend on no person and ids that named someone. Telemetry
+// that named no member waits on no person with the ids it carried; giving a
+// member one of them moves it. Ids that named a member are claims nobody
+// checked.
+function TelemetryIds() {
+  const telemetry = useQuery({ queryKey: ["telemetry-people"], queryFn: api.telemetryPeople });
+  if (!telemetry.data) return null;
+  return (
+    <>
+      <NoPerson data={telemetry.data} />
+      <Claims data={telemetry.data} />
+    </>
+  );
+}
+
+function NoPerson({ data }: { data: TelemetryPeople }) {
+  const noId = data.no_id;
+  return (
+    <Section
+      title="Spend on no person"
+      flush
+      badge={data.no_person_messages ? <Badge tone="exception">{`${String(data.no_person_messages)} messages`}</Badge> : undefined}
+      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them."
+    >
+      {data.no_person_messages ? (
+        <p className="px-5 pb-3 text-small text-ink-soft">
+          <Amount value={data.no_person_cost} currency={data.currency} /> on no person.
+        </p>
+      ) : (
+        <p className="px-5 pb-4 text-small text-muted">Every message names a member.</p>
+      )}
+      {data.no_person.length ? (
+        <DataTable
+          caption="Ids on no person"
+          stack
+          rows={data.no_person}
+          rowKey={(u) => `${u.attribute}=${u.id}`}
+          columns={[
+            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span></span> },
+            { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
+            { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
+            { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
+            { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
+            { key: "act", header: "", align: "right", cell: (u) => <ThisIs unmatched={u} /> },
+          ]}
+        />
+      ) : null}
+      {noId.length ? (
+        <>
+          <p className="px-5 pb-3 pt-4 text-small text-ink-soft">
+            Sent with no id at all, so nothing says whose they are. Give that machine an organization token for one person under Settings, or set its person's email for the agent; messages from then on are theirs. These stay on no person.
+          </p>
+          <DataTable
+            caption="Messages with no id"
+            stack
+            rows={noId}
+            rowKey={(n: NoIdSpend) => `${n.agent}@${n.host ?? ""}`}
+            columns={[
+              { key: "agent", header: "Agent", cell: (n: NoIdSpend) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{n.agent}</span><span className="text-caption text-muted">no id</span></span> },
+              { key: "host", header: "Machine", cell: (n: NoIdSpend) => <span className="text-ink-soft">{n.host ?? "not named"}</span> },
+              { key: "messages", header: "Messages", align: "right", cell: (n: NoIdSpend) => n.messages },
+              { key: "sessions", header: "Sessions", align: "right", wide: true, cell: (n: NoIdSpend) => n.sessions },
+              { key: "cost", header: "Cost", align: "right", cell: (n: NoIdSpend) => <Amount value={n.cost} currency={data.currency} /> },
+              { key: "last", header: "Last", wide: true, cell: (n: NoIdSpend) => <span className="text-muted">{formatDate(n.last_at)}</span> },
+            ]}
+          />
+        </>
+      ) : null}
+    </Section>
+  );
+}
+
+/** Picks the member an id belongs to and adds it to their other ids. */
+function ThisIs({ unmatched }: { unmatched: UnmatchedId }) {
+  const people = usePeople();
+  const [person, setPerson] = useState("");
+  const save = useMutation({
+    mutationFn: () => {
+      const target = people.data?.find((p) => p.id === person);
+      if (!target) throw new Error("Pick a member first.");
+      return api.updateMember(target.id, { other_ids: [...target.other_ids, unmatched.id] });
+    },
+    onSuccess: async (member) => {
+      await refreshAll();
+      notify(`Moved to ${displayName(member)}`);
+    },
+  });
+  const chosen = people.data?.find((p) => p.id === person);
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-2">
+      <Select aria-label={`Whose is ${unmatched.id}`} className="w-40" value={person} onChange={(e) => setPerson(e.target.value)}>
+        <option value="">Whose is it?</option>
+        {(people.data ?? []).map((p) => <option key={p.id} value={p.id}>{displayName(p)}</option>)}
+      </Select>
+      <Button size="sm" variant="primary" disabled={!chosen || save.isPending} onClick={() => save.mutate()}>{chosen ? `This is ${displayName(chosen)}` : "This is…"}</Button>
+      {save.error ? <FormError error={save.error} /> : null}
+    </span>
+  );
+}
+
+function Claims({ data }: { data: TelemetryPeople }) {
+  const personName = usePersonName();
+  return (
+    <Section
+      title="Ids that named someone"
+      flush
+      hint="Anyone with the organization token can send any id, so these are unverified. One person on several machines may be fine; for proof, give them an organization token of their own under Settings."
+    >
+      <DataTable
+        caption="Ids that named someone"
+        stack
+        rows={data.claimed}
+        rowKey={(c) => `${c.person}:${c.attribute}=${c.id}`}
+        empty="No telemetry named anyone by an id yet."
+        columns={[
+          { key: "person", header: "Person", cell: (c) => <span className="font-medium">{personName(c.person)}</span> },
+          { key: "id", header: "Id", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span>{c.id}</span><span className="text-caption text-muted">{c.attribute}</span></span> },
+          { key: "messages", header: "Messages", align: "right", wide: true, cell: (c) => c.messages },
+          { key: "hosts", header: "Machines", cell: (c) => <span className="inline-flex items-center gap-2"><Badge tone={c.hosts.length > 1 ? "exception" : "neutral"}>unverified</Badge><span className="text-ink-soft">{c.hosts.length ? `${String(c.hosts.length)}: ${c.hosts.join(", ")}` : "not named"}</span></span> },
+        ]}
+      />
+    </Section>
+  );
+}

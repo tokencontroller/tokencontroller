@@ -7,8 +7,13 @@
 //! provider is priced when every provider in the table charges the same for
 //! its model. A message with no counts is a count error; one the table
 //! cannot price is "not priced yet". Neither is ever a silent zero. A kind
-//! with tokens and no price is listed and leaves the rest priced.
+//! with tokens and no price is listed and leaves the rest priced. A message
+//! that says which region it ran in is priced at that region's row where
+//! the table has one ([`regional_names`]); one that says which service
+//! tier served it, such as `batch`, only at that tier's rows
+//! ([`priced_names`]).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -86,6 +91,135 @@ impl PriceRow {
     }
 }
 
+/// The model a message is priced as: who charges for it when the sender
+/// or the contract says, its name, and the region it ran in and the
+/// service tier that served it when the sender says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Priced<'a> {
+    pub provider: Option<&'a str>,
+    pub model: &'a str,
+    pub region: Option<&'a str>,
+    pub tier: Option<&'a str>,
+}
+
+impl<'a> Priced<'a> {
+    /// A model under a provider when known, in no region.
+    #[must_use]
+    pub const fn model(provider: Option<&'a str>, model: &'a str) -> Self {
+        Self {
+            provider,
+            model,
+            region: None,
+            tier: None,
+        }
+    }
+
+    /// The same model in a region.
+    #[must_use]
+    pub const fn in_region(self, region: Option<&'a str>) -> Self {
+        Self { region, ..self }
+    }
+
+    /// The same model served by a service tier.
+    #[must_use]
+    pub const fn in_tier(self, tier: Option<&'a str>) -> Self {
+        Self { tier, ..self }
+    }
+}
+
+/// Service tier names that mean the standard price: Anthropic's
+/// `standard`, `OpenAI`'s `default` and `auto`, and the like.
+pub const STANDARD_TIERS: [&str; 6] = [
+    "standard",
+    "standard_only",
+    "default",
+    "auto",
+    "on_demand",
+    "scale",
+];
+
+/// The tier a service tier name is priced as: `None` for a standard one,
+/// `fast` for `OpenAI`'s `priority` (its old name for Fast mode), else the
+/// name in small letters.
+#[must_use]
+pub fn tier_name(tier: Option<&str>) -> Option<String> {
+    let tier = tier?.trim().to_ascii_lowercase();
+    if tier.is_empty() || STANDARD_TIERS.contains(&tier.as_str()) {
+        None
+    } else if tier == "priority" {
+        Some("fast".to_owned())
+    } else {
+        Some(tier)
+    }
+}
+
+/// The names a model's rows go by in a region and a service tier, most
+/// specific first: the region's names ([`regional_names`]), each with the
+/// tier in front when the tier is not a standard one (`batch/us/<model>`,
+/// `batch/<model>`). A tier never falls back to the standard price: a
+/// message of a tier the table has no row for is not priced yet, never
+/// priced as standard.
+#[must_use]
+pub fn priced_names(model: &str, region: Option<&str>, tier: Option<&str>) -> Vec<String> {
+    let regional = regional_names(model, region);
+    match tier_name(tier) {
+        Some(tier) => regional
+            .into_iter()
+            .map(|name| format!("{tier}/{name}"))
+            .collect(),
+        None => regional,
+    }
+}
+
+/// The name a region's rows give the regions they stand for when a cloud
+/// charges one price in all of them, such as Vertex's regional endpoints.
+pub const ANY_REGION: &str = "regional";
+
+/// The region whose prices are the model's own: the rows without a region
+/// in front.
+pub const GLOBAL_REGION: &str = "global";
+
+/// The names a model's rows go by in a region, most specific first: the
+/// region in front (`eu/gpt-5.1`, `eu-central-1/anthropic.claude-v2:1`),
+/// then [`ANY_REGION`] in front for every region but [`GLOBAL_REGION`]
+/// (`regional/claude-sonnet-4-5@20250929`), then the model itself. A row
+/// under a more specific name wins over one under a less specific name
+/// from the same source, so a region falls back to the global price only
+/// where the table has no row for it.
+#[must_use]
+pub fn regional_names(model: &str, region: Option<&str>) -> Vec<String> {
+    let region = region
+        .map(|region| region.trim().to_ascii_lowercase())
+        .filter(|region| !region.is_empty() && region != GLOBAL_REGION);
+    match region {
+        Some(region) => vec![
+            format!("{region}/{model}"),
+            format!("{ANY_REGION}/{model}"),
+            model.to_owned(),
+        ],
+        None => vec![model.to_owned()],
+    }
+}
+
+/// What a long prompt's rows have in front of the model's names: a model
+/// that costs more for a prompt over 100,000 tokens has its higher prices
+/// under `above_100k/<name>` (ADR 0037).
+pub const LONG_PROMPT_PREFIX: &str = "above_";
+
+/// The prompt size and the name under it of a long prompt's row name:
+/// `above_100k/batch/claude-haiku-5-5` is `(100_000,
+/// "batch/claude-haiku-5-5")`. `None` for any other name.
+#[must_use]
+pub fn long_prompt_name(name: &str) -> Option<(u64, &str)> {
+    let (threshold, model) = name.strip_prefix(LONG_PROMPT_PREFIX)?.split_once('/')?;
+    let thousands = threshold.strip_suffix('k')?;
+    if model.is_empty() || !thousands.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let tokens = thousands.parse::<u64>().ok()?.checked_mul(1_000)?;
+    Some((tokens, model))
+}
+
 /// Why a message has no cost figure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,6 +285,10 @@ pub struct PriceTable {
     /// The positions in `rows` of each model's rows.
     #[serde(skip)]
     by_model: BTreeMap<String, Vec<usize>>,
+    /// The long prompt names of each name the table has them for: under
+    /// `claude-haiku-5-5`, the threshold 100,000 and `above_100k/`.
+    #[serde(skip)]
+    long_prompts: BTreeMap<String, BTreeMap<Reverse<u64>, String>>,
 }
 
 /// A table as it is written down: the index is built again on reading.
@@ -162,15 +300,12 @@ struct TableRows {
 
 impl From<TableRows> for PriceTable {
     fn from(table: TableRows) -> Self {
-        let mut by_model: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut read = Self::new(table.currency);
         for (index, row) in table.rows.iter().enumerate() {
-            by_model.entry(row.model.clone()).or_default().push(index);
+            read.index(&row.model, index);
         }
-        Self {
-            currency: table.currency,
-            rows: table.rows,
-            by_model,
-        }
+        read.rows = table.rows;
+        read
     }
 }
 
@@ -182,6 +317,23 @@ impl PriceTable {
             currency,
             rows: Vec::new(),
             by_model: BTreeMap::new(),
+            long_prompts: BTreeMap::new(),
+        }
+    }
+
+    /// Finds the row at `index` by its model name from now on.
+    fn index(&mut self, model: &str, index: usize) {
+        self.by_model
+            .entry(model.to_owned())
+            .or_default()
+            .push(index);
+        if let Some((threshold, under)) = long_prompt_name(model)
+            && let Some(prefix) = model.strip_suffix(under)
+        {
+            self.long_prompts
+                .entry(under.to_owned())
+                .or_default()
+                .insert(Reverse(threshold), prefix.to_owned());
         }
     }
 
@@ -203,10 +355,7 @@ impl PriceTable {
                 right: row.per_million.currency(),
             });
         }
-        self.by_model
-            .entry(row.model.clone())
-            .or_default()
-            .push(self.rows.len());
+        self.index(&row.model, self.rows.len());
         self.rows.push(row);
         Ok(())
     }
@@ -254,6 +403,27 @@ impl PriceTable {
             .collect()
     }
 
+    /// The names a call's rows go by when its prompt has `prompt` tokens:
+    /// for every threshold under it that the table has rows for, the names
+    /// with the threshold in front (`above_100k/batch/<model>`), highest
+    /// threshold first, then `names` themselves. A kind a long prompt's
+    /// rows leave out takes the price of the names under it.
+    fn by_prompt(&self, names: Vec<String>, prompt: u64) -> Vec<String> {
+        let prefixes: BTreeMap<&Reverse<u64>, &str> = names
+            .iter()
+            .filter_map(|name| self.long_prompts.get(name))
+            .flatten()
+            .filter(|(Reverse(threshold), _)| *threshold < prompt)
+            .map(|(threshold, prefix)| (threshold, prefix.as_str()))
+            .collect();
+        let mut long_first: Vec<String> = prefixes
+            .values()
+            .flat_map(|prefix| names.iter().map(move |name| format!("{prefix}{name}")))
+            .collect();
+        long_first.extend(names);
+        long_first
+    }
+
     /// `p(c, provider, model, kind, as of date)`: among the rows valid on
     /// the date, the contract's own row if it has one, else the
     /// organization's, else the managed one; among those, the one valid
@@ -288,46 +458,70 @@ impl PriceTable {
         contract: Option<&TagValue>,
         person: &Tags,
     ) -> Option<Money> {
-        self.own_price(provider, model, kind, on, contract, person)
+        self.price_named(provider, &[model], kind, on, contract, person)
+    }
+
+    /// [`price_for`](Self::price_for) over the names a model's rows go by
+    /// in a region, most specific first ([`regional_names`]). The source
+    /// decides first, then the contract and the attribute, then the more
+    /// specific name, then the latest valid-from date: a row entered by
+    /// hand for the model wins over a managed row for its region.
+    fn price_named(
+        &self,
+        provider: &str,
+        names: &[&str],
+        kind: &TokenKind,
+        on: Date,
+        contract: Option<&TagValue>,
+        person: &Tags,
+    ) -> Option<Money> {
+        self.own_price(provider, names, kind, on, contract, person)
             .or_else(|| {
                 kind.priced_as()
-                    .and_then(|alias| self.own_price(provider, model, &alias, on, contract, person))
+                    .and_then(|alias| self.own_price(provider, names, &alias, on, contract, person))
             })
     }
 
     fn own_price(
         &self,
         provider: &str,
-        model: &str,
+        names: &[&str],
         kind: &TokenKind,
         on: Date,
         contract: Option<&TagValue>,
         person: &Tags,
     ) -> Option<Money> {
-        self.of_model(model)
-            .filter(|row| {
-                row.provider == provider
-                    && row.model == model
-                    && row.kind == *kind
-                    && row.valid_from <= on
-                    && row
-                        .contract
-                        .as_ref()
-                        .is_none_or(|own| Some(own) == contract)
-                    && row
-                        .attribute
-                        .as_ref()
-                        .is_none_or(|attribute| attribute.held_in(person))
+        names
+            .iter()
+            .enumerate()
+            .flat_map(|(rank, model)| {
+                self.of_model(model)
+                    .filter(move |row| {
+                        row.provider == provider
+                            && row.model == *model
+                            && row.kind == *kind
+                            && row.valid_from <= on
+                            && row
+                                .contract
+                                .as_ref()
+                                .is_none_or(|own| Some(own) == contract)
+                            && row
+                                .attribute
+                                .as_ref()
+                                .is_none_or(|attribute| attribute.held_in(person))
+                    })
+                    .map(move |row| (rank, row))
             })
-            .max_by_key(|row| {
+            .max_by_key(|(rank, row)| {
                 (
                     row.source,
                     row.contract.is_some(),
                     row.attribute.is_some(),
+                    Reverse(*rank),
                     row.valid_from,
                 )
             })
-            .map(|row| row.per_million)
+            .map(|(_, row)| row.per_million)
     }
 
     /// `C(e)` of a message as it was sent, under no contract.
@@ -336,12 +530,14 @@ impl PriceTable {
     ///
     /// [`MoneyError::Overflow`] if the amount does not fit.
     pub fn cost(&self, message: &Message) -> Result<MessageCost, MoneyError> {
-        self.cost_of(
+        self.cost_for(
             message.tokens.as_ref(),
-            message.model.provider.as_deref(),
-            &message.model.model,
+            Priced::model(message.model.provider.as_deref(), &message.model.model)
+                .in_region(message.region())
+                .in_tier(message.service_tier()),
             message.at,
             None,
+            &Tags::new(),
         )
     }
 
@@ -360,12 +556,20 @@ impl PriceTable {
         at: OffsetDateTime,
         contract: Option<&TagValue>,
     ) -> Result<MessageCost, MoneyError> {
-        self.cost_for(tokens, provider, model, at, contract, &Tags::new())
+        self.cost_for(
+            tokens,
+            Priced::model(provider, model),
+            at,
+            contract,
+            &Tags::new(),
+        )
     }
 
-    /// [`cost_of`](Self::cost_of) for a person whose tags on the message's
-    /// day are `person`, so rows limited to an attribute value they hold
-    /// count (ADR 0031).
+    /// [`cost_of`](Self::cost_of) for a model in a region, if the message
+    /// says one, and a person whose tags on the message's day are
+    /// `person`, so rows limited to an attribute value they hold count
+    /// (ADR 0031). Each kind takes the row of the region where the table
+    /// has one, else the model's own row ([`regional_names`]).
     ///
     /// # Errors
     ///
@@ -373,8 +577,7 @@ impl PriceTable {
     pub fn cost_for(
         &self,
         tokens: Option<&TokenCounts>,
-        provider: Option<&str>,
-        model: &str,
+        model: Priced<'_>,
         at: OffsetDateTime,
         contract: Option<&TagValue>,
         person: &Tags,
@@ -383,10 +586,22 @@ impl PriceTable {
             return Ok(MessageCost::without(CostLabel::CountError));
         };
         let on = date_of(at);
-        let providers: Vec<&str> = match provider {
-            Some(provider) if self.knows(provider, model, on) => vec![provider],
+        let regional = self.by_prompt(
+            priced_names(model.model, model.region, model.tier),
+            tokens.prompt(),
+        );
+        let names: Vec<&str> = regional.iter().map(String::as_str).collect();
+        let providers: Vec<&str> = match model.provider {
+            Some(provider) if names.iter().any(|name| self.knows(provider, name, on)) => {
+                vec![provider]
+            }
             Some(_) => Vec::new(),
-            None => self.providers_of(model, on).into_iter().collect(),
+            None => names
+                .iter()
+                .flat_map(|name| self.providers_of(name, on))
+                .collect::<BTreeSet<&str>>()
+                .into_iter()
+                .collect(),
         };
         if providers.is_empty() {
             return Ok(MessageCost::without(CostLabel::NotPricedYet));
@@ -397,7 +612,7 @@ impl PriceTable {
         for (kind, count) in tokens.summed() {
             let mut prices = providers
                 .iter()
-                .map(|provider| self.price_for(provider, model, kind, on, contract, person));
+                .map(|provider| self.price_named(provider, &names, kind, on, contract, person));
             let Some(price) = prices.next() else {
                 return Ok(MessageCost::without(CostLabel::NotPricedYet));
             };
@@ -590,8 +805,7 @@ mod tests {
         let cost = table
             .cost_for(
                 Some(&input(1_000_000)),
-                Some("anthropic"),
-                SONNET,
+                Priced::model(Some("anthropic"), SONNET),
                 MARCH,
                 Some(&contract),
                 &team("platform"),
@@ -604,6 +818,456 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec!["anthropic"]
+        );
+    }
+
+    #[test]
+    fn a_region_gives_its_own_names_first_and_global_gives_none() {
+        assert_eq!(regional_names(SONNET, None), vec![SONNET.to_owned()]);
+        assert_eq!(regional_names(SONNET, Some("")), vec![SONNET.to_owned()]);
+        assert_eq!(
+            regional_names(SONNET, Some(" Global ")),
+            vec![SONNET.to_owned()]
+        );
+        assert_eq!(
+            regional_names(SONNET, Some(" EU ")),
+            vec![
+                format!("eu/{SONNET}"),
+                format!("regional/{SONNET}"),
+                SONNET.to_owned()
+            ]
+        );
+        let priced = Priced::model(Some("anthropic"), SONNET);
+        assert_eq!(priced.region, None);
+        assert_eq!(priced.in_region(Some("eu")).region, Some("eu"));
+        assert_eq!(priced.in_region(Some("eu")).model, SONNET);
+    }
+
+    fn named(model: &str, kind: TokenKind, price: &str, source: PriceSource) -> PriceRow {
+        PriceRow {
+            model: model.to_owned(),
+            ..row(kind, price, date!(2026 - 01 - 01), source)
+        }
+    }
+
+    fn in_region(region: Option<&str>, tokens: TokenCounts) -> Result<MessageCost, MoneyError> {
+        let mut sent = message(Some(tokens), MARCH);
+        if let Some(region) = region {
+            sent.signals
+                .resource
+                .insert(crate::message::REGION_SIGNAL.to_owned(), region.to_owned());
+        }
+        table_with_regions().cost(&sent)
+    }
+
+    /// Sonnet at 3 for input and 15 for output everywhere, 3.3 for input in
+    /// any region but global, 3.6 for input in `us-gov-east-1`.
+    fn table_with_regions() -> PriceTable {
+        let mut table = table();
+        for row in [
+            named(
+                &format!("regional/{SONNET}"),
+                TokenKind::INPUT,
+                "3.3",
+                PriceSource::Managed,
+            ),
+            named(
+                &format!("us-gov-east-1/{SONNET}"),
+                TokenKind::INPUT,
+                "3.6",
+                PriceSource::Managed,
+            ),
+        ] {
+            table.insert(row).unwrap();
+        }
+        table
+    }
+
+    #[test]
+    fn a_regions_row_wins_and_a_kind_without_one_takes_the_models_row() {
+        let tokens = input(1_000_000).with(TokenKind::OUTPUT, 1_000_000);
+        assert_eq!(
+            in_region(None, tokens.clone()).unwrap().amount,
+            Some(usd("18"))
+        );
+        assert_eq!(
+            in_region(Some("global"), tokens.clone()).unwrap().amount,
+            Some(usd("18"))
+        );
+        // Input from the regional row, output from the model's own.
+        assert_eq!(
+            in_region(Some("europe-west1"), tokens.clone())
+                .unwrap()
+                .amount,
+            Some(usd("18.3"))
+        );
+        // The region's own row wins over the regional one.
+        assert_eq!(
+            in_region(Some("us-gov-east-1"), tokens).unwrap().amount,
+            Some(usd("18.6"))
+        );
+    }
+
+    #[test]
+    fn a_tier_puts_its_name_in_front_and_a_standard_tier_puts_none() {
+        assert_eq!(tier_name(None), None);
+        for standard in [
+            "",
+            " ",
+            "standard",
+            "Default",
+            "auto",
+            "standard_only",
+            "on_demand",
+            "scale",
+        ] {
+            assert_eq!(tier_name(Some(standard)), None, "{standard}");
+        }
+        assert_eq!(tier_name(Some(" Batch ")), Some("batch".to_owned()));
+        assert_eq!(tier_name(Some("priority")), Some("fast".to_owned()));
+        assert_eq!(tier_name(Some("ultrafast")), Some("ultrafast".to_owned()));
+        assert_eq!(priced_names(SONNET, None, None), vec![SONNET.to_owned()]);
+        assert_eq!(
+            priced_names(SONNET, None, Some("standard")),
+            vec![SONNET.to_owned()]
+        );
+        assert_eq!(
+            priced_names(SONNET, Some("us"), Some("batch")),
+            vec![
+                format!("batch/us/{SONNET}"),
+                format!("batch/regional/{SONNET}"),
+                format!("batch/{SONNET}")
+            ]
+        );
+        let priced = Priced::model(Some("anthropic"), SONNET);
+        assert_eq!(priced.tier, None);
+        assert_eq!(priced.in_tier(Some("batch")).tier, Some("batch"));
+        assert_eq!(priced.in_tier(Some("batch")).model, SONNET);
+    }
+
+    fn in_tier(
+        tier: Option<&str>,
+        region: Option<&str>,
+        tokens: TokenCounts,
+    ) -> Result<MessageCost, MoneyError> {
+        let mut sent = message(Some(tokens), MARCH);
+        if let Some(tier) = tier {
+            sent.signals.other.insert(
+                crate::message::SERVICE_TIER_SIGNAL.to_owned(),
+                serde_json::Value::from(tier),
+            );
+        }
+        if let Some(region) = region {
+            sent.signals
+                .resource
+                .insert(crate::message::REGION_SIGNAL.to_owned(), region.to_owned());
+        }
+        let mut table = table_with_regions();
+        for row in [
+            named(
+                &format!("batch/{SONNET}"),
+                TokenKind::INPUT,
+                "1.5",
+                PriceSource::Managed,
+            ),
+            named(
+                &format!("batch/{SONNET}"),
+                TokenKind::OUTPUT,
+                "7.5",
+                PriceSource::Managed,
+            ),
+            named(
+                &format!("batch/us/{SONNET}"),
+                TokenKind::INPUT,
+                "1.65",
+                PriceSource::Managed,
+            ),
+        ] {
+            table.insert(row).unwrap();
+        }
+        table.cost(&sent)
+    }
+
+    #[test]
+    fn a_tier_is_priced_at_its_own_rows_and_never_at_the_standard_ones() {
+        let tokens = input(1_000_000).with(TokenKind::OUTPUT, 1_000_000);
+        assert_eq!(
+            in_tier(None, None, tokens.clone()).unwrap().amount,
+            Some(usd("18"))
+        );
+        assert_eq!(
+            in_tier(Some("standard"), None, tokens.clone())
+                .unwrap()
+                .amount,
+            Some(usd("18"))
+        );
+        assert_eq!(
+            in_tier(Some("batch"), None, tokens.clone()).unwrap().amount,
+            Some(usd("9"))
+        );
+        // The tier's row for the region wins; output takes the tier's own.
+        assert_eq!(
+            in_tier(Some("batch"), Some("us"), tokens.clone())
+                .unwrap()
+                .amount,
+            Some(usd("9.15"))
+        );
+        // A tier the table has no row for is not priced yet, never the
+        // standard price.
+        let flex = in_tier(Some("flex"), None, tokens.clone()).unwrap();
+        assert_eq!(flex.label, CostLabel::NotPricedYet);
+        assert_eq!(flex.amount, None);
+        // A kind the tier has no row for is listed, the rest priced.
+        let cached = in_tier(
+            Some("batch"),
+            None,
+            tokens.with(TokenKind::CACHE_READ, 1_000_000),
+        )
+        .unwrap();
+        assert_eq!(cached.amount, Some(usd("9")));
+        assert!(cached.unpriced_kinds.contains(&TokenKind::CACHE_READ));
+    }
+
+    #[test]
+    fn a_long_prompt_name_says_its_threshold_and_the_name_under_it() {
+        assert_eq!(
+            long_prompt_name("above_100k/claude-haiku-5-5"),
+            Some((100_000, "claude-haiku-5-5"))
+        );
+        assert_eq!(
+            long_prompt_name("above_272k/batch/us/gpt-6"),
+            Some((272_000, "batch/us/gpt-6"))
+        );
+        assert_eq!(long_prompt_name("above_0k/m"), Some((0, "m")));
+        for not_long in [
+            "claude-haiku-5-5",
+            "batch/above_100k/m",
+            "above_100k",
+            "above_100k/",
+            "above_k/m",
+            "above_100/m",
+            "above_+100k/m",
+            "above_1x0k/m",
+            "above_99999999999999999999k/m",
+            "below_100k/m",
+        ] {
+            assert_eq!(long_prompt_name(not_long), None, "{not_long}");
+        }
+    }
+
+    const HAIKU: &str = "claude-haiku-5-5";
+
+    /// Haiku 5.5 as Anthropic prices it: 0.10 and 0.50 per million, and
+    /// 0.50 and 2.50 for a prompt over 100,000 tokens; the Batch API half
+    /// of each; no long prompt row for cache writes.
+    fn haiku_table() -> PriceTable {
+        let mut table = PriceTable::new(Currency::USD);
+        for (model, kind, price) in [
+            (HAIKU, TokenKind::INPUT, "0.10"),
+            (HAIKU, TokenKind::OUTPUT, "0.50"),
+            (HAIKU, TokenKind::CACHE_READ, "0.01"),
+            (HAIKU, TokenKind::CACHE_WRITE, "0.125"),
+            ("above_100k/claude-haiku-5-5", TokenKind::INPUT, "0.50"),
+            ("above_100k/claude-haiku-5-5", TokenKind::OUTPUT, "2.50"),
+            ("above_100k/claude-haiku-5-5", TokenKind::CACHE_READ, "0.05"),
+            ("batch/claude-haiku-5-5", TokenKind::INPUT, "0.05"),
+            ("batch/claude-haiku-5-5", TokenKind::OUTPUT, "0.25"),
+            (
+                "above_100k/batch/claude-haiku-5-5",
+                TokenKind::INPUT,
+                "0.25",
+            ),
+            (
+                "above_100k/batch/claude-haiku-5-5",
+                TokenKind::OUTPUT,
+                "1.25",
+            ),
+            ("above_100k/other-model", TokenKind::INPUT, "9"),
+            ("above_50k/other-model", TokenKind::INPUT, "9"),
+        ] {
+            table
+                .insert(named(model, kind, price, PriceSource::Managed))
+                .unwrap();
+        }
+        table
+    }
+
+    fn haiku(table: &PriceTable, tier: Option<&str>, tokens: &TokenCounts) -> Option<Money> {
+        table
+            .cost_for(
+                Some(tokens),
+                Priced::model(Some("anthropic"), HAIKU).in_tier(tier),
+                MARCH,
+                None,
+                &Tags::new(),
+            )
+            .unwrap()
+            .amount
+    }
+
+    #[test]
+    fn a_prompt_over_a_threshold_is_priced_at_the_long_prompt_rows() {
+        let table = haiku_table();
+        let cost = |tokens: TokenCounts| haiku(&table, None, &tokens);
+        // 200k in and 20k out: 0.10 + 0.05, not 0.02 + 0.01.
+        assert_eq!(
+            cost(input(200_000).with(TokenKind::OUTPUT, 20_000)),
+            Some(usd("0.15"))
+        );
+        // Cache reads count toward the threshold and pay the higher price.
+        assert_eq!(
+            cost(
+                input(20_000)
+                    .with(TokenKind::CACHE_READ, 100_000)
+                    .with(TokenKind::OUTPUT, 10_000)
+            ),
+            Some(usd("0.04"))
+        );
+        // Exactly at the threshold is not over it.
+        assert_eq!(cost(input(100_000)), Some(usd("0.01")));
+        assert_eq!(cost(input(100_001)), Some(usd("0.0500005")));
+        assert_eq!(
+            cost(input(99_999).with(TokenKind::CACHE_WRITE, 1)),
+            Some(usd("0.010000025"))
+        );
+        // Output does not count toward the threshold.
+        assert_eq!(
+            cost(input(1_000).with(TokenKind::OUTPUT, 200_000)),
+            Some(usd("0.1001"))
+        );
+        // A kind without a long prompt row takes the model's own price.
+        assert_eq!(
+            cost(input(100_000).with(TokenKind::CACHE_WRITE, 100_000)),
+            Some(usd("0.0625"))
+        );
+        // A tier's long prompt rows go under the tier's name.
+        assert_eq!(
+            haiku(
+                &table,
+                Some("batch"),
+                &input(200_000).with(TokenKind::OUTPUT, 20_000)
+            ),
+            Some(usd("0.075"))
+        );
+        assert_eq!(
+            haiku(&table, Some("batch"), &input(100_000)),
+            Some(usd("0.005"))
+        );
+    }
+
+    #[test]
+    fn the_highest_threshold_under_the_prompt_wins() {
+        let mut haikus = haiku_table();
+        haikus
+            .insert(named(
+                "above_200k/claude-haiku-5-5",
+                TokenKind::INPUT,
+                "1",
+                PriceSource::Managed,
+            ))
+            .unwrap();
+        assert_eq!(haiku(&haikus, None, &input(250_000)), Some(usd("0.25")));
+        assert_eq!(haiku(&haikus, None, &input(200_000)), Some(usd("0.1")));
+        // Output has no 200k row and takes the 100k one.
+        assert_eq!(
+            haiku(
+                &haikus,
+                None,
+                &input(250_000).with(TokenKind::OUTPUT, 100_000)
+            ),
+            Some(usd("0.5"))
+        );
+        // A model with no long prompt rows is priced as before.
+        let mut plain = table();
+        plain
+            .insert(named(
+                "above_100k/claude-haiku-5-5",
+                TokenKind::INPUT,
+                "9",
+                PriceSource::Managed,
+            ))
+            .unwrap();
+        let sonnet = plain
+            .cost_of(
+                Some(&input(1_000_000)),
+                Some("anthropic"),
+                SONNET,
+                MARCH,
+                None,
+            )
+            .unwrap();
+        assert_eq!(sonnet.amount, Some(usd("3")));
+    }
+
+    #[test]
+    fn a_row_entered_by_hand_for_the_model_wins_over_a_managed_row_for_its_region() {
+        let mut table = table_with_regions();
+        let eu = Some("europe-west1");
+        let price = |table: &PriceTable| {
+            table.price_named(
+                "anthropic",
+                &[&format!("regional/{SONNET}"), SONNET],
+                &TokenKind::INPUT,
+                ON,
+                None,
+                &Tags::new(),
+            )
+        };
+        assert_eq!(price(&table), Some(usd("3.3")));
+        assert_eq!(regional_names(SONNET, eu).len(), 3);
+        table
+            .insert(named(
+                SONNET,
+                TokenKind::INPUT,
+                "2",
+                PriceSource::Organization,
+            ))
+            .unwrap();
+        assert_eq!(price(&table), Some(usd("2")));
+        // A row entered by hand for the region wins over that.
+        table
+            .insert(named(
+                &format!("regional/{SONNET}"),
+                TokenKind::INPUT,
+                "2.2",
+                PriceSource::Organization,
+            ))
+            .unwrap();
+        assert_eq!(price(&table), Some(usd("2.2")));
+    }
+
+    #[test]
+    fn a_model_known_only_in_a_region_is_priced_there_and_nowhere_else() {
+        let mut table = PriceTable::new(Currency::USD);
+        table
+            .insert(named(
+                "eu/gpt-5.1",
+                TokenKind::INPUT,
+                "1.375",
+                PriceSource::Managed,
+            ))
+            .unwrap();
+        let cost = |provider: Option<&str>, region: Option<&str>| {
+            table
+                .cost_for(
+                    Some(&input(1_000_000)),
+                    Priced::model(provider, "gpt-5.1").in_region(region),
+                    MARCH,
+                    None,
+                    &Tags::new(),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            cost(Some("anthropic"), Some("eu")).amount,
+            Some(usd("1.375"))
+        );
+        assert_eq!(cost(None, Some("eu")).amount, Some(usd("1.375")));
+        assert_eq!(cost(Some("anthropic"), None).label, CostLabel::NotPricedYet);
+        assert_eq!(cost(None, None).label, CostLabel::NotPricedYet);
+        assert_eq!(
+            cost(Some("openai"), Some("eu")).label,
+            CostLabel::NotPricedYet
         );
     }
 

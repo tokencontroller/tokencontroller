@@ -13,6 +13,20 @@ valid from today (UTC), and a model LiteLLM drops keeps its rows. The commit
 read goes into prices/litellm-commit. prices/overrides.csv is ours and is
 never touched here; its rows win over these (apps/server price_table).
 
+Regional prices keep the region in front of the model name, as the price
+table looks them up for a message that says where it ran: LiteLLM's Azure
+data zone entries (`azure/eu/gpt-5.1` becomes `eu/gpt-5.1`), its Bedrock
+in-region entries (`bedrock/eu-central-1/...` becomes `eu-central-1/...`),
+and rows worked out from LiteLLM's regional multipliers: `regional/<model>`
+for a Vertex model whose regional endpoints cost more than the global one,
+`eu/<model>` and `us/<model>` for an OpenAI model with data residency.
+
+Long prompt prices keep the threshold in front of every other name (ADR
+0037): LiteLLM's `input_cost_per_token_above_100k_tokens` becomes the row
+`above_100k/<model>` (and `above_100k/batch/<model>`, `above_100k/us/<model>`
+for its tiers and regions), which the price table uses for a call whose
+prompt (input, cache reads and cache writes) is over 100,000 tokens.
+
 Standard library only. Prints what changed.
 """
 
@@ -23,6 +37,7 @@ import datetime
 import decimal
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import urllib.request
@@ -53,6 +68,24 @@ PROVIDERS = {
 # The prefix LiteLLM puts in front of some model names, by its provider key.
 PREFIXES = ("vertex_ai/", "gemini/", "azure/", "azure_ai/", "bedrock/", "github_copilot/", "anthropic/", "openai/")
 
+# The regions LiteLLM writes between the prefix and the model name that we
+# keep, by our provider: Azure's data zones, and AWS regions. Anything else
+# there (a publisher, a commitment term, a route) is left out as before.
+AZURE_ZONES = {"eu", "us"}
+AWS_REGION = re.compile(r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$")
+
+# LiteLLM's multipliers for regional prices: the field, and the region name
+# the rows get in front of the model. Vertex charges one price for every
+# regional or multi-region endpoint and less for the global one; OpenAI
+# charges more for data residency in the EU and the US.
+REGIONAL_MULTIPLIERS = {
+    "gcp_vertex": (("regional_endpoint_uplift_multiplier", "regional"),),
+    "openai": (
+        ("regional_processing_uplift_multiplier_eu", "eu"),
+        ("regional_processing_uplift_multiplier_us", "us"),
+    ),
+}
+
 # LiteLLM's field -> our token kind (ADR 0028: kinds are open names).
 KINDS = {
     "input": "input_cost_per_token",
@@ -60,7 +93,37 @@ KINDS = {
     "cache_read": "cache_read_input_token_cost",
     "cache_write": "cache_creation_input_token_cost",
     "cache_write_1h": "cache_creation_input_token_cost_above_1hr",
+    "cache_write_12h": "cache_creation_input_token_cost_above_12hr",
 }
+
+# A model with a 12-hour cache write price (OpenAI) keeps its cache for 30
+# minutes by default: its plain cache write price is the 30-minute one, and
+# OpenAI's usage object tells the two apart (ADR 0035).
+HALF_HOUR_WRITE = ("cache_write_30m", "cache_write", "cache_write_12h")
+
+# LiteLLM's suffix for a service tier's prices -> the tier name the rows get
+# in front of the model (ADR 0035). OpenAI renamed Priority processing to
+# Fast mode; its API answers "priority" for it, which the price table reads
+# as "fast".
+TIERS = {
+    "_batches": "batch",
+    "_flex": "flex",
+    "_priority": "fast",
+    "_ultrafast": "ultrafast",
+}
+
+# Tier prices LiteLLM lists as a multiplier of the standard ones, in
+# `provider_specific_entry`, by our provider: Anthropic's fast mode.
+TIER_MULTIPLIERS = {"anthropic": (("fast", "fast"),)}
+
+# Where a provider documents a tier as one multiplier of every token price,
+# a kind LiteLLM lists no tier price for is worked out from it: Anthropic's
+# Batch API is 50 percent of every price, cache writes and reads included.
+TIER_DISCOUNTS = {("anthropic", "batch"): "0.5"}
+
+# Regional prices LiteLLM lists as a multiplier in `provider_specific_entry`,
+# by our provider: Anthropic's US-only inference (`inference_geo: "us"`).
+REGIONAL_ENTRY_MULTIPLIERS = {"anthropic": (("us", "us"),)}
 
 # LiteLLM's price of one web search, by search context size. Providers that
 # charge per search (Anthropic: 10 US dollars per 1,000) charge one price for
@@ -94,15 +157,130 @@ def per_million(cost: object) -> str | None:
     return text
 
 
-def model_name(key: str) -> str | None:
-    """The model as a harness reports it, or None for names no harness sends."""
+def model_name(key: str, provider: str = "") -> str | None:
+    """The model as a harness reports it, or None for names no harness sends.
+
+    A regional entry keeps its region in front: `eu/gpt-5.1` for Azure's EU
+    data zone, `eu-central-1/anthropic.claude-v2:1` for a Bedrock region.
+    """
     for prefix in PREFIXES:
         if key.startswith(prefix):
             key = key[len(prefix):]
             break
-    if "/" in key or key.startswith("ft:") or not key:
+    if key.startswith("ft:") or not key:
         return None
+    if "/" in key:
+        region, _, rest = key.partition("/")
+        kept = (provider == "azure_foundry" and region in AZURE_ZONES) or (
+            provider == "aws_bedrock" and AWS_REGION.match(region) is not None
+        )
+        if not kept or not rest or "/" in rest or rest.startswith("ft:"):
+            return None
     return key
+
+
+def times(price: str, multiplier: object) -> str | None:
+    """A price per million times a multiplier, at most 9 decimals."""
+    if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float, str)):
+        return None
+    try:
+        factor = decimal.Decimal(str(multiplier))
+    except decimal.InvalidOperation:
+        return None
+    if factor <= 0:
+        return None
+    value = (decimal.Decimal(price) * factor).quantize(decimal.Decimal("0.000000001"), rounding=decimal.ROUND_HALF_UP).normalize()
+    return format(value, "f")
+
+
+def regional(provider: str, model: str, entry: dict, rows: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
+    """The regional names and token prices LiteLLM's multipliers give a model."""
+    found = []
+    specific = entry.get("provider_specific_entry")
+    specific = specific if isinstance(specific, dict) else {}
+    multipliers = [(entry.get(field), region) for field, region in REGIONAL_MULTIPLIERS.get(provider, ())]
+    multipliers += [(specific.get(field), region) for field, region in REGIONAL_ENTRY_MULTIPLIERS.get(provider, ())]
+    for multiplier, region in multipliers:
+        if multiplier is None or "/" in model:
+            continue
+        scaled = {kind: times(price, multiplier) for kind, price in rows.items()}
+        if all(price is not None for price in scaled.values()):
+            found.append((f"{region}/{model}", {kind: price for kind, price in scaled.items() if price is not None}))
+    return found
+
+
+# LiteLLM's fields for prices of prompts over a number of tokens, such as
+# `input_cost_per_token_above_200k_tokens`; a tier's suffix may follow.
+ABOVE = re.compile(r"_above_([0-9]+)k_tokens")
+
+
+def token_prices(entry: dict, suffix: str = "") -> dict[str, str]:
+    """A LiteLLM entry's token prices by our kind, for one tier's suffix."""
+    rows = {}
+    for kind, field in KINDS.items():
+        price = per_million(entry.get(field + suffix))
+        if price is not None:
+            rows[kind] = price
+    half_hour, plain, half_day = HALF_HOUR_WRITE
+    if half_day in rows and plain in rows:
+        rows[half_hour] = rows[plain]
+    return rows
+
+
+def tiered(provider: str, model: str, entry: dict, rows: dict[str, str], above: str = "") -> list[tuple[str, dict[str, str]]]:
+    """The tier names and token prices of a model: `batch/<model>` and the
+    like, from LiteLLM's tier prices or its tier multipliers, each with its
+    regional names in front of the model. With `above` (such as
+    `_above_200k_tokens`), the tier prices of a long prompt."""
+    if "/" in model:
+        return []
+    tiers: list[tuple[str, dict[str, str]]] = []
+    for suffix, tier in TIERS.items():
+        own = token_prices(entry, above + suffix)
+        if "input" not in own or "output" not in own:
+            continue
+        discount = TIER_DISCOUNTS.get((provider, tier))
+        if discount is not None:
+            for kind, price in rows.items():
+                if kind not in own:
+                    scaled = times(price, discount)
+                    if scaled is not None:
+                        own[kind] = scaled
+        tiers.append((tier, own))
+    specific = entry.get("provider_specific_entry")
+    specific = specific if isinstance(specific, dict) else {}
+    for field, tier in TIER_MULTIPLIERS.get(provider, ()):
+        if field not in specific or any(name == tier for name, _ in tiers):
+            continue
+        scaled = {kind: times(price, specific[field]) for kind, price in rows.items()}
+        if all(price is not None for price in scaled.values()):
+            tiers.append((tier, {kind: price for kind, price in scaled.items() if price is not None}))
+    found = []
+    for tier, own in tiers:
+        found.append((f"{tier}/{model}", own))
+        found.extend((f"{tier}/{name}", scaled) for name, scaled in regional(provider, model, entry, own))
+    return found
+
+
+def long_prompts(provider: str, model: str, entry: dict) -> list[tuple[str, dict[str, str]]]:
+    """The names and token prices of a model's long prompts: for each
+    threshold LiteLLM lists, `above_<n>k/<name>` for the model and each of
+    its tier and regional names. A kind with no price of its own over the
+    threshold is left out: the price table then takes the price under it."""
+    found = []
+    thresholds = sorted({int(match.group(1)) for key in entry for match in [ABOVE.search(key)] if match})
+    for threshold in thresholds:
+        above = f"_above_{threshold}k_tokens"
+        own = token_prices(entry, above)
+        if not own:
+            continue
+        # A provider that lists no cache write price charges cache writes as
+        # input, also over the threshold.
+        if KINDS["cache_write"] not in entry and "input" in own:
+            own.setdefault("cache_write", own["input"])
+        names = [(model, own), *regional(provider, model, entry, own), *tiered(provider, model, entry, own, above)]
+        found.extend((f"above_{threshold}k/{name}", prices) for name, prices in names)
+    return found
 
 
 def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
@@ -119,38 +297,41 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
         if not isinstance(entry, dict) or entry.get("mode") not in MODES:
             continue
         provider = PROVIDERS.get(entry.get("litellm_provider"))
-        model = model_name(key)
-        if provider is None or model is None:
+        if provider is None:
             continue
-        rows = {}
-        for kind, field in KINDS.items():
-            price = per_million(entry.get(field))
-            if price is not None:
-                rows[kind] = price
+        model = model_name(key, provider)
+        if model is None:
+            continue
+        rows = token_prices(entry)
         if "input" not in rows or "output" not in rows:
             continue
+        # A provider that lists no cache write price charges cache writes as
+        # input: the tokens are billed as plain input.
+        rows.setdefault("cache_write", rows["input"])
+        derived = [*regional(provider, model, entry, rows), *tiered(provider, model, entry, rows)]
         search = entry.get(SEARCH_FIELD)
         if isinstance(search, dict):
             price = per_million(search.get(SEARCH_SIZE))
             if price is not None:
-                searches.setdefault((provider, model), set()).add(price)
-        # A provider that lists no cache write price charges cache writes as
-        # input: the tokens are billed as plain input.
-        rows.setdefault("cache_write", rows["input"])
-        name = (provider, model)
-        if name in dropped:
-            continue
-        if name in seen:
-            before = {k: v for (p, m, k), v in prices.items() if (p, m) == name}
-            if before != rows:
-                conflicts.append(f"{provider}/{model}: {seen[name]} and {key} differ; left out")
-                for kind in before:
-                    del prices[(provider, model, kind)]
-                dropped.add(name)
-            continue
-        seen[name] = key
-        for kind, price in rows.items():
-            prices[(provider, model, kind)] = price
+                # A web search costs the same in every region and tier: it
+                # is a fee per search, not a token price.
+                for named in [model, *(name for name, _ in derived)]:
+                    searches.setdefault((provider, named), set()).add(price)
+        for named, named_rows in [(model, rows), *derived, *long_prompts(provider, model, entry)]:
+            name = (provider, named)
+            if name in dropped:
+                continue
+            if name in seen:
+                before = {k: v for (p, m, k), v in prices.items() if (p, m) == name}
+                if before != named_rows:
+                    conflicts.append(f"{provider}/{named}: {seen[name]} and {key} differ; left out")
+                    for kind in before:
+                        del prices[(provider, named, kind)]
+                    dropped.add(name)
+                continue
+            seen[name] = key
+            for kind, price in named_rows.items():
+                prices[(provider, named, kind)] = price
     for (provider, model), found in sorted(searches.items()):
         if (provider, model) not in seen or (provider, model) in dropped:
             continue

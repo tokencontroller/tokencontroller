@@ -24,7 +24,7 @@ type Kind = "" | BillCloud;
 const kinds: { value: Kind; label: string; hint: string }[] = [
   { value: "", label: "Bills in the bill schema's columns", hint: "A header naming provider, from, to, amount and currency, optionally exchange_rate, contract, contract_kind, fee and extra_usage, then one row per bill." },
   { value: "bedrock", label: "AWS Cost and Usage Report, for Bedrock", hint: "The report as AWS exports it. Amazon Bedrock usage inside the month is the bill." },
-  { value: "vertex", label: "Google Cloud billing export, for Vertex AI", hint: "The cost table download or a BigQuery export saved as CSV. Vertex AI usage inside the month is the bill." },
+  { value: "vertex", label: "Google Cloud billing export, for Agent Platform (Vertex AI)", hint: "The cost table download or a BigQuery export saved as CSV. Agent Platform usage inside the month is the bill." },
   { value: "foundry", label: "Azure cost export, for Foundry", hint: "The export from Cost Management. Foundry usage inside the month is the bill." },
 ];
 
@@ -87,7 +87,7 @@ function Problem({ problem, text }: { problem: BillCsvProblem; text: string }) {
 }
 
 /** A dashed box that takes a CSV file by click or drop. */
-function FileDrop({ file, onFile }: { file: File | null; onFile: (file: File | null) => void }) {
+export function FileDrop({ file, onFile }: { file: File | null; onFile: (file: File | null) => void }) {
   const [over, setOver] = useState(false);
   return (
     <label
@@ -217,6 +217,7 @@ export function UploadCsvDialog({ open, onOpenChange }: { open: boolean; onOpenC
               { key: "amount", header: "Amount", align: "right", cell: (b) => <Amount value={b.amount} currency={b.currency} /> },
               { key: "rate", header: "Exchange rate", align: "right", cell: (b) => (b.exchange_rate ? <span className="num">{b.exchange_rate}</span> : <span className="text-muted">filled in</span>) },
               ...(kind ? [{ key: "lines", header: "Lines summed", align: "right" as const, cell: (b: BillCsvBill) => <span className="num">{String(b.lines)}</span> }] : []),
+              ...(kind && bills.some((b) => b.fee) ? [{ key: "fee", header: "Provisioned throughput", align: "right" as const, cell: (b: BillCsvBill) => (b.fee ? <Amount value={b.fee} currency={b.currency} /> : <span className="text-muted">none</span>) }] : []),
               { key: "standing", header: "Against the bill in force", cell: (b) => <StandingCell standing={standingOf(b)} /> },
             ]}
           />

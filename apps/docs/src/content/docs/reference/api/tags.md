@@ -159,11 +159,13 @@ The worked month has two rules on `contract` at order 10: `organization.id` matc
   "attribute_values": [ … ],
   "attributes": { "team": "web" },
   "price_table": [ … ],
+  "submissions": [ … ],
+  "asked_to_submit": null,
   "as_of": "2026-03-10T07:00:00Z"
 }
 ```
 
-`rules` are the organization's and your own in order, `names` every tag and attribute name, `tag_values` the values you may view, `attributes` yours today, `price_table` the [rows in force](/reference/api/organization#price-table).
+`rules` are the organization's and your own in order, `names` every tag and attribute name, `tag_values` the values you may view plus the contracts your rules set (with only their key, provider and kind, so `tc` prices them as the service does), `attributes` yours today, `price_table` the [rows in force](/reference/api/organization#price-table) in US dollars, `submissions` your own in the [submission shape](/reference/api/organization#submissions), the latest first, and `asked_to_submit` the earliest open [request to submit](/reference/api/organization#submissions) you have not met yet, or `null`. `tc` reads exactly this answer, and its tests run the quick start against the real service, so the two cannot drift.
 
 ## Jira {#tag-sources}
 

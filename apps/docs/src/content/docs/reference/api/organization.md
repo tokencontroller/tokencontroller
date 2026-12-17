@@ -11,9 +11,11 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `GET /organization/member-limit` | The member count and the plan's limit. | Anyone |
 | `GET /members` | Everyone in the organization. | Anyone |
 | `POST /members` | Invite someone by email. | Org manager, in the web app |
-| `PATCH /members/{id}`, `DELETE /members/{id}` | Change a member's name, email, role or filters; remove a member. | Org manager, in the web app |
+| `PATCH /members/{id}`, `DELETE /members/{id}` | Change a member's name, email, role, filters or other ids; remove a member. | Org manager, in the web app |
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
+| `POST /members/import` | Invite people and set their attributes and other ids from a CSV file. | Org manager, in the web app |
+| `GET /telemetry-people` | Spend on no person with the ids it carried, the spend that carried none, and the ids that named members. | Org manager |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
 | `GET /cutoff`, `POST /cutoff` | The cutoff; move it. | Anyone; org manager, in the web app |
 | `GET /submissions`, `POST /submissions` | Submissions you may see; submit your messages since your last submit. | Anyone, for themselves |
@@ -21,7 +23,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `GET /submit-requests`, `POST /submit-requests` | The open requests to submit; ask everyone to submit by a day. | Anyone; org manager, in the web app |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{id}` | Your tokens; create one; revoke one. | Anyone for their own, in the web app |
 | `POST /api-tokens/{id}/hand-over` | Move a service token to another member. | Its owner or an org manager, in the web app |
-| `GET /price-table`, `POST /price-table/rows` | The rows in force; add a row of your own or a contract's own price. | Anyone; org manager, in the web app |
+| `GET /price-table`, `POST /price-table/rows`, `POST /price-table/same-as` | The rows in force; add a row of your own or a contract's own price; price a name a cloud gives a model as a model the table has. | Anyone; org manager, in the web app |
 | `GET /price-connections`, `POST /price-connections`, `DELETE /price-connections/{id}` | Claude Code's managed settings: the connection with its groups and clashes; connect with an Admin API key, a contract and an attribute name; disconnect. See [Price table](/account/price-table#claude-code). | Org manager, in the web app |
 | `PUT /price-connections/{id}/groups/{group_id}`, `POST /price-connections/{id}/import` | The attribute value for one RBAC group; read the settings now. | Org manager, in the web app |
 | `POST /reversals` | Reverse any event by id. | Whoever recorded it, whoever holds its capability on its filter, or an org manager |
@@ -65,6 +67,7 @@ POST /api/v1/members
     "role": "agent_manager",
     "attributes": { "team": "web" },
     "filters": [],
+    "other_ids": [],
     "status": "invited",
     "invited_at": "2026-02-01T09:20:00Z",
     "joined_at": null
@@ -73,7 +76,64 @@ POST /api/v1/members
 }
 ```
 
-The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role` or `filters`; a new role or new filters replace the grants the old ones gave. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+
+### Telemetry's people {#telemetry-people}
+
+`GET /telemetry-people` answers what telemetry said about people:
+
+```json
+{
+  "currency": "USD",
+  "no_person_messages": 12,
+  "no_person_cost": "11.45",
+  "no_person": [
+    { "attribute": "user.email", "id": "mei.lin@fernhill-old.example", "messages": 9, "cost": "8.20", "hosts": ["mei-mbp"], "last_at": "2026-12-03T10:12:00Z" }
+  ],
+  "no_id": [
+    { "agent": "codex-cli", "host": "build-01", "messages": 3, "sessions": 2, "cost": "3.25", "last_at": "2026-12-03T09:40:00Z" }
+  ],
+  "claimed": [
+    { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
+  ]
+}
+```
+
+`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
+
+### Import from a CSV file {#import}
+
+```http
+POST /api/v1/members/import
+
+{ "csv": "email,name,team,other_ids\nmei@fernhill.example,Mei Lin,data,mei-gh\n", "preview": true }
+```
+
+`csv` is the file's text, with the columns on [People](/account/people#import). `preview` (default `false`) only checks the file. `send_invites` (default `true`) emails each new person their invite. `200`:
+
+```json
+{
+  "rows": [
+    {
+      "line": 2,
+      "email": "mei@fernhill.example",
+      "name": "Mei Lin",
+      "role": "agent_manager",
+      "attributes": { "team": "data" },
+      "other_ids": ["mei-gh"],
+      "outcome": "invite",
+      "error": null
+    }
+  ],
+  "invited": 1,
+  "updated": 0,
+  "new_values": ["team: data"],
+  "errors": 0,
+  "imported": false
+}
+```
+
+`outcome` is `invite`, `update`, `unchanged` or `error`, with the reason in `error`; `line` counts the header as line 1. `new_values` are the attribute values the import adds. Without `preview`, a file with any error is refused with `400`, which names the first line, and nothing is written. `400` also for a column that is no attribute name of the organization, a file without an `email` column, or more than 1,000 rows; `409` when the new people would pass the member limit.
 
 ## Grants {#grants}
 
@@ -139,7 +199,7 @@ POST /api/v1/submissions
 }
 ```
 
-An empty submit says there was nothing to add. `409` when you already submitted up to that day. `GET /submissions` lists your own and those with messages inside a filter you view; `person=` keeps one person's. `POST /submissions/{id}/approve`, and `/reject` with `{"reason": "wrong client"}`, set `status` to `approved` or `rejected`; a rejected submission goes back to its person's [review list](/attribute/review), and its days are open to submit again. Approving needs approve on a filter the messages are in, never your own. See [Submit](/account/submit).
+An empty submit says there was nothing to add. When the day is already inside a submission of yours and messages of yours arrived there since, or a split on one of your sessions there changed, that window is submitted again: its `status` goes back to `submitted`, so an approval starts over. `409` when you already submitted up to that day and nothing arrived or changed since. `GET /submissions` lists your own and those with messages inside a filter you view; `person=` keeps one person's. `POST /submissions/{id}/approve`, and `/reject` with `{"reason": "wrong client"}`, set `status` to `approved` or `rejected`; a rejected submission goes back to its person's [review list](/attribute/review), and its days are open to submit again. Approving needs approve on a filter the messages are in, never your own. See [Submit](/account/submit).
 
 `POST /submit-requests` with `{"until": "2026-04-03", "message": "March figures go to finance on Friday"}` asks everyone to submit by a day; each person who has not submitted gets one email. `GET /submit-requests` lists the open requests with `id`, `requested_by`, `requested_at`, `until`, `message` and `done`, whether you have submitted up to the request's day.
 
@@ -151,7 +211,7 @@ POST /api/v1/api-tokens
 { "kind": "service", "name": "review bot" }
 ```
 
-`kind` is `service`, `read` or `organization`; anyone creates service and read tokens for themselves, only an org manager the organization token. `201`, the only time the secret is shown:
+`kind` is `service`, `read` or `organization`; anyone creates service and read tokens for themselves, only an org manager the organization token. An organization token may take `person_id`, a member: it is then for that person (`pins_person: true`, and `person_id` is theirs), and all telemetry sent with it is theirs, whatever ids the agent sends ([a token for one person](/collect/telemetry#claims)). `400` for `person_id` on another kind or someone who is not a member. `201`, the only time the secret is shown:
 
 ```json
 {
@@ -161,6 +221,7 @@ POST /api/v1/api-tokens
   "shown_prefix": "tc_svc_3f9a",
   "person_id": "9b4d…",
   "needs_owner": false,
+  "pins_person": false,
   "created_at": "2026-02-10T11:00:00Z",
   "last_used_at": null,
   "token": "tc_svc_3f9a…"
@@ -205,6 +266,16 @@ POST /api/v1/price-table/rows
 ```
 
 `provider` is one the price table names rows under: `anthropic`, `openai`, `google`, `aws_bedrock`, `gcp_vertex`, `azure_foundry`, `github`, `cursor` or `other`. `kind` is any token kind, such as `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h` or `reasoning`. `contract` must be a contract on record with the same provider. `201` with the row; `409` when the same row is already in force. A wrong row is reversed by its `id`; managed rows cannot be reversed. The columns are on [Price tables](/reference/pricing-tables).
+
+`POST /price-table/same-as` prices a name a cloud gives a model, such as a Bedrock application inference profile ARN or an Azure deployment name, as a model the table has under the same provider:
+
+```http
+POST /api/v1/price-table/same-as
+
+{ "provider": "aws_bedrock", "model": "arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop", "same_as": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" }
+```
+
+`201` with the rows it added: one of your own for the name for every token kind and valid-from date of the model's rows, at the price that counts for every contract on that day, and the same for its long prompt rows (`above_200k/<model>` becomes `above_200k/<name>`; see [Long prompts](/reference/pricing-tables#long-prompts)). They are ordinary rows, so a later price change of the model does not move them; reverse them by their `id`. `400` when the model has no prices under the provider; `409` when the name already has them. See [Names a cloud gives a model](/account/price-table#names).
 
 ## Reversals {#reversals}
 

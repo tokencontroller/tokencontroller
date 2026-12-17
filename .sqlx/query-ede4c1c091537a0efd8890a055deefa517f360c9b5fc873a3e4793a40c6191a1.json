@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, endpoint, content_type, body, received_by FROM received_records\n         WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
+  "query": "SELECT id, endpoint, content_type, body, received_by, person_pinned FROM received_records\n         WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "received_by"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "person_pinned",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "received_records",
+            "name": "person_pinned"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "a5e8aa55380accc7bb2b42ecd85237c5f70bc905a756e0c1ce6cd6d535303c55"
+  "hash": "ede4c1c091537a0efd8890a055deefa517f360c9b5fc873a3e4793a40c6191a1"
 }

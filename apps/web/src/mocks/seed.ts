@@ -7,6 +7,7 @@
 
 import type {
   ApiToken,
+  TelemetryPeople,
   BillConnection,
   Cutoff,
   EventView,
@@ -70,6 +71,8 @@ export interface MockContract {
   kind: "metered" | "flat";
   /** Nanos of US dollars, flat contracts only. */
   fee: number | null;
+  /** Fixed shares of a flat contract's fee; left out, it follows usage. */
+  fee_shares?: { by: string; percents: Record<string, number> } | null;
 }
 
 /** A contract set by hand on a whole session. */
@@ -170,6 +173,8 @@ export interface Db {
   rules: Rule[];
   saved: SavedReport[];
   tokens: ApiToken[];
+  /** What GET /telemetry-people answers: spend on no person and the ids that named members. */
+  telemetryPeople: TelemetryPeople;
   tagSources: TagSource[];
   events: EventView[];
   nextId: number;
@@ -190,6 +195,7 @@ function member(id: string, name: string, email: string, role: Member["role"], a
     role,
     attributes: attributes,
     filters: filters,
+    other_ids: [],
     status: joined ? "joined" : "invited",
     invited_at: SETUP,
     joined_at: joined ? SETUP : null,
@@ -450,7 +456,23 @@ export function createDb(): Db {
       { id: "rul_seed_review_bot", name: "review bot on the API", signal: "agent_name", pattern: "^review bot$", tag_name: "contract", key: "anthropic-api", order: 11, scope: "organization", recorded_at: SETUP },
     ],
     saved: [],
-    tokens: [{ id: "tok_bot", name: "review bot", kind: "service", person_id: ids.tom, shown_prefix: "tc_svc_9f2c", created_at: SETUP, last_used_at: "2026-04-09T02:00:00Z", needs_owner: false }],
+    tokens: [{ id: "tok_bot", name: "review bot", kind: "service", person_id: ids.tom, shown_prefix: "tc_svc_9f2c", created_at: SETUP, last_used_at: "2026-04-09T02:00:00Z", needs_owner: false, pins_person: false }],
+    telemetryPeople: {
+      currency: "USD",
+      no_person_messages: 5,
+      no_person_cost: "5.10",
+      no_person: [
+        { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", hosts: ["tom-mbp"], last_at: "2026-04-08T15:10:00Z" },
+        { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", hosts: ["mara-mbp"], last_at: "2026-04-07T09:30:00Z" },
+      ],
+      no_id: [
+        { agent: "codex-cli", host: "build-01", messages: 2, sessions: 1, cost: "0.90", last_at: "2026-04-09T11:20:00Z" },
+      ],
+      claimed: [
+        { person: emails.mara, attribute: "user.email", id: emails.mara, messages: 12, hosts: ["mara-mbp"] },
+        { person: emails.tom, attribute: "user.email", id: emails.tom, messages: 5, hosts: ["build-01", "tom-mbp"] },
+      ],
+    },
     tagSources: [],
     events: [],
     nextId: 100,

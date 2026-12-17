@@ -10,7 +10,9 @@
 
 mod audit;
 mod context;
+mod import;
 mod members;
+pub mod other_ids;
 mod provisioning;
 mod role;
 pub mod rules;
@@ -50,6 +52,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(members::list_members, members::invite_member))
         .routes(routes!(members::get_member_limit))
+        .routes(routes!(import::import_people))
         .routes(routes!(members::update_member, members::remove_member))
         .routes(routes!(members::set_filters))
         .routes(routes!(members::resend_invite))
@@ -277,6 +280,28 @@ pub async fn check_room_for_one_more(
         return Err(ApiError::Conflict(limit.message));
     }
     Ok(())
+}
+
+/// Whether an organization collects its agents' usage by telemetry: it
+/// has an organization token in force, or telemetry has arrived. Its
+/// invites then say there is nothing to install.
+///
+/// # Errors
+///
+/// A database error.
+pub async fn sends_telemetry(db: &PgPool, organization_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM api_tokens
+               WHERE organization_id = $1 AND kind = 'organization' AND revoked_at IS NULL
+           ) OR EXISTS (
+               SELECT 1 FROM received_records
+               WHERE organization_id = $1 AND endpoint LIKE 'otlp-%'
+           ) AS "sends!""#,
+        organization_id
+    )
+    .fetch_one(db)
+    .await
 }
 
 #[cfg(test)]

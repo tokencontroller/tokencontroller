@@ -21,12 +21,58 @@ test("an org manager reads the checks and adds a bill by hand", async ({ page })
 
   await page.getByRole("button", { name: "Add a bill" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a bill" });
-  await dialog.getByLabel("Contract").selectOption("anthropic-api");
+  await dialog.getByLabel("Pay as you go").check();
+  // Anthropic's only pay-as-you-go contract is picked for it.
+  await expect(dialog.getByRole("combobox", { name: /^Contract/ })).toHaveValue("anthropic-api");
   await dialog.getByLabel("First day").fill("2026-03-01");
   await dialog.getByLabel("Last day").fill("2026-03-31");
   await dialog.getByLabel("Amount").fill("200");
+  await dialog.getByRole("combobox", { name: /^Currency/ }).selectOption("USD");
   await dialog.getByRole("button", { name: "Add the bill" }).click();
   await expect(api.getByText("a message is wrong")).toBeVisible();
+});
+
+// Docs: Bills, by hand. A seat plan typed in, in euros, under a new contract
+// named in plain words: its check shows at once, in the organization's
+// reporting currency (US dollars here) with the bill as invoiced beside it,
+// and the contract shows the fee of its bill.
+test("a seat plan typed in shows under the checks with its fee", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.getByRole("button", { name: "Add a bill" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a bill" });
+  await expect(dialog.getByLabel("Seat plan or subscription")).toBeChecked();
+  await dialog.getByRole("combobox", { name: /^Provider/ }).selectOption("openai");
+  await expect(dialog.getByRole("combobox", { name: /^Contract/ })).toHaveValue("__new");
+  await dialog.getByLabel("Name of the new contract").fill("ChatGPT Business");
+  await expect(dialog.getByText("Saved as chatgpt-business")).toBeVisible();
+  await dialog.getByLabel("First day").fill("2026-03-01");
+  await dialog.getByLabel("Last day").fill("2026-03-31");
+  await dialog.getByLabel("Plan fee").fill("180");
+  await dialog.getByRole("combobox", { name: /^Currency/ }).selectOption("EUR");
+  await dialog.getByRole("button", { name: "Add the bill" }).click();
+  const check = page.getByRole("group", { name: /^chatgpt-business/ });
+  // 180 euros at the mock's 1.25 dollars per euro.
+  await expect(check.getByText("$225.00").first()).toBeVisible();
+  await expect(check.getByText("Invoiced")).toContainText("€180.00");
+  // No message yet: nothing is covered, so no green badge.
+  await expect(check.getByText("no usage yet")).toBeVisible();
+  await expect(check.getByText("covered", { exact: true })).toHaveCount(0);
+  const contracts = page.getByRole("table", { name: "Contracts" });
+  await expect(contracts.locator("tr").filter({ hasText: "chatgpt-business" }).getByText("€180.00").filter({ visible: true })).toBeVisible();
+});
+
+// A bill whose currency has no exchange rate yet still stands among the checks.
+test("a bill without an exchange rate waits among the checks", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.getByRole("button", { name: "Upload CSV" }).click();
+  const dialog = page.getByRole("dialog", { name: "Upload a CSV bill" });
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "bills.csv", mimeType: "text/csv", buffer: Buffer.from("provider,from,to,amount,currency\ncursor,2026-03-01,2026-03-31,9000,JPY\n") });
+  await dialog.getByRole("button", { name: "Upload the bill" }).click();
+  const waiting = page.getByRole("group", { name: /^cursor/ });
+  await expect(waiting.getByText("not checked yet")).toBeVisible();
+  await expect(waiting.getByText("¥9,000").first()).toBeVisible();
 });
 
 // Docs: Bills and reconciliation > CSV. The upload shows what it read before

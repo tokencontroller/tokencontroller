@@ -13,14 +13,14 @@ import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
 import { downloadFile } from "@/lib/csv";
-import { formatDateTime } from "@/lib/format";
-import { refreshAll, useMe, usePersonName } from "@/lib/queries";
+import { displayName, formatDateTime } from "@/lib/format";
+import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 
-const tokenKinds: { kind: ApiTokenKind; label: string; orgManager?: boolean }[] = [
-  { kind: "service", label: "Service token: CI and automation report as you" },
-  { kind: "read", label: "Read token: reads what you may view" },
-  { kind: "organization", label: "Organization token", orgManager: true },
+const tokenKinds: { kind: ApiTokenKind; label: string; hint: string; orgManager?: boolean }[] = [
+  { kind: "service", label: "Service token: CI and automation report as you", hint: "Starts with tc_svc_. Token entries sent with it are yours." },
+  { kind: "read", label: "Read token: reads what you may view", hint: "Starts with tc_read_. For reports and scripts that only read." },
+  { kind: "organization", label: "Organization token: telemetry from every agent", hint: "Starts with tc_org_. Agents push telemetry with it, for example from Claude Code's managed settings. Each message lands on the member the agent names, or on no person.", orgManager: true },
 ];
 
 // Docs: Organizations; Roles (the person of a message). The organization's
@@ -100,14 +100,18 @@ function ApiTokens() {
   const personName = usePersonName();
   const [kind, setKind] = useState<ApiTokenKind>("service");
   const [name, setName] = useState("");
+  // An organization token for one person: their telemetry is theirs by the token.
+  const [forPerson, setForPerson] = useState("");
+  const people = usePeople();
   const [created, setCreated] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const create = useMutation({
-    mutationFn: () => api.createApiToken(kind, name),
+    mutationFn: () => api.createApiToken(kind, name, kind === "organization" && forPerson ? forPerson : undefined),
     onSuccess: async (t) => {
       await refreshAll();
       setCreated(t.token);
       setName("");
+      setForPerson("");
       setOpen(false);
     },
   });
@@ -131,7 +135,7 @@ function ApiTokens() {
           empty="No API tokens."
           columns={[
             { key: "name", header: "Name", cell: (t) => <span className="font-medium">{t.name}</span> },
-            { key: "kind", header: "Access", cell: (t) => <Badge>{t.kind}</Badge> },
+            { key: "kind", header: "Access", cell: (t) => <span className="inline-flex gap-1"><Badge>{t.kind}</Badge>{t.pins_person ? <Badge tone="accent">one person</Badge> : null}</span> },
             { key: "person", header: "Person", cell: (t) => personName(t.person_id) },
             { key: "prefix", header: "Starts with", wide: true, cell: (t) => <span className="font-mono text-caption text-muted">{t.shown_prefix}</span> },
             { key: "used", header: "Last used", wide: true, cell: (t) => <span className="text-muted">{t.last_used_at ? formatDateTime(t.last_used_at) : "never"}</span> },
@@ -148,11 +152,19 @@ function ApiTokens() {
             create.mutate();
           }}
         >
-          <Field label="Access">
+          <Field label="Access" hint={tokenKinds.find((k) => k.kind === kind)?.hint}>
             <Select value={kind} onChange={(e) => setKind(e.target.value as ApiTokenKind)}>
               {tokenKinds.filter((k) => !k.orgManager || hasRole(me.person, "org_manager")).map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
             </Select>
           </Field>
+          {kind === "organization" ? (
+            <Field label="For" hint="A token for one person puts everything sent with it on them, whatever the agent claims. Put it on their machine instead of the shared one.">
+              <Select value={forPerson} onChange={(e) => setForPerson(e.target.value)}>
+                <option value="">Everyone: each message is the member the agent names</option>
+                {(people.data ?? []).map((p) => <option key={p.id} value={p.id}>{`Only ${displayName(p)}`}</option>)}
+              </Select>
+            </Field>
+          ) : null}
           <Field label="Token name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
           <FormError error={create.error} />
           <div className="flex justify-end gap-2">

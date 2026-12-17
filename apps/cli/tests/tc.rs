@@ -295,44 +295,70 @@ fn handle(stream: TcpStream, answer: &Answer, seen: &Mutex<Vec<Seen>>) -> TestRe
     Ok(())
 }
 
-/// The organization's context: euros, two features on record with their
-/// project, one rule that finds a feature key in the branch and one that
-/// puts the ops repository on a purpose, and a price table in euros.
+/// The organization's context as the service answers it (its schema
+/// `Context`; `tests/real_service.rs` reads the real one): two features on
+/// record with their project, one rule that finds a feature key in the
+/// branch and one that puts the ops repository on a purpose, and a price
+/// table in US dollars.
 fn context() -> Value {
+    let rule = |name: &str,
+                order: u32,
+                signal: &str,
+                pattern: &str,
+                tag_name: &str,
+                key: Option<&str>| {
+        json!({"id": format!("rul_{order}"), "name": name, "scope": "organization", "order": order, "signal": signal,
+               "pattern": pattern, "tag_name": tag_name, "key": key, "recorded_at": "2026-01-01T00:00:00Z"})
+    };
+    let value = |name: &str, key: &str, defaults: Value| json!({"id": format!("tv_{key}"), "name": name, "key": key, "defaults": defaults, "recorded_at": "2026-01-01T00:00:00Z"});
+    let price = |provider: &str, model: &str, kind: &str, per_million: &str| {
+        json!({"id": format!("prc_{model}_{kind}"), "provider": provider, "model": model, "kind": kind, "price_per_million": per_million,
+               "valid_from": "2026-01-01", "source": "managed", "contract": null, "attribute": null, "recorded_at": "2026-01-01T00:00:00Z"})
+    };
     json!({
-        "organization": {"name": "Kestrel Digital", "currency": "EUR"},
-        "person": {"email": "m.ortner@kestrel.example"},
-        "tag_names": ["team", "purpose", "client"],
+        "organization": {"id": "6b657374-0000-4000-8000-000000000001", "name": "Kestrel Digital", "slug": "kestrel"},
+        "person": "m.ortner@kestrel.example",
+        "reporting_currency": "USD",
+        "names": [
+            {"name": "feature", "kind": "tag", "built_in": true},
+            {"name": "project", "kind": "tag", "built_in": true},
+            {"name": "team", "kind": "tag", "built_in": false},
+            {"name": "purpose", "kind": "tag", "built_in": false},
+            {"name": "client", "kind": "tag", "built_in": false}
+        ],
         "tag_values": [
-            {"name": "feature", "key": "KD-214", "defaults": {"project": "storefront"}},
-            {"name": "feature", "key": "KD-300", "defaults": {"project": "storefront"}},
-            {"name": "feature", "key": "OPS-7", "defaults": {"project": "ops"}},
-            {"name": "project", "key": "storefront", "defaults": {"client": "acme"}},
-            {"name": "project", "key": "ops"}
+            value("feature", "KD-214", json!({"project": "storefront"})),
+            value("feature", "KD-300", json!({"project": "storefront"})),
+            value("feature", "OPS-7", json!({"project": "ops"})),
+            value("project", "storefront", json!({"client": "acme"})),
+            value("project", "ops", json!({}))
         ],
-        "attribute_values": [{"name": "team", "key": "web"}],
-        "attributes": [{"person": "me", "name": "team", "key": "web"}],
+        "attribute_values": [{"id": "av_web", "name": "team", "key": "web", "defaults": {}, "recorded_at": "2026-01-01T00:00:00Z"}],
+        "attributes": {"team": "web"},
         "rules": [
-            {"name": "key in branch", "scope": "organization", "order": 0, "signal": "branch",
-             "pattern": "(?:^|[^A-Za-z0-9_])(?P<key>(KD|OPS)-\\d+)", "then": {"key_of": {"name": "feature"}}},
-            {"name": "key in PR title", "scope": "organization", "order": 1, "signal": "pull_request_title",
-             "pattern": "(?:^|[^A-Za-z0-9_])(?P<key>(KD|OPS)-\\d+)", "then": {"key_of": {"name": "feature"}}},
-            {"name": "ops work", "scope": "organization", "order": 2, "signal": "repository",
-             "pattern": "^kestrel/ops$", "then": {"tag": {"name": "purpose", "key": "operations"}}}
+            rule("key in branch", 0, "branch", "(?:^|[^A-Za-z0-9_])(?P<key>(KD|OPS)-\\d+)", "feature", None),
+            rule("key in PR title", 1, "pull_request_title", "(?:^|[^A-Za-z0-9_])(?P<key>(KD|OPS)-\\d+)", "feature", None),
+            rule("ops work", 2, "repository", "^kestrel/ops$", "purpose", Some("operations"))
         ],
-        "my_rules": [],
         "price_table": [
-            {"provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "input", "per_million": "3", "valid_from": "2026-01-01"},
-            {"provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "output", "per_million": "15", "valid_from": "2026-01-01"},
-            {"provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "cache_read", "per_million": "0.3", "valid_from": "2026-01-01"},
-            {"provider": "openai", "model": "gpt-5", "kind": "input", "per_million": "1.25", "valid_from": "2026-01-01"},
-            {"provider": "openai", "model": "gpt-5", "kind": "output", "per_million": "10", "valid_from": "2026-01-01"},
-            {"provider": "openai", "model": "gpt-5", "kind": "cache_read", "per_million": "0.125", "valid_from": "2026-01-01"}
+            price("anthropic", "claude-sonnet-4-5", "input", "3"),
+            price("anthropic", "claude-sonnet-4-5", "output", "15"),
+            price("anthropic", "claude-sonnet-4-5", "cache_read", "0.3"),
+            price("openai", "gpt-5", "input", "1.25"),
+            price("openai", "gpt-5", "output", "10"),
+            price("openai", "gpt-5", "cache_read", "0.125")
         ],
         "cutoff": "2026-09-30",
         "submissions": [],
-        "asked_to_submit": null
+        "asked_to_submit": null,
+        "as_of": "2026-10-21T10:00:00Z"
     })
+}
+
+/// A submission as the service lists it in the context.
+fn submission(id: &str, from: &str, to: &str, status: &str, reason: Option<&str>) -> Value {
+    json!({"id": id, "person": "m.ortner@kestrel.example", "from": from, "to": to, "status": status,
+           "reason": reason, "messages": 1, "cost": "1.00"})
 }
 
 /// The review list's sessions by agent harness.
@@ -728,13 +754,16 @@ fn messages_are_submitted_with_keys_but_never_prompts() {
                 .map(|entries| {
                     entries
                         .iter()
-                        .map(|_| json!({"session_id": "s-1", "messages": 1, "cost": "4.80", "currency": "EUR", "label": "direct", "unknown_tags": []}))
+                        .map(|_| json!({"session_id": "s-1", "messages": 1, "cost": "4.80", "currency": "USD", "label": "direct", "unknown_tags": []}))
                         .collect()
                 })
                 .unwrap_or_default();
             (201, Value::Array(answered))
         }
-        "/api/v1/submissions" => (201, json!({"id": "sub-1", "status": "submitted"})),
+        "/api/v1/submissions" => (
+            201,
+            json!({"id": "sub-1", "status": "submitted", "from": "2026-10-11", "to": seen.body["to"]}),
+        ),
         _ => (404, json!({"error": "no such route"})),
     }))
     .unwrap();
@@ -745,7 +774,7 @@ fn messages_are_submitted_with_keys_but_never_prompts() {
 
     let review: Value =
         serde_json::from_str(&machine.tc_with(&["review", "--json"], &env, "").unwrap()).unwrap();
-    assert_eq!(review["currency"], "EUR");
+    assert_eq!(review["currency"], "USD");
     let codex = &by_harness(&review)["codex"];
     // The organization's rule and the feature's defaults apply, and the
     // person's own attributes close the tag set.
@@ -760,7 +789,7 @@ fn messages_are_submitted_with_keys_but_never_prompts() {
     assert_eq!(claude["cost"], "4.80");
 
     let said = machine.tc_with(&["submit"], &env, "").unwrap();
-    assert!(said.starts_with("submitted · 2 sessions · €5.44"), "{said}");
+    assert!(said.starts_with("submitted · 2 sessions · $5.44"), "{said}");
 
     let seen = service.seen();
     let posted = seen
@@ -777,7 +806,9 @@ fn messages_are_submitted_with_keys_but_never_prompts() {
         .iter()
         .find(|entry| entry["agent_harness"] == "claude-code")
         .unwrap();
-    assert_eq!(claude["local_id"], "claude-code:cc-1");
+    // The session and how many messages it had: sent again unchanged it
+    // adds nothing, grown it is read again.
+    assert_eq!(claude["local_id"], "claude-code:cc-1#2");
     sign_in_and_provider_go_out(entries);
     assert_eq!(claude["messages"].as_array().map(Vec::len), Some(2));
     assert_eq!(claude["messages"][1]["tokens"]["cache_read"], 1_000_000);
@@ -793,22 +824,20 @@ fn messages_are_submitted_with_keys_but_never_prompts() {
         .iter()
         .find(|seen| seen.path == "/api/v1/submissions")
         .unwrap();
-    assert_eq!(submission.body["from"], "2026-10-11");
+    // The service picks the window: tc says up to when.
+    assert!(submission.body["to"].is_string());
+    assert_eq!(submission.body.get("from"), None);
 
-    // Submitted sessions leave the review list. The next command reads the
+    // Submitted sessions leave the review list. The submit reads the
     // context again, since the service's submissions changed.
-    let context_reads = |service: &Service| {
-        service
-            .paths()
-            .iter()
-            .filter(|path| path.as_str() == "GET /api/v1/me/context")
-            .count()
-    };
-    let before = context_reads(&service);
+    let paths = service.paths().join("\n");
+    assert!(
+        paths.contains("POST /api/v1/submissions\nGET /api/v1/me/context"),
+        "{paths}"
+    );
     let review: Value =
         serde_json::from_str(&machine.tc_with(&["review", "--json"], &env, "").unwrap()).unwrap();
     assert_eq!(review["sessions"].as_array().map(Vec::len), Some(0));
-    assert_eq!(context_reads(&service), before + 1);
     let all: Value = serde_json::from_str(
         &machine
             .tc_with(&["review", "--all", "--json"], &env, "")
@@ -838,9 +867,13 @@ fn a_rejected_submission_brings_the_sessions_back() {
     let service = Service::start(Box::new(|seen: &Seen| match seen.path.as_str() {
         "/api/v1/me/context" => {
             let mut context = context();
-            context["submissions"] = json!([
-                {"id": "sub-9", "from": "2026-10-01", "to": "2026-10-31", "status": "rejected", "reason": "wrong client"}
-            ]);
+            context["submissions"] = json!([submission(
+                "sub-9",
+                "2026-10-01",
+                "2026-10-31",
+                "rejected",
+                Some("wrong client")
+            )]);
             (200, context)
         }
         _ => (404, json!({"error": "no such route"})),
@@ -894,7 +927,7 @@ fn the_github_action_reports_with_its_tags_and_signals() {
     let said: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(said["submitted"], 2);
     assert_eq!(said["cost"], "5.44");
-    assert_eq!(said["currency"], "EUR");
+    assert_eq!(said["currency"], "USD");
     assert!(said["share_on_features_percent"].is_number());
     let warned = String::from_utf8(output.stderr).unwrap();
     assert!(warned.contains("no tag value yet for purpose"), "{warned}");
@@ -1028,7 +1061,7 @@ fn connect_signs_in_with_a_magic_link_and_keeps_the_token() {
     assert_eq!(status["organization"], "Kestrel Digital");
     assert_eq!(status["rules"], 3);
     assert_eq!(status["cutoff"], "2026-09-30");
-    assert_eq!(status["today"]["currency"], "EUR");
+    assert_eq!(status["today"]["currency"], "USD");
 }
 
 /// The service lists the person's submissions and an org manager's request
@@ -1039,10 +1072,10 @@ fn status_shows_the_last_submit_and_a_request_to_submit() {
     let service = Service::start(Box::new(|seen: &Seen| match seen.path.as_str() {
         "/api/v1/me/context" => {
             let mut context = context();
-            context["submissions"] = json!([
-                {"id": "sub-1", "from": "2026-09-01", "to": "2026-09-30", "status": "approved"}
-            ]);
-            context["asked_to_submit"] = json!({"cutoff": "2026-10-31", "asked_by": "Lena Hofer"});
+            context["submissions"] =
+                json!([submission("sub-1", "2026-09-01", "2026-09-30", "approved", None)]);
+            context["asked_to_submit"] = json!({"id": "6b657374-0000-4000-8000-000000000009", "requested_by": "l.hofer@kestrel.example",
+                "requested_at": "2026-10-20T09:00:00Z", "until": "2026-10-31", "message": null, "done": false});
             (200, context)
         }
         _ => (404, json!({"error": "no such route"})),
@@ -1064,7 +1097,9 @@ fn status_shows_the_last_submit_and_a_request_to_submit() {
         "{said}"
     );
     assert!(
-        said.contains("asked by Lena Hofer to submit before the cutoff moves to 2026-10-31"),
+        said.contains(
+            "asked by l.hofer@kestrel.example to submit before the cutoff moves to 2026-10-31"
+        ),
         "{said}"
     );
 }
@@ -1251,4 +1286,14 @@ fn list_shows_where_sessions_ran_and_which_folders_are_tracked() {
     let table = machine.tc(&["list"]).unwrap();
     assert!(table.contains("Claude Code"), "{table}");
     assert!(table.contains("2026-10-11"), "{table}");
+    assert!(table.contains("counts"), "{table}");
+    assert!(table.contains("folders you track"), "{table}");
+
+    // With no folder chosen, the table and the line below it agree.
+    machine
+        .tc(&["untrack", &machine.work("storefront").display().to_string()])
+        .unwrap();
+    let table = machine.tc(&["list"]).unwrap();
+    assert!(!table.contains("No folder is tracked"), "{table}");
+    assert!(table.contains("sessions in every folder count"), "{table}");
 }

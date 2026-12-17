@@ -995,6 +995,19 @@ fn member_cases(b: &Bravo) -> Vec<Case> {
             ],
         ),
         case(
+            "POST",
+            "/api/v1/members/import",
+            vec![
+                post("/api/v1/members/import")
+                    .json(json!({"csv": "email,name\nbruno@bravo.example,Taken over\n", "preview": true}))
+                    .expect(OK)
+                    .check("/rows/0/outcome", json!("error")),
+                post("/api/v1/members/import")
+                    .json(json!({"csv": "email,name\nbruno@bravo.example,Taken over\n", "send_invites": false}))
+                    .expect(BAD_REQUEST),
+            ],
+        ),
+        case(
             "PATCH",
             "/api/v1/members/{id}",
             vec![
@@ -1170,6 +1183,20 @@ fn organization_cases() -> Vec<Case> {
             vec![
                 post("/api/v1/price-table/rows")
                     .json(json!({"provider": "anthropic", "model": "alpha-model", "kind": "input", "price_per_million": "3", "valid_from": "2026-01-01"}))
+                    .expect(CREATED),
+            ],
+        ),
+        case(
+            "POST",
+            "/api/v1/price-table/same-as",
+            vec![
+                // Only Bravo has prices for claude-opus-5: Alpha cannot
+                // copy them.
+                post("/api/v1/price-table/same-as")
+                    .json(json!({"provider": "anthropic", "model": "alpha-deployment", "same_as": "claude-opus-5"}))
+                    .expect(BAD_REQUEST),
+                post("/api/v1/price-table/same-as")
+                    .json(json!({"provider": "anthropic", "model": "alpha-deployment", "same_as": "alpha-model"}))
                     .expect(CREATED),
             ],
         ),
@@ -1632,6 +1659,18 @@ fn price_connection_cases(b: &Bravo) -> Vec<Case> {
 
 fn received_cases(b: &Bravo) -> Vec<Case> {
     vec![
+        case(
+            "GET",
+            "/api/v1/telemetry-people",
+            vec![
+                // Alpha's own telemetry named Bruno's address: it is
+                // Alpha's no-person spend, and stays off Bravo.
+                get("/api/v1/telemetry-people")
+                    .expect(OK)
+                    .check("/claimed", json!([]))
+                    .allow(&ALPHA_STORED),
+            ],
+        ),
         case(
             "GET",
             "/api/v1/received-records",
@@ -2417,7 +2456,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 101, "{documented:?}");
+    assert_eq!(documented.len(), 104, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

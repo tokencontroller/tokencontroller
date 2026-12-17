@@ -17,18 +17,28 @@ use super::harness::{self, Endpoint};
 use super::privacy::{body_carries_prompt_text, carries_prompt_text, without_prompt_text};
 use tokencontroller_core::TokenKind;
 
-use crate::ingest::model::{TelemetryActivity, TelemetryHarness, TelemetryMessage, TokenCounts};
+use crate::ingest::model::{
+    PersonId, TelemetryActivity, TelemetryHarness, TelemetryMessage, TokenCounts,
+};
 
-/// Where the person who made a call is named, in order.
-const EMAIL_ATTRIBUTES: &[&str] = &["user.email", "cursor.user.email"];
-
-/// Where the account of the person who made a call is named, in order.
-const ACCOUNT_ATTRIBUTES: &[&str] = &[
-    "user.account_uuid",
-    "cursor.user.account_id",
-    "user.id",
+/// Where an agent names the person who made a call, in the order the
+/// person is looked up (docs: Collect > Telemetry push, "Who a message
+/// belongs to"): the email an agent reports for a sign-in, or an admin sets
+/// through `OTEL_RESOURCE_ATTRIBUTES`; `enduser.id`, which Anthropic asks
+/// cloud routes to set; Cursor's email; then the account and install ids
+/// agents send, which match a member only through an address an org
+/// manager added for them; last the user name Copilot CLI sends when its
+/// identity capture is on, the GitHub login.
+pub const PERSON_ATTRIBUTES: &[&str] = &[
+    "user.email",
     "enduser.id",
+    "cursor.user.email",
+    "user.account_uuid",
+    "user.account_id",
+    "cursor.user.account_id",
     "enduser.pseudo.id",
+    "user.id",
+    "user.name",
 ];
 
 /// Where the repository is named, in order: the OpenTelemetry VCS
@@ -195,9 +205,7 @@ fn counter(
     let occurred_at = unix_nanos(point.time_unix_nano)?;
     let mut fields = Fields::new(resource, &point.attributes);
     let session_id = fields.take_text(SESSION_ATTRIBUTES);
-    let person_email = fields
-        .take_text(EMAIL_ATTRIBUTES)
-        .map(|email| email.to_lowercase());
+    let person_ids = take_person_ids(&mut fields);
     let mut attributes = fields.into_attributes();
     attributes.insert("value".to_owned(), value);
     Some(TelemetryActivity {
@@ -205,7 +213,7 @@ fn counter(
         kind: name.to_owned(),
         session_id,
         occurred_at,
-        person_email,
+        person_ids,
         attributes,
     })
 }
@@ -272,10 +280,7 @@ impl Extracted {
             })
             .max_by_key(|message| message.occurred_at);
         let call = side_call.or(asking_call);
-        let mut attributes = activity.attributes.clone();
-        let person_account_id = ACCOUNT_ATTRIBUTES
-            .iter()
-            .find_map(|key| attributes.remove(*key));
+        let attributes = activity.attributes.clone();
         Some(TelemetryMessage {
             harness: activity.harness,
             provider: call.and_then(|call| call.provider.clone()).or_else(|| {
@@ -289,8 +294,7 @@ impl Extracted {
             occurred_at: activity.occurred_at,
             tokens: TokenCounts::new().with(TokenKind::WEB_SEARCH, 1),
             reported_cost: None,
-            person_email: activity.person_email.clone(),
-            person_account_id,
+            person_ids: activity.person_ids.clone(),
             repository: call.and_then(|call| call.repository.clone()),
             attributes,
         })
@@ -465,16 +469,14 @@ impl<'a> Record<'a> {
         let session_id = fields
             .take_text(SESSION_ATTRIBUTES)
             .or_else(|| trace_id(self.trace_id));
-        let person_email = fields
-            .take_text(EMAIL_ATTRIBUTES)
-            .map(|email| email.to_lowercase());
+        let person_ids = take_person_ids(&mut fields);
         fields.discard(ROUTING_ATTRIBUTES);
         Some(TelemetryActivity {
             harness,
             kind: kind.to_owned(),
             session_id,
             occurred_at,
-            person_email,
+            person_ids,
             attributes: fields.into_attributes(),
         })
     }
@@ -493,10 +495,7 @@ impl<'a> Record<'a> {
         let message_id = call.message_id.unwrap_or_else(|| {
             synthetic_message_id(&session_id, occurred_at, &call.model, &call.tokens)
         });
-        let person_email = fields
-            .take_text(EMAIL_ATTRIBUTES)
-            .map(|email| email.to_lowercase());
-        let person_account_id = fields.take_text(ACCOUNT_ATTRIBUTES);
+        let person_ids = take_person_ids(&mut fields);
         let repository = take_repository(&mut fields);
         let provider = PROVIDER_ATTRIBUTES
             .iter()
@@ -511,8 +510,7 @@ impl<'a> Record<'a> {
             occurred_at,
             tokens: call.tokens,
             reported_cost: call.reported_cost,
-            person_email,
-            person_account_id,
+            person_ids,
             repository,
             attributes: fields.into_attributes(),
         })
@@ -605,6 +603,20 @@ fn synthetic_message_id(
     format!("otel:{}", hex::encode(short))
 }
 
+/// Every attribute that names the person, taken, in the order of
+/// [`PERSON_ATTRIBUTES`], with spaces at either end removed. Empty values
+/// name nobody.
+fn take_person_ids(fields: &mut Fields<'_>) -> Vec<PersonId> {
+    PERSON_ATTRIBUTES
+        .iter()
+        .filter_map(|key| {
+            let value = fields.take_text(&[key])?;
+            let value = value.trim();
+            (!value.is_empty()).then(|| PersonId::new(key, value))
+        })
+        .collect()
+}
+
 /// The first repository attribute that reads as one, taken.
 fn take_repository(fields: &mut Fields<'_>) -> Option<String> {
     REPOSITORY_ATTRIBUTES.iter().find_map(|key| {
@@ -614,38 +626,11 @@ fn take_repository(fields: &mut Fields<'_>) -> Option<String> {
     })
 }
 
-/// A repository as `host/owner/name`, lowercased: from an HTTPS or SSH URL,
-/// an `scp`-style `git@host:owner/name` or a bare path, without scheme,
-/// credentials, port, query, trailing slash or `.git`. `None` unless there is
-/// a host and at least two path segments.
+/// A repository as every route spells it, `owner/name`
+/// (`tokencontroller_core::repository::name`). `None` without two path
+/// parts, so a bare name such as `vcs.repository.name` is skipped.
 fn normalize_repository(raw: &str) -> Option<String> {
-    let text = raw.trim().to_lowercase();
-    let without_scheme = text
-        .split_once("://")
-        .map_or(text.as_str(), |(_, rest)| rest);
-    let without_query = without_scheme.split(['?', '#']).next().unwrap_or_default();
-    let (authority, path) = without_query.split_once('/').unwrap_or((without_query, ""));
-    let host_and_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    // `host:port` keeps the host; `host:owner` (scp style) starts the path.
-    let is_port = |after: &str| after.chars().all(|c| c.is_ascii_digit());
-    let (host, path) = match host_and_port.split_once(':') {
-        Some((host, after)) if is_port(after) => (host, path.to_owned()),
-        Some((host, after)) => (host, format!("{after}/{path}")),
-        None => (host_and_port, path.to_owned()),
-    };
-    let mut segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    if let Some(last) = segments.pop() {
-        let last = last.strip_suffix(".git").unwrap_or(last);
-        if !last.is_empty() {
-            segments.push(last);
-        }
-    }
-    if host.is_empty() || segments.len() < 2 {
-        return None;
-    }
-    Some(format!("{host}/{}", segments.join("/")))
+    tokencontroller_core::repository::name(raw)
 }
 
 #[cfg(test)]
@@ -655,34 +640,22 @@ mod tests {
     #[test]
     fn repositories_read_from_every_common_form() {
         for (raw, expected) in [
-            (
-                "https://github.com/Acme/Storefront",
-                "github.com/acme/storefront",
-            ),
-            (
-                "https://github.com/acme/storefront.git",
-                "github.com/acme/storefront",
-            ),
-            (
-                "https://github.com/acme/storefront/",
-                "github.com/acme/storefront",
-            ),
+            ("https://github.com/Acme/Storefront", "acme/storefront"),
+            ("https://github.com/acme/storefront.git", "acme/storefront"),
+            ("https://github.com/acme/storefront/", "acme/storefront"),
             (
                 "https://token:x@github.com/acme/storefront.git?ref=main#readme",
-                "github.com/acme/storefront",
+                "acme/storefront",
             ),
-            (
-                "git@github.com:acme/storefront.git",
-                "github.com/acme/storefront",
-            ),
+            ("git@github.com:acme/storefront.git", "acme/storefront"),
             (
                 "ssh://git@gitlab.example.com:2222/platform/web/api.git",
-                "gitlab.example.com/platform/web/api",
+                "web/api",
             ),
-            ("github.com/acme/storefront", "github.com/acme/storefront"),
+            ("acme/storefront", "acme/storefront"),
             (
                 "https://dev.azure.com/acme/shop/_git/storefront",
-                "dev.azure.com/acme/shop/_git/storefront",
+                "shop/storefront",
             ),
         ] {
             assert_eq!(
@@ -694,7 +667,6 @@ mod tests {
         for raw in [
             "",
             "storefront",
-            "acme/storefront",
             "https://github.com/acme",
             "https://github.com/acme/.git",
         ] {

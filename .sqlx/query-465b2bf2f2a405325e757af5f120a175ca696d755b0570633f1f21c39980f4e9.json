@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pins_person FROM api_tokens WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pins_person",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "pins_person"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "465b2bf2f2a405325e757af5f120a175ca696d755b0570633f1f21c39980f4e9"
+}

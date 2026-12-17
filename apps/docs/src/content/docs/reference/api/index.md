@@ -70,7 +70,7 @@ Every error is JSON with a stable code and a sentence:
 | `409` | `conflict` | The call makes no sense now: an event already reversed, a member limit reached, a price row already in force, no exchange rate for a report's currency. |
 | `410` | `gone` | A sign-in link that was used or has expired. |
 | `413` | `too_large` | An OpenTelemetry body that is too large. |
-| `415` | `unsupported_media_type` | An OpenTelemetry body in another content type or encoding. |
+| `415` | `unsupported_media_type` | A token entries body without `Content-Type: application/json`, or an OpenTelemetry body in another content type or encoding. |
 | `429` | `too_many_requests` | Too many sign-in links for one address, or the organization reached its [daily limit](/plans#messages) of messages or of bytes received; nothing of the request was stored. |
 | `500` | `internal` | Something went wrong on our side. |
 | `503` | `database_unavailable` | The database does not answer. Try again. |
@@ -85,7 +85,7 @@ Every answer carries an `x-request-id` header; quote it when you write to suppor
 
 **Dates** are `YYYY-MM-DD` in UTC, both ends of a range included. Moments are RFC 3339, such as `2026-03-18T09:00:00Z`.
 
-**Money** is a decimal string, such as `"580.00"`, never a float. Cost is in US dollars unless a report converts it; a price per million tokens is written in full, such as `"0.3"`. Fractions are decimal strings that add up to 1, such as `"0.6"`. Counts are integers.
+**Money** is a decimal string, such as `"580.00"`, never a float. Cost is in US dollars unless a report converts it; a price per million tokens is written in full, such as `"0.3"`. Report amounts are rounded to the cent; the token entries answer's `cost` and a report's `amount_exact` and `total_exact` carry every digit, such as `"0.0051"`, so they add up. Fractions are decimal strings that add up to 1, such as `"0.6"`. Counts are integers.
 
 **Tags** are a JSON object of tag name to key, such as `{"feature": "KD-1", "client": "acme"}`. One value per tag name.
 
@@ -99,7 +99,7 @@ Every answer carries an `x-request-id` header; quote it when you write to suppor
 
 `GET /api/v1/openapi.json` is the OpenAPI 3.1 document of the running service, with every endpoint and schema on these pages. Point any client generator at it.
 
-The TypeScript SDK, `@tokencontroller/sdk`, wraps the token entries endpoint with retries and a schema check before sending:
+The TypeScript SDK, `@tokencontroller/sdk`, wraps the token entries endpoint with retries and a schema check before sending. It is not on npm yet; until it is, call the endpoint directly as in [Token entries](/collect/token-entries).
 
 ```ts
 import { TokenController } from '@tokencontroller/sdk'

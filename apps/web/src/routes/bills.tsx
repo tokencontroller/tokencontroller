@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { BillApi, Contract, ContractKind, Reconciliation } from "@/api/contract";
+import type { Bill, BillApi, Contract, ContractKind, Reconciliation } from "@/api/contract";
 import { api } from "@/api/endpoints";
 import { Amount } from "@/components/controls";
 import { Badge } from "@/components/ui/badge";
@@ -10,8 +10,12 @@ import { Empty, ErrorBox, Figure, Loading, Note, PageHeader, Section } from "@/c
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
-import { formatDateTime, formatRange } from "@/lib/format";
-import { refreshAll } from "@/lib/queries";
+import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
+import { parseAmount, sum, toDecimal } from "@/lib/money";
+import { refreshAll, useTags } from "@/lib/queries";
+import { Segmented } from "@/components/ui/tabs";
+import { today } from "@/lib/today";
+import { currencies } from "./sign-in";
 import { UploadCsvDialog } from "./bills-upload";
 
 const providerName: Record<BillApi, string> = {
@@ -29,7 +33,11 @@ const providerName: Record<BillApi, string> = {
 export function BillsPage(): ReactNode {
   const reconciliation = useQuery({ queryKey: ["reconciliation"], queryFn: api.reconciliation });
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
+  const bills = useQuery({ queryKey: ["bills"], queryFn: api.bills });
   const rows = reconciliation.data?.toSorted((a, b) => b.to.localeCompare(a.to) || a.contract.localeCompare(b.contract)) ?? [];
+  // A bill in force with no check yet: its currency has no exchange rate to
+  // US dollars for its last day. It stands among the checks all the same.
+  const waiting = (bills.data ?? []).filter((b) => !b.reversed_by && !b.reconciliation && !rows.some((r) => r.bill_id === b.id));
   const wrong = rows.filter((r) => r.a_message_is_wrong).length;
   const [uploading, setUploading] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -51,21 +59,44 @@ export function BillsPage(): ReactNode {
       {reconciliation.error ? <ErrorBox error={reconciliation.error} /> : null}
       {!reconciliation.data ? (
         <Loading />
-      ) : rows.length ? (
-        rows.map((r) => <Check key={r.bill_id} row={r} title={titleOf(r.contract)} />)
+      ) : rows.length || waiting.length ? (
+        <>
+          {waiting.map((b) => <Waiting key={b.id} bill={b} title={titleOf(b.contract)} />)}
+          {rows.map((r) => <Check key={r.bill_id} row={r} title={titleOf(r.contract)} />)}
+        </>
       ) : (
         <Section title="Checks">
           <Empty title="No bills yet." action={<Button size="sm" onClick={() => setAdding(true)}>Add a bill</Button>} />
         </Section>
       )}
-      <Contracts contracts={contracts.data} error={contracts.error} />
+      <Contracts contracts={contracts.data} bills={bills.data ?? []} error={contracts.error} />
       <Connections />
     </>
   );
 }
 
+/**
+ * A flat contract's fee: the one on the contract, else the fee of its latest
+ * bill, in that bill's currency.
+ */
+function feeOf(c: Contract, bills: Bill[]): ReactNode {
+  if (c.kind !== "flat") return null;
+  if (c.fee) return <Amount value={c.fee} />;
+  const latest = bills.filter((b) => b.contract === c.key && !b.reversed_by && b.fee).toSorted((a, b) => b.to.localeCompare(a.to))[0];
+  return latest ? <Amount value={latest.fee} currency={latest.currency} /> : <span className="text-muted">not known</span>;
+}
+
+/** How a seat plan's fee is divided over clients: by their use, or by fixed shares. */
+function feeSplitText(c: Contract): ReactNode {
+  if (c.kind !== "flat") return null;
+  const shares = c.fee_shares;
+  if (!shares) return <span className="text-muted">by use</span>;
+  return Object.entries(shares.percents).map(([key, percent]) => `${key} ${String(percent)} %`).join(", ");
+}
+
 /** Every contract of the organization: from its bills, its values of `contract` and its rules. */
-function Contracts({ contracts, error }: { contracts: Contract[] | undefined; error: Error | null }) {
+function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefined; bills: Bill[]; error: Error | null }) {
+  const [editing, setEditing] = useState<Contract | null>(null);
   return (
     <Section title="Contracts" flush hint="Each bill and each message is under one contract. A new contract comes with a bill, a value of contract under Tags, or a rule.">
       {error ? <div className="px-5 pb-5"><ErrorBox error={error} /></div> : null}
@@ -81,26 +112,113 @@ function Contracts({ contracts, error }: { contracts: Contract[] | undefined; er
           columns={[
             { key: "key", header: "Contract", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{c.title ?? c.key}</span>{c.title ? <span className="font-mono text-caption text-muted">{c.key}</span> : null}</span> },
             { key: "provider", header: "Provider", cell: (c) => c.provider },
-            { key: "kind", header: "Kind", cell: (c) => <Badge tone={c.kind === "flat" ? "accent" : "neutral"}>{c.kind}</Badge> },
-            { key: "fee", header: "Fee per month", align: "right", cell: (c) => (c.kind === "flat" ? (c.fee ? <Amount value={c.fee} /> : <span className="text-muted">not known</span>) : null) },
+            { key: "kind", header: "Kind", cell: (c) => <KindBadge kind={c.kind} fee={false} /> },
+            { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
+            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c) },
+            { key: "edit", header: "", align: "right", cell: (c) => (c.kind === "flat" ? <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>Change</Button> : null) },
           ]}
         />
       )}
+      {editing ? <FeeSplitDialog key={editing.key} contract={editing} onClose={() => setEditing(null)} /> : null}
     </Section>
+  );
+}
+
+// Docs: Bills, "Seat plans and clients". A seat plan's fee goes to each
+// client by its share of the month's use, unless the contract sets fixed
+// shares that add up to 100.
+function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose: () => void }) {
+  const tags = useTags();
+  const [mode, setMode] = useState<"use" | "fixed">(c.fee_shares ? "fixed" : "use");
+  const [by, setBy] = useState(c.fee_shares?.by ?? "client");
+  const [percents, setPercents] = useState<Record<string, string>>(Object.fromEntries(Object.entries(c.fee_shares?.percents ?? {}).map(([k, p]) => [k, String(p)])));
+  const values = tags.data?.find((n) => n.name === by)?.values ?? [];
+  const chosen = Object.entries(percents).filter(([key, p]) => p.trim() !== "" && Number(p) !== 0 && values.some((v) => v.key === key));
+  const total = chosen.reduce((sum, [, p]) => sum + Number(p), 0);
+  const save = useMutation({
+    mutationFn: () =>
+      api.addTagValue("contract", {
+        key: c.key,
+        ...(c.title ? { title: c.title } : {}),
+        contract: {
+          provider: c.provider,
+          kind: c.kind,
+          ...(c.fee ? { fee: c.fee } : {}),
+          ...(mode === "fixed" ? { fee_shares: { by, percents: Object.fromEntries(chosen.map(([key, p]) => [key, Number(p)])) } } : {}),
+        },
+      }),
+    onSuccess: async () => {
+      await refreshAll();
+      notify("Fee split saved", c.title ?? c.key);
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={`Fee of ${c.title ?? c.key}`} description="How each month's fee goes to clients in reports.">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <Segmented label="Divide the fee" value={mode} onValueChange={setMode} options={[{ value: "use", label: "By each one's use" }, { value: "fixed", label: "Fixed shares" }]} />
+        {mode === "fixed" ? (
+          <>
+            <Field label="Shares of">
+              <Select value={by} onChange={(e) => { setBy(e.target.value); setPercents({}); }}>
+                {(tags.data ?? []).filter((n) => n.name !== "contract").map((n) => <option key={n.name} value={n.name}>{n.name}</option>)}
+              </Select>
+            </Field>
+            {values.length ? (
+              <div className="flex flex-col gap-2">
+                {values.map((v) => (
+                  <label key={v.key} className="grid grid-cols-[1fr_6rem] items-center gap-3 text-body">
+                    <span>{v.title ?? v.key}</span>
+                    <Input aria-label={`Percent for ${v.key}`} inputMode="numeric" value={percents[v.key] ?? ""} placeholder="0" onChange={(e) => setPercents({ ...percents, [v.key]: e.target.value.replace(/[^0-9]/g, "") })} />
+                  </label>
+                ))}
+                <div className={`flex justify-between text-small ${total === 100 ? "text-muted" : "text-exception"}`}>
+                  <span>Total</span>
+                  <span className="num">{total} %</span>
+                </div>
+              </div>
+            ) : (
+              <Empty title={`No values of ${by} yet.`} />
+            )}
+          </>
+        ) : (
+          <p className="text-small text-muted">Each month, each client gets the part of the fee that matches its part of the agents' cost.</p>
+        )}
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={save.isPending || (mode === "fixed" && total !== 100)}>Save</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
 /** Where a check stands, in one badge. */
 function status(r: Reconciliation): ReactNode {
   if (r.a_message_is_wrong) return <Badge tone="exception">a message is wrong</Badge>;
-  if (r.contract_kind === "flat") return r.covered === null || r.covered === undefined ? <Badge>fee not known</Badge> : <Badge tone="posted">covered</Badge>;
-  return Number(r.unexplained) === 0 ? <Badge tone="posted">balanced</Badge> : <Badge>gap</Badge>;
+  // Nothing is covered and nothing is balanced before any message arrives.
+  if (Number(r.messages) === 0) return <Badge>no usage yet</Badge>;
+  if (r.contract_kind === "flat" && (r.covered === null || r.covered === undefined)) return <Badge>fee not known</Badge>;
+  if (Number(r.unexplained) > 0) return <span title="Part of the bill that no message explains"><Badge>gap</Badge></span>;
+  if (r.covered !== null && r.covered !== undefined) return Number(r.covered) > 0 ? <Badge tone="posted">covered</Badge> : <Badge>nothing covered</Badge>;
+  return <Badge tone="posted">balanced</Badge>;
 }
 
-/** One bill's check under its contract: three or four figures, then what stands beside it. */
+/** The contract's kind, the same word on the card, the table and the API; a metered bill with a fixed fee says so. */
+function KindBadge({ kind, fee }: { kind: string; fee: boolean }) {
+  const flat = kind === "flat";
+  return <Badge tone={flat ? "accent" : "neutral"}>{flat ? "flat" : fee ? "metered + fixed fee" : "metered"}</Badge>;
+}
+
+/** One bill's check under its contract: three to five figures, then what stands beside it. */
 function Check({ row: r, title }: { row: Reconciliation; title: string }) {
   const flat = r.contract_kind === "flat";
+  // A metered bill with a fixed fee, such as a cloud's provisioned throughput.
+  const provisioned = !flat && r.fee !== null && r.fee !== undefined;
   const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={r.currency} />;
+  // The bill as invoiced, when the provider charged in another currency than the check shows.
+  const invoiced = r.invoiced_currency !== r.currency ? <Amount value={r.invoiced} currency={r.invoiced_currency} /> : null;
   return (
     <div role="group" aria-label={`${title} ${formatRange(r.from, r.to)}`}>
       <Section
@@ -108,19 +226,23 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
         actions={
           <span className="flex flex-wrap items-center gap-2 text-small text-muted">
             {formatRange(r.from, r.to)}
-            <Badge tone={flat ? "accent" : "neutral"}>{flat ? "flat" : "metered"}</Badge>
+            <KindBadge kind={r.contract_kind} fee={provisioned} />
             {r.final ? null : <Badge>not final</Badge>}
             {status(r)}
           </span>
         }
       >
-        <div className={`grid grid-cols-2 gap-4 ${flat ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-          <Figure size="lg" label="Bill" value={money(r.bill)} />
-          {flat ? (
+        <div className={`grid grid-cols-2 gap-4 ${provisioned ? "sm:grid-cols-5" : flat ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div className="min-w-0">
+            <Figure size="lg" label="Bill" value={money(r.bill)} />
+            {invoiced ? <div className="mt-0.5 text-caption text-muted">Invoiced {invoiced}</div> : null}
+          </div>
+          {flat || provisioned ? (
             <>
-              <Figure label="Fee" value={money(r.fee)} />
-              <Figure label="Extra usage" value={money(r.extra_usage)} />
+              <Figure label={provisioned ? "Fixed fee" : "Fee"} value={money(r.fee)} />
+              <Figure label={provisioned ? "On-demand usage" : "Extra usage"} value={money(r.extra_usage)} />
               <Figure label="Covered" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.covered)} />
+              {provisioned ? <Figure label="No message explains" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.unexplained)} /> : null}
             </>
           ) : (
             <>
@@ -131,6 +253,12 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
         </div>
         {/* The two lines beside every check, 0.00 included, so a check cannot balance by leaving messages out. */}
         <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-small">
+          {flat || provisioned ? (
+            <li className="flex justify-between gap-3 text-muted">
+              <span>Cost of messages</span>
+              {money(r.messages)}
+            </li>
+          ) : null}
           <li className={`flex justify-between gap-3 ${Number(r.same_provider_no_contract) === 0 ? "text-muted" : "text-exception"}`}>
             <span>Same provider, no contract</span>
             {money(r.same_provider_no_contract)}
@@ -153,6 +281,39 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
             </li>
           ) : null}
         </ul>
+      </Section>
+    </div>
+  );
+}
+
+/** A bill with no check yet, because its currency has no exchange rate to US dollars yet. */
+function Waiting({ bill: b, title }: { bill: Bill; title: string }) {
+  const flat = b.contract_kind === "flat";
+  const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={b.currency} />;
+  return (
+    <div role="group" aria-label={`${title} ${formatRange(b.from, b.to)}`}>
+      <Section
+        title={title}
+        actions={
+          <span className="flex flex-wrap items-center gap-2 text-small text-muted">
+            {formatRange(b.from, b.to)}
+            <KindBadge kind={b.contract_kind ?? "metered"} fee={!flat && b.fee !== null && b.fee !== undefined} />
+            <Badge tone="exception">not checked yet</Badge>
+          </span>
+        }
+      >
+        <div className={`grid grid-cols-2 gap-4 ${flat ? "sm:grid-cols-3" : ""}`}>
+          <Figure size="lg" label="Bill" value={money(b.amount)} />
+          {flat ? (
+            <>
+              <Figure label="Fee" value={money(b.fee)} />
+              <Figure label="Extra usage" value={money(b.extra_usage)} />
+            </>
+          ) : null}
+        </div>
+        <p className="mt-4 border-t border-line pt-3 text-small text-muted">
+          The check runs in US dollars. It shows once the {b.currency} rate for {formatDate(b.to)} or an earlier day is known; the daily rate refresh brings it.
+        </p>
       </Section>
     </div>
   );
@@ -245,45 +406,94 @@ function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   );
 }
 
-/** A new contract named in the dialog, and its kind. */
+/** A new contract named in the dialog. */
 const NEW = "__new";
+/** A provider typed in. */
+const OTHER = "__other";
 
+/** Providers as bills and messages spell them, with the names people know. */
+const providers: { value: string; label: string }[] = [
+  { value: "anthropic", label: "Anthropic (Claude)" },
+  { value: "openai", label: "OpenAI (ChatGPT, Codex)" },
+  { value: "google", label: "Google (Gemini)" },
+  { value: "github", label: "GitHub (Copilot)" },
+  { value: "cursor", label: "Cursor" },
+  { value: "aws_bedrock", label: "Amazon Bedrock" },
+  { value: "gcp_vertex", label: "Google Cloud's Agent Platform (Vertex AI)" },
+  { value: "azure_foundry", label: "Microsoft Foundry" },
+];
+
+/** A name as a key: small letters, digits and `-`, such as `claude-team`. */
+export function keyOf(name: string): string {
+  return name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** A provider as bills spell it: small letters, digits and `_`. */
+function providerKey(name: string): string {
+  return name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+/** The fee plus the extra usage, as the bill's amount; null while a figure is not a number. */
+function flatAmount(fee: string, extra: string, currency: string): string | null {
+  const parts = [fee, extra].filter((text) => text.trim() !== "").map((text) => parseAmount(text, currency));
+  if (!parts.length || parts.some((part) => part === null)) return null;
+  return toDecimal(sum(parts.filter((part) => part !== null), currency));
+}
+
+// Docs: Bills, by hand. A buyer's words first: a seat plan or pay as you go,
+// a provider from a list, and a contract named in plain words; the key, the
+// kind and the bill's amount follow from them.
 function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpenChange: (open: boolean) => void; contracts: Contract[] }) {
+  const organization = useQuery({ queryKey: ["organization"], queryFn: api.organization });
+  const month = lastMonth(today());
+  const [kind, setKind] = useState<ContractKind>("flat");
+  const [providerChoice, setProviderChoice] = useState("anthropic");
+  const [otherProvider, setOtherProvider] = useState("");
   const [contract, setContract] = useState("");
-  const [newKey, setNewKey] = useState("");
-  const [newKind, setNewKind] = useState<ContractKind>("metered");
-  const [provider, setProvider] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [newName, setNewName] = useState("");
+  const [from, setFrom] = useState(month.from);
+  const [to, setTo] = useState(month.to);
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState("");
   const [fee, setFee] = useState("");
   const [extra, setExtra] = useState("");
-  const chosen = contracts.find((c) => c.key === contract);
-  const kind: ContractKind = chosen ? (chosen.kind as ContractKind) : contract === NEW ? newKind : "metered";
-  const billProvider = chosen?.provider ?? provider;
+  const provider = providerChoice === OTHER ? providerKey(otherProvider) : providerChoice;
+  const shownCurrency = currency || organization.data?.reporting_currency || "USD";
+  const ofProvider = contracts.filter((c) => c.provider === provider && c.kind === kind);
+  // The provider's only contract of this kind is the default; else a new one.
+  const picked = contract === "" ? (ofProvider.length === 1 ? (ofProvider[0]?.key ?? NEW) : NEW) : contract;
+  const chosen = ofProvider.find((c) => c.key === picked);
+  const providerLabel = providers.find((p) => p.value === provider)?.label.replace(/ \(.*\)$/, "") ?? (otherProvider.trim() || "Provider");
+  const suggested = `${providerLabel} ${kind === "flat" ? "seats" : "API"}`;
+  const newKey = keyOf(newName || suggested);
+  const billAmount = kind === "flat" ? flatAmount(fee, extra, shownCurrency) : amount.trim();
   const add = useMutation({
     mutationFn: () =>
       api.addBill({
-        provider: billProvider,
+        provider,
         from,
         to,
-        amount,
-        currency,
+        amount: billAmount ?? "",
+        currency: shownCurrency,
         typed_in: true,
-        ...(chosen ? { contract: chosen.key } : contract === NEW ? { contract: newKey, contract_kind: newKind } : {}),
-        ...(kind === "flat" && fee ? { fee } : {}),
-        ...(kind === "flat" && extra ? { extra_usage: extra } : {}),
+        ...(chosen ? { contract: chosen.key } : { contract: newKey, contract_kind: kind }),
+        ...(kind === "flat" && fee.trim() ? { fee: fee.trim() } : {}),
+        ...(kind === "flat" && extra.trim() ? { extra_usage: extra.trim() } : {}),
       }),
     onSuccess: async () => {
       await refreshAll();
-      notify("Bill added");
+      notify("Bill added", `${chosen?.title ?? chosen?.key ?? newKey}, ${formatRange(from, to)}`);
       setAmount("");
       setFee("");
       setExtra("");
+      setNewName("");
       onOpenChange(false);
     },
   });
+  const pickKind = (next: ContractKind) => {
+    setKind(next);
+    setContract("");
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Add a bill" wide>
       <form
@@ -293,41 +503,76 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
           add.mutate();
         }}
       >
-        <Field label="Contract" className="sm:col-span-2">
-          <Select value={contract} onChange={(e) => setContract(e.target.value)}>
-            <option value="">The provider's only contract</option>
-            {contracts.map((c) => (
-              <option key={c.key} value={c.key}>{c.title ? `${c.title} (${c.key})` : c.key}</option>
+        <fieldset className="sm:col-span-2">
+          <legend className="mb-1.5 text-small font-medium text-ink-soft">What kind of bill?</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {([
+              { value: "flat", label: "Seat plan or subscription", word: "flat" },
+              { value: "metered", label: "Pay as you go", word: "metered" },
+            ] as const).map((option) => (
+              <label key={option.value} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-body ${kind === option.value ? "border-accent bg-accent-tint" : "border-line-strong bg-surface hover:bg-hover"}`}>
+                <input type="radio" name="bill-kind" value={option.value} checked={kind === option.value} onChange={() => pickKind(option.value)} className="accent-[var(--tc-ink)]" />
+                {option.label} <span className="text-caption text-muted">({option.word})</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <Field label="Provider">
+          <Select
+            value={providerChoice}
+            onChange={(e) => {
+              setProviderChoice(e.target.value);
+              setContract("");
+            }}
+          >
+            {providers.map((p) => (
+              <option key={p.value} value={p.value}>{p.label}</option>
+            ))}
+            {[...new Set(contracts.map((c) => c.provider))].filter((p) => !providers.some((known) => known.value === p)).map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+            <option value={OTHER}>Another provider</option>
+          </Select>
+        </Field>
+        {providerChoice === OTHER ? (
+          <Field label="Provider name" hint={provider ? `Saved as ${provider}` : "Such as Mistral"}>
+            <Input value={otherProvider} onChange={(e) => setOtherProvider(e.target.value)} />
+          </Field>
+        ) : null}
+        <Field label="Contract" className="sm:col-span-2" hint="What the provider charges you under, such as your API account or your seat plan.">
+          <Select value={picked} onChange={(e) => setContract(e.target.value)}>
+            {ofProvider.map((c) => (
+              <option key={c.key} value={c.key}>{c.title ?? c.key}</option>
             ))}
             <option value={NEW}>A new contract</option>
           </Select>
         </Field>
-        {chosen ? null : <Field label="Bill provider"><Input value={provider} placeholder="anthropic" onChange={(e) => setProvider(e.target.value)} /></Field>}
-        {contract === NEW ? (
-          <>
-            <Field label="Contract key"><Input value={newKey} placeholder="anthropic-api" onChange={(e) => setNewKey(e.target.value)} /></Field>
-            <Field label="Kind">
-              <Select value={newKind} onChange={(e) => setNewKind(e.target.value as ContractKind)}>
-                <option value="metered">metered</option>
-                <option value="flat">flat</option>
-              </Select>
-            </Field>
-          </>
-        ) : null}
+        {chosen ? null : (
+          <Field label="Name of the new contract" className="sm:col-span-2" hint={newKey ? `Saved as ${newKey}` : undefined}>
+            <Input value={newName} placeholder={suggested} onChange={(e) => setNewName(e.target.value)} />
+          </Field>
+        )}
         <Field label="First day"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
         <Field label="Last day"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-        <Field label="Amount"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
-        <Field label="Currency"><Input value={currency} onChange={(e) => setCurrency(e.target.value)} /></Field>
         {kind === "flat" ? (
           <>
-            <Field label="Fee" hint="Either is enough"><Input inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
-            <Field label="Extra usage"><Input inputMode="decimal" value={extra} onChange={(e) => setExtra(e.target.value)} /></Field>
+            <Field label="Plan fee" hint="The price of the seats for these days"><Input inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
+            <Field label="Extra usage" hint="Billed on top, if any"><Input inputMode="decimal" value={extra} onChange={(e) => setExtra(e.target.value)} /></Field>
           </>
-        ) : null}
+        ) : (
+          <Field label="Amount"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+        )}
+        <Field label="Currency">
+          <Select value={shownCurrency} onChange={(e) => setCurrency(e.target.value)}>
+            {[...new Set([...currencies, shownCurrency])].map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </Select>
+        </Field>
         <div className="sm:col-span-2"><FormError error={add.error} /></div>
         <div className="flex justify-end gap-2 sm:col-span-2">
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={!billProvider || !from || !to || !amount || (contract === NEW && !newKey) || add.isPending}>Add the bill</Button>
+          <Button variant="primary" type="submit" disabled={!provider || !from || !to || !billAmount || (!chosen && !newKey) || add.isPending}>Add the bill</Button>
         </div>
       </form>
     </Dialog>

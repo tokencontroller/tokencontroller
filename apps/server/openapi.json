@@ -1661,7 +1661,7 @@
         "tags": [
           "sign-in"
         ],
-        "summary": "What the CLI needs to split sessions like the service does: the\norganization's rules, the tag names and the values you may see, your\nown rules and attributes, and the price table.",
+        "summary": "What the CLI needs to split sessions like the service does: the\norganization's rules, the tag names and the values you may see, your\nown rules and attributes, the price table, your submissions and the\nopen request to submit. `tc` reads exactly this answer; its tests run\nagainst the real service so the two cannot drift.",
         "operationId": "context",
         "responses": {
           "200": {
@@ -1812,6 +1812,56 @@
         }
       }
     },
+    "/api/v1/members/import": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Import people from a CSV file: invite the new ones and set the\nattributes and other ids of everyone in it. Org managers only. With\n`preview`, nothing is written.",
+        "operationId": "import_people",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeopleImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The file cannot be read, or a row has an error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The new people would pass the member limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/members/{id}": {
       "delete": {
         "tags": [
@@ -1859,7 +1909,7 @@
         "tags": [
           "members"
         ],
-        "summary": "Change a member's name, email, role or filters. A new role or new\nfilters replace the grants the old ones gave. Org managers only.",
+        "summary": "Change a member's name, email, role, filters or other ids. A new role or\nnew filters replace the grants the old ones gave. Org managers only.",
         "operationId": "update_member",
         "parameters": [
           {
@@ -1902,7 +1952,7 @@
             }
           },
           "409": {
-            "description": "The organization would have no org manager",
+            "description": "The organization would have no org manager, or an other id already names another member",
             "content": {
               "application/json": {
                 "schema": {
@@ -2597,6 +2647,67 @@
           },
           "409": {
             "description": "The same row is already in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/price-table/same-as": {
+      "post": {
+        "tags": [
+          "price table"
+        ],
+        "summary": "Price a name a cloud gives a model, such as a Bedrock application\ninference profile ARN or an Azure deployment name, as a model the table\nhas: adds rows of your own for the name with every price that model has\nhad, each token kind from its own valid-from date. The rows are ordinary\nrows of your own: a later price change of the model does not move them,\nand a wrong one is reversed. Org managers only.",
+        "operationId": "price_as_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceAsModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PriceRowView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name already has these prices",
             "content": {
               "application/json": {
                 "schema": {
@@ -4068,7 +4179,7 @@
         "tags": [
           "submissions"
         ],
-        "summary": "Submit your messages since your last submit, up to today. An empty\nsubmit says there was nothing to add.",
+        "summary": "Submit your messages since your last submit, up to today. An empty\nsubmit says there was nothing to add. When today is inside a window you\nalready submitted, and messages arrived or a split changed there since,\nthat window is submitted again and its approval starts over; when\nnothing did, the answer is 409.",
         "operationId": "submit",
         "requestBody": {
           "content": {
@@ -4091,6 +4202,16 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You already submitted up to today, and nothing arrived or changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -4733,12 +4854,41 @@
         }
       }
     },
+    "/api/v1/telemetry-people": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Telemetry on _no person_ with the ids it carries, and the ids that\nnamed members without a token for one person. Org managers only.",
+        "operationId": "telemetry_people",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryPeople"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/token-entries": {
       "post": {
         "tags": [
           "token entries"
         ],
-        "summary": "Report token entries: one message or session record, or a list. The\nperson of every message is the token's creator, or you when signed in.\nWhat arrived is stored first as a received record, without content text\nunless the organization keeps it. Each entry becomes message events; a message sent again with the same\nsession id and message id is the same record, and an entry with a\n`local_id` seen before adds nothing. The answer carries each entry's\ncost, label and the tags that are no value on record.",
+        "summary": "Report token entries: one message or session record, or a list. The\nperson of every message is the token's creator, or you when signed in.\nSend the counts by kind as `tokens`, or paste the `usage` object of an\nAnthropic or `OpenAI` response as it came, with `usage_format` and the\nprovider's `response_id`. What arrived is stored first as a received\nrecord, without content text unless the organization keeps it. Each\nentry becomes message events; a message sent again with the same session\nid and message id, or the same `response_id`, is the same record, and an\nentry with a `local_id` seen before adds nothing. The answer carries each\nentry's cost, label and the tags that are no value on record.",
         "operationId": "create_token_entries",
         "requestBody": {
           "content": {
@@ -4761,7 +4911,17 @@
             }
           },
           "400": {
-            "description": "A token entry breaks the schema; no message was made, the received record is kept",
+            "description": "The body is not JSON, or a token entry breaks the schema; the message names the field. No message was made; a body that is JSON is kept as a received record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request has no Content-Type: application/json header",
             "content": {
               "application/json": {
                 "schema": {
@@ -4900,6 +5060,106 @@
           "0.031"
         ]
       },
+      "AnthropicCacheCreation": {
+        "type": "object",
+        "description": "Anthropic's `usage.cache_creation`.",
+        "properties": {
+          "ephemeral_1h_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted as `cache_write_1h`.",
+            "minimum": 0
+          },
+          "ephemeral_5m_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted as `cache_write_5m`.",
+            "minimum": 0
+          }
+        }
+      },
+      "AnthropicIteration": {
+        "type": "object",
+        "description": "One entry of Anthropic's `usage.iterations`.",
+        "properties": {
+          "cache_creation_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model of an advisor step."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`message` (inside the top-level counts), `compaction`,\n`advisor_message` or another step."
+          }
+        }
+      },
+      "AnthropicServerToolUse": {
+        "type": "object",
+        "description": "Anthropic's `usage.server_tool_use`.",
+        "properties": {
+          "web_fetch_requests": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Not counted: a web fetch costs only the tokens it brings in.",
+            "minimum": 0
+          },
+          "web_search_requests": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted as `web_search`, one per search.",
+            "minimum": 0
+          }
+        }
+      },
       "ApiToken": {
         "type": "object",
         "description": "An API token as lists show it, without its secret.",
@@ -4910,6 +5170,7 @@
           "shown_prefix",
           "person_id",
           "needs_owner",
+          "pins_person",
           "created_at"
         ],
         "properties": {
@@ -4943,6 +5204,10 @@
             "type": "string",
             "format": "uuid",
             "description": "The person it belongs to: for a service token, the agent manager of\neverything it reports."
+          },
+          "pins_person": {
+            "type": "boolean",
+            "description": "An organization token made for one person: all telemetry sent with\nit is `person_id`'s, whatever ids the agent sends."
           },
           "shown_prefix": {
             "type": "string",
@@ -5116,6 +5381,14 @@
               "null"
             ],
             "example": "0.9214"
+          },
+          "fee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fee part of the bill: a flat bill's fee as the file gives it, or\nthe provisioned throughput in a cloud's export, which is checked as\na fee, not as usage. `null` when there is none.",
+            "example": "950.40"
           },
           "from": {
             "type": "string",
@@ -5372,7 +5645,7 @@
               "string",
               "null"
             ],
-            "description": "The kind of contract the bill named, when it named one."
+            "description": "The kind of that contract, `metered` or `flat`."
           },
           "currency": {
             "type": "string",
@@ -5429,7 +5702,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReconciliationView",
-                "description": "The bill against its messages; `null` for a reversed bill, or when\nno rate to USD is known."
+                "description": "The bill against its messages, in the reporting currency; `null`\nfor a reversed bill, or when no rate to USD is known."
               },
               {
                 "type": "null"
@@ -5469,6 +5742,41 @@
           "ok",
           "failing"
         ]
+      },
+      "ClaimedId": {
+        "type": "object",
+        "description": "One id by which telemetry named a member. The agent sent it, nobody\nchecked it: anyone with the organization token can send any id.",
+        "required": [
+          "person",
+          "attribute",
+          "id",
+          "messages",
+          "hosts"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The machines they came from, where the agent named one. More than\none may be fine (a laptop and a desktop), or someone else's machine\nusing the id."
+          },
+          "id": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "person": {
+            "type": "string",
+            "description": "The member's email."
+          }
+        }
       },
       "Clash": {
         "type": "object",
@@ -5548,12 +5856,24 @@
           "attribute_values",
           "attributes",
           "price_table",
+          "submissions",
           "as_of"
         ],
         "properties": {
           "as_of": {
             "type": "string",
             "format": "date-time"
+          },
+          "asked_to_submit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubmitRequestView",
+                "description": "The earliest open request to submit that you have not met yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "attribute_values": {
             "type": "array",
@@ -5602,12 +5922,19 @@
             },
             "description": "The organization's rules and your own, in the order they run."
           },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmissionView"
+            },
+            "description": "Your own submissions, the latest window first."
+          },
           "tag_values": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TagValueView"
             },
-            "description": "The tag values you may view."
+            "description": "The tag values you may view, and the contracts your rules set with\ntheir provider and kind only, so a local tool prices them as the\nservice does."
           }
         }
       },
@@ -5644,6 +5971,17 @@
             ],
             "description": "The fee per calendar month of a flat contract, in US dollars, when\nknown.",
             "example": "200.00"
+          },
+          "fee_shares": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FeeSharesView",
+                "description": "Fixed shares of a flat contract's fee, set by hand. `null`: the fee\nfollows each value's share of the month's usage."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "kind": {
             "type": "string",
@@ -5696,6 +6034,7 @@
           "currency",
           "view",
           "total",
+          "total_exact",
           "rows",
           "count_errors",
           "not_priced_models",
@@ -5703,7 +6042,8 @@
           "unpriced_kinds",
           "on_a_plan",
           "metered",
-          "no_contract"
+          "no_contract",
+          "seat_fees"
         ],
         "properties": {
           "as_of": {
@@ -5742,6 +6082,13 @@
             "type": "string",
             "description": "The part of the total under metered contracts, paid per token."
           },
+          "missing_rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report is not in the currency asked for, because its\nexchange rate is not known yet: the amounts are in `currency`."
+          },
           "no_contract": {
             "type": "string",
             "description": "The part of the total with no contract yet."
@@ -5767,12 +6114,22 @@
               "$ref": "#/components/schemas/CostRow"
             }
           },
+          "seat_fees": {
+            "type": "string",
+            "description": "The fees of flat contracts, such as seat plans, whose bill starts in\nthe range, spread over the filter by each value's share of the\nusage or by the contract's fixed shares (ADR 0033). Beside the\ntotal, never in it.",
+            "example": "270.00"
+          },
           "to": {
             "type": "string",
             "format": "date"
           },
           "total": {
             "type": "string",
+            "example": "950.00"
+          },
+          "total_exact": {
+            "type": "string",
+            "description": "The total with every digit it has, the sum of the unrounded costs.",
             "example": "950.00"
           },
           "unpriced_kinds": {
@@ -5793,12 +6150,18 @@
         "description": "One row of the cost report.",
         "required": [
           "amount",
+          "amount_exact",
           "share",
           "messages"
         ],
         "properties": {
           "amount": {
             "type": "string",
+            "example": "700.00"
+          },
+          "amount_exact": {
+            "type": "string",
+            "description": "The row's cost with every digit it has, such as `0.1024`: `amount`\nis rounded to the cent and rows rounded on their own need not add\nup to `total`, which sums the unrounded costs. Money, also in the\nshare view.",
             "example": "700.00"
           },
           "key": {
@@ -5811,6 +6174,14 @@
           "messages": {
             "type": "integer",
             "minimum": 0
+          },
+          "seat_fees": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The row's share of seat fees: the part of flat contracts' fees\nspread to this value, beside its cost and never in it. `null` when\nthe grouping cannot hold fees, such as model or day.",
+            "example": "90.00"
           },
           "share": {
             "type": "string",
@@ -5966,6 +6337,13 @@
           "from": {
             "type": "string",
             "format": "date"
+          },
+          "missing_rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report is not in the currency asked for, because its\nexchange rate is not known yet: the amounts are in `currency`."
           },
           "rows": {
             "type": "array",
@@ -6299,6 +6677,33 @@
         ],
         "description": "Facts about the session. All optional. A fact with no field of its own\nis kept as a signal."
       },
+      "FeeSharesView": {
+        "type": "object",
+        "description": "Fixed shares of a flat contract's fee: a percent for each value of one\ntag or attribute name, adding up to 100.",
+        "required": [
+          "by",
+          "percents"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "The tag or attribute name, such as `client`.",
+            "example": "client"
+          },
+          "percents": {
+            "type": "object",
+            "description": "Each value's percent of the fee, such as `{\"acme\": 60, \"globex\": 40}`.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ForecastReport": {
         "type": "object",
         "description": "The forecast report: the cost per day over the past windows times the\ndays of the next range.",
@@ -6336,6 +6741,13 @@
           "from": {
             "type": "string",
             "format": "date"
+          },
+          "missing_rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report is not in the currency asked for, because its\nexchange rate is not known yet: the amounts are in `currency`."
           },
           "rows": {
             "type": "array",
@@ -6473,6 +6885,68 @@
           "version": {
             "type": "string",
             "description": "The running version, such as `1.0.0`."
+          }
+        }
+      },
+      "ImportOutcome": {
+        "type": "string",
+        "description": "What happens to one row.",
+        "enum": [
+          "invite",
+          "update",
+          "unchanged",
+          "error"
+        ]
+      },
+      "ImportRow": {
+        "type": "object",
+        "description": "One row of the file, as the import reads it.",
+        "required": [
+          "line",
+          "email",
+          "name",
+          "role",
+          "attributes",
+          "other_ids",
+          "outcome",
+          "error"
+        ],
+        "properties": {
+          "attributes": {
+            "$ref": "#/components/schemas/Tags",
+            "description": "The row's attributes, such as `{\"team\": \"web\"}`."
+          },
+          "email": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the row cannot be imported."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The line in the file, counting the header as line 1.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "other_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role a new person gets. Members on record keep theirs."
           }
         }
       },
@@ -6641,6 +7115,16 @@
               "null"
             ]
           },
+          "other_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Other emails and account ids their agents may report, at most 20.\nReplaces the earlier ones; an empty list removes them. Each may name\nonly this member."
+          },
           "role": {
             "oneOf": [
               {
@@ -6704,6 +7188,7 @@
           "role",
           "attributes",
           "filters",
+          "other_ids",
           "status",
           "invited_at"
         ],
@@ -6740,6 +7225,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "other_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other emails and account ids their agents may report, such as a\nclaude.ai login. Telemetry that names any of them, ignoring case, is\ntheirs. Lowercased, in alphabetical order."
           },
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -6951,6 +7443,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For an organization token: the member it is for. Telemetry sent\nwith it is always theirs, so nobody with it can put cost on a\ncolleague. Left out, the token is for everyone, and each message is\nthe member the agent names."
           }
         }
       },
@@ -7034,6 +7534,17 @@
               {
                 "$ref": "#/components/schemas/Amount",
                 "description": "The fee per calendar month of a flat contract, in US dollars."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fee_shares": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FeeSharesView",
+                "description": "Fixed shares of a flat contract's fee. Left out, the fee follows\neach value's share of the month's usage."
               },
               {
                 "type": "null"
@@ -7642,8 +8153,7 @@
           "agent_harness",
           "model",
           "started_at",
-          "ended_at",
-          "tokens"
+          "ended_at"
         ],
         "properties": {
           "agent_harness": {
@@ -7713,6 +8223,13 @@
             "description": "The agent's own cost figure in US dollars, a fact about the message.\nThe cost shown is counts × the price table.",
             "example": "0.031"
           },
+          "response_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's id for the API response, such as Anthropic's\n`msg_…` or `OpenAI`'s `resp_…` or `chatcmpl-…`. It is the message id\nof the call, so sending the same response again counts it once, with\nor without a `session_id`."
+          },
           "session_id": {
             "type": [
               "string",
@@ -7748,11 +8265,83 @@
             "description": "Any other tags, one value per tag name. They win over rules."
           },
           "tokens": {
-            "$ref": "#/components/schemas/TokensInput",
-            "description": "Counts by kind. A kind left out has no tokens; no kind at all is a\ncount error."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokensInput",
+                "description": "Counts by kind. A kind left out has no tokens; no kind at all is a\ncount error. Send `tokens`, or the provider's `usage` object."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderUsage",
+                "description": "Instead of `tokens`: the `usage` object of one provider API response,\npasted as it came, read on the server with `usage_format`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage_format": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsageFormat",
+                "description": "Whose usage object `usage` is: `anthropic` (Messages API, also\nthrough `OpenRouter`), `openai` (Responses or Chat Completions API,\nalso through `OpenRouter`) or `litellm`. An `OpenRouter` run's\n`deferred_tools_details` counts the whole run in every shape.\nRequired with `usage`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "NoIdSpend": {
+        "type": "object",
+        "description": "Spend on _no person_ whose agent sent no id at all, such as Codex or\nGemini CLI on an API key, or Copilot CLI without identity capture: one\ngroup per agent and machine. No id can claim it; a token for one person\nor an email set for the agent names the person from then on.",
+        "required": [
+          "agent",
+          "messages",
+          "sessions",
+          "cost",
+          "last_at"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The agent harness, such as `codex-cli`."
+          },
+          "cost": {
+            "type": "string",
+            "description": "Their cost, in `currency`; messages not priced yet add nothing."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine, where the agent named one."
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions those messages belong to.",
+            "minimum": 0
+          }
+        }
       },
       "NotPricedYet": {
         "type": "object",
@@ -7777,6 +8366,87 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "OpenaiCacheWriteDetails": {
+        "type": "object",
+        "description": "`OpenAI`'s `cache_write_tokens_details`.",
+        "properties": {
+          "ttl_12h_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "ttl_30m_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "OpenaiInputDetails": {
+        "type": "object",
+        "description": "`OpenAI`'s `input_tokens_details` or `prompt_tokens_details`.",
+        "properties": {
+          "cache_write_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Written to the cache: counted as a cache write and taken out of\ninput.",
+            "minimum": 0
+          },
+          "cache_write_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiCacheWriteDetails",
+                "description": "The cache writes by how long they are kept: `ttl_30m_tokens` as\n`cache_write_30m`, `ttl_12h_tokens` as `cache_write_12h`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cached_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Read from the cache: counted as `cache_read` and taken out of input.",
+            "minimum": 0
+          }
+        }
+      },
+      "OpenaiOutputDetails": {
+        "type": "object",
+        "description": "`output_tokens_details` (Anthropic and `OpenAI`) or\n`completion_tokens_details` (`OpenAI`).",
+        "properties": {
+          "reasoning_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI`: already inside the output tokens; not counted again.",
+            "minimum": 0
+          },
+          "thinking_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: already inside the output tokens; not counted again.",
+            "minimum": 0
           }
         }
       },
@@ -7979,6 +8649,73 @@
           }
         }
       },
+      "PeopleImport": {
+        "type": "object",
+        "description": "A CSV file of people to import.",
+        "required": [
+          "csv"
+        ],
+        "properties": {
+          "csv": {
+            "type": "string",
+            "description": "The file's text. A header row names the columns: `email` (needed),\n`name`, `role` (`agent manager` or `org manager`), `other_ids`\n(separated by spaces or semicolons), and any attribute name of the\norganization, such as `team` or `department`."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Only check the file and answer what an import would do."
+          },
+          "send_invites": {
+            "type": "boolean",
+            "description": "Email an invite to each new person. Default: yes."
+          }
+        }
+      },
+      "PeopleImported": {
+        "type": "object",
+        "description": "What an import did, or would do in a preview.",
+        "required": [
+          "rows",
+          "invited",
+          "updated",
+          "new_values",
+          "errors",
+          "imported"
+        ],
+        "properties": {
+          "errors": {
+            "type": "integer",
+            "description": "Rows with an error. An import with any is refused.",
+            "minimum": 0
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Whether anything was written: false for a preview."
+          },
+          "invited": {
+            "type": "integer",
+            "description": "New people invited.",
+            "minimum": 0
+          },
+          "new_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Attribute values added because a row named them, such as `team: data`."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          },
+          "updated": {
+            "type": "integer",
+            "description": "Members on record changed.",
+            "minimum": 0
+          }
+        }
+      },
       "PersonAttributeView": {
         "type": "object",
         "description": "One attribute of a person.",
@@ -8049,6 +8786,28 @@
           "waiting",
           "signed_in"
         ]
+      },
+      "PriceAsModel": {
+        "type": "object",
+        "description": "A name a cloud gives a model, such as a Bedrock application inference\nprofile ARN or an Azure deployment name, to price as a model the table\nhas.",
+        "required": [
+          "provider",
+          "model",
+          "same_as"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "The name messages arrive with, such as\n`arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop`."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "same_as": {
+            "type": "string",
+            "description": "The model whose prices it takes, such as\n`eu.anthropic.claude-sonnet-4-5-20250929-v1:0`, under the same\nprovider."
+          }
+        }
       },
       "PriceConnectionView": {
         "type": "object",
@@ -8260,6 +9019,172 @@
           }
         }
       },
+      "ProviderUsage": {
+        "type": "object",
+        "description": "The usage object as the OpenAPI document shows it: the fields of the\nthree shapes the endpoint reads. Any other field is left as it came and\ndoes not count.",
+        "properties": {
+          "cache_creation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnthropicCacheCreation",
+                "description": "Anthropic: the cache writes by how long they are kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache_creation_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: tokens written to the cache.",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: tokens read from the cache.",
+            "minimum": 0
+          },
+          "completion_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI` Chat Completions: output tokens, reasoning included.",
+            "minimum": 0
+          },
+          "completion_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiOutputDetails",
+                "description": "`OpenAI` Chat Completions: what the completion tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inference_geo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anthropic: where the call ran, such as `global` or `us`. Anything\nbut `global` becomes the signal `cloud.region`, so `us` is priced\nat the US-only prices."
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic: input tokens that were neither read from nor written to\nthe cache. `OpenAI` Responses: every input token, cached ones\nincluded.",
+            "minimum": 0
+          },
+          "input_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiInputDetails",
+                "description": "`OpenAI` Responses: what the input tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "iterations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AnthropicIteration"
+            },
+            "description": "Anthropic: the sampling steps of the call. The top-level counts\nhold the steps of type `message`; every other step is counted on\ntop, as a message of its own when it names another model."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Anthropic and `OpenAI` Responses: output tokens, reasoning included.",
+            "minimum": 0
+          },
+          "output_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiOutputDetails",
+                "description": "Anthropic and `OpenAI` Responses: what the output tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI` Chat Completions: every input token, cached ones included.",
+            "minimum": 0
+          },
+          "prompt_tokens_details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenaiInputDetails",
+                "description": "`OpenAI` Chat Completions: what the prompt tokens hold."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server_tool_use": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnthropicServerToolUse",
+                "description": "Anthropic: server tools the call ran."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_tier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anthropic: the service tier, such as `standard` or `batch`. `batch`\nbecomes the signal `service_tier`, priced at the Batch API prices."
+          },
+          "speed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anthropic: `standard` or `fast`. `fast` becomes the signal\n`service_tier: fast`, priced at the fast mode prices."
+          },
+          "total_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`OpenAI`: the sum of the others. Not read.",
+            "minimum": 0
+          }
+        }
+      },
       "ReceivedDeleted": {
         "type": "object",
         "description": "How many received records a delete removed.",
@@ -8368,9 +9293,11 @@
       },
       "ReconciliationView": {
         "type": "object",
-        "description": "One bill next to the cost of the messages with its contract in its\nrange, in the core's currency (USD), with what a check could otherwise\nhide beside it.",
+        "description": "One bill next to the cost of the messages with its contract in its\nrange, in the organization's reporting currency, with what a check\ncould otherwise hide beside it.",
         "required": [
           "currency",
+          "invoiced",
+          "invoiced_currency",
           "contract",
           "contract_kind",
           "bill",
@@ -8403,7 +9330,7 @@
           },
           "contract_kind": {
             "type": "string",
-            "description": "`metered`: the bill should equal its messages. `flat`: the bill is a\nfee plus extra usage.",
+            "description": "`metered`: the bill should equal its messages, or, when the bill\ngives a fixed fee such as provisioned throughput, the fee plus its\non-demand usage. `flat`: the bill is a fee plus extra usage. The\ncontract's own kind, the same on every screen.",
             "example": "metered"
           },
           "count_errors": {
@@ -8416,25 +9343,36 @@
               "string",
               "null"
             ],
-            "description": "Flat: the cost of its messages less the extra usage, what the plan\nwas worth. `null` while the fee is not known."
+            "description": "The cost of its messages less the extra usage, what the plan or the\nprovisioned capacity was worth; never below zero on a metered bill.\n`null` while the fee is not known."
           },
           "currency": {
             "type": "string",
-            "example": "USD"
+            "description": "The currency of every figure of the check: the organization's\nreporting currency, or US dollars while the rate for the bill's last\nday is not known.",
+            "example": "EUR"
           },
           "extra_usage": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Flat: the extra usage, from the bill or as the bill less the fee."
+            "description": "The extra (on-demand) usage, from the bill or as the bill less the\nfee."
           },
           "fee": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth."
+            "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth. Metered: the bill's fixed fee, such as provisioned\nthroughput, when it gives one."
+          },
+          "invoiced": {
+            "type": "string",
+            "description": "The bill as the provider invoiced it, in `invoiced_currency`.",
+            "example": "360.00"
+          },
+          "invoiced_currency": {
+            "type": "string",
+            "description": "The currency the provider invoiced in.",
+            "example": "EUR"
           },
           "messages": {
             "type": "string",
@@ -8455,7 +9393,7 @@
           },
           "unexplained": {
             "type": "string",
-            "description": "Metered: what the bill has that no message explains; negative means\na message is wrong. Flat: what the bill has besides its fee and\nextra usage, zero when the parts add up.",
+            "description": "Metered: what the bill has that no message explains; negative means\na message is wrong. With a fixed fee, the on-demand usage beyond\nevery message. Flat: what the bill has besides its fee and extra\nusage, zero when the parts add up.",
             "example": "50.00"
           }
         }
@@ -9071,15 +10009,20 @@
         "required": [
           "session_id",
           "messages",
-          "cost",
           "currency",
           "label",
-          "unknown_tags"
+          "unknown_tags",
+          "not_priced_yet",
+          "unpriced_kinds"
         ],
         "properties": {
           "cost": {
-            "type": "string",
-            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars,\nwith every digit it has (at least two decimals), such as `0.0051`:\nanswers added up give the session's cost, not a sum of rounded\ncents. `null` when none of them is priced yet: not priced is never\nzero.",
+            "example": "0.0051"
           },
           "currency": {
             "type": "string"
@@ -9093,6 +10036,11 @@
             "description": "How many messages the entry stands for.",
             "minimum": 0
           },
+          "not_priced_yet": {
+            "type": "integer",
+            "description": "How many of the session's messages are not priced yet: the price\ntable has no row for their model, or for their service tier. They\nadd nothing to `cost` and show on their own line in reports.",
+            "minimum": 0
+          },
           "session_id": {
             "type": "string",
             "description": "The session the messages were counted under."
@@ -9103,6 +10051,13 @@
               "type": "string"
             },
             "description": "Tags the entry named that are no value on record, as `name: key`.\nThey count as sent; add the values to see them in autocomplete."
+          },
+          "unpriced_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Token kinds of the session with tokens and no price row, such as\n`cache_write_12h`. They add nothing to `cost`; the rest is priced."
           }
         }
       },
@@ -9374,6 +10329,54 @@
           "project": "shop"
         }
       },
+      "TelemetryPeople": {
+        "type": "object",
+        "description": "Telemetry's people: the ids that came with spend on _no person_, the\nspend that came with none, and the unchecked ids that named members.",
+        "required": [
+          "currency",
+          "no_person_messages",
+          "no_person_cost",
+          "no_person",
+          "no_id",
+          "claimed"
+        ],
+        "properties": {
+          "claimed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimedId"
+            },
+            "description": "Ids that named a member, by member. Messages sent with an\norganization token for one person are not here: the token, not the\nagent, named them."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "no_id": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoIdSpend"
+            },
+            "description": "Messages on _no person_ that carry no id, by agent and machine, most\nmessages first."
+          },
+          "no_person": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedId"
+            },
+            "description": "Each id those messages carry, most messages first. A message with\nseveral ids shows under each."
+          },
+          "no_person_cost": {
+            "type": "string",
+            "description": "Their cost."
+          },
+          "no_person_messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_.",
+            "minimum": 0
+          }
+        }
+      },
       "TokenEntries": {
         "oneOf": [
           {
@@ -9442,6 +10445,58 @@
           "description": "Any other kind, by its name: small letters, digits and `_`.",
           "minimum": 0
         }
+      },
+      "UnmatchedId": {
+        "type": "object",
+        "description": "One id that came with telemetry on _no person_.",
+        "required": [
+          "attribute",
+          "id",
+          "messages",
+          "cost",
+          "hosts",
+          "last_at"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "Where the agent sent it, such as `user.email` or `user.name`."
+          },
+          "cost": {
+            "type": "string",
+            "description": "Their cost, in `currency`; messages not priced yet add nothing."
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The machines they came from, where the agent named one."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id as the agent sent it."
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ that carry it.",
+            "minimum": 0
+          }
+        }
+      },
+      "UsageFormat": {
+        "type": "string",
+        "description": "Whose usage object `usage` is.",
+        "enum": [
+          "anthropic",
+          "openai",
+          "litellm"
+        ]
       }
     },
     "securitySchemes": {

@@ -1,6 +1,6 @@
 ---
 title: "Price table"
-description: "The price table is the only cost basis: the built-in table from LiteLLM's price list with our own rows on top, your own rows for every contract or for one, rates imported from Claude Code's managed settings, your own file when self-hosted, and what happens when a message cannot be priced yet."
+description: "The price table is the only cost basis: the built-in table from LiteLLM's price list with our own rows on top, regional prices, names a cloud gives a model, your own rows for every contract or for one, rates imported from Claude Code's managed settings, your own file when self-hosted, and what happens when a message cannot be priced yet."
 ---
 
 Your providers may charge different prices for the same model, and you may have negotiated prices of your own. The price table is the only thing that turns token counts into cost, so every report shows cost at the same prices. A message the table cannot price for certain is shown as not priced yet, with its token counts, never as zero.
@@ -11,7 +11,7 @@ Your providers may charge different prices for the same model, and you may have 
 | --- | --- |
 | Provider | `anthropic` |
 | Model | `claude-opus-5` |
-| Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`, or any other kind a source sends |
+| Token kind | `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `cache_write_30m`, `cache_write_12h`, `web_search`, or any other kind a source sends |
 | Price per million tokens | `15.00`, in US dollars |
 | Valid from | `2026-09-01` |
 | Contract | Optional. A row for one contract wins over the rows for every contract from the same source. A row you entered by hand for every contract still wins over an [imported](#claude-code) row of one contract. |
@@ -26,6 +26,28 @@ Every edition, hosted or self-hosted, comes with the same built-in table, the ma
 ## Your own rows {#overrides}
 
 Under _Price table_, an org manager chooses _Add a row_ for a model the built-in table lacks, or for a price you negotiated: the same provider, model and token kind with a valid-from date. Your row wins over the managed row from that date. Leave _Contract_ empty for every contract, or pick one when only that contract has the price, such as a discount on one API account. A wrong row is reversed, never edited.
+
+## Regions {#regions}
+
+On Google Cloud's Agent Platform (formerly Vertex AI) and Azure, where a model runs changes its price: an Agent Platform regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global one, and so does an Azure Data Zone deployment. The built-in table has those prices, with the region in front of the model, such as `regional/claude-sonnet-4-5@20250929` or `eu/gpt-5.1`. A message is priced at them when it says where it ran, in the signal `cloud.region`; without it, it gets the global price and your check shows the difference as what no message explains.
+
+| Where your calls run | Send |
+| --- | --- |
+| Agent Platform, a regional or multi-region endpoint | `cloud.region` = the region Claude Code uses, such as `europe-west1` or `eu` (the value of `CLOUD_ML_REGION`) |
+| Agent Platform, the global endpoint | Nothing, or `cloud.region=global` |
+| Azure, a Data Zone deployment | `cloud.region=eu` or `cloud.region=us` |
+| Azure, a Global deployment | Nothing |
+| Bedrock | Nothing: a cross-region profile such as `eu.anthropic.…` has its own price. An in-region model can send its AWS region, such as `eu-central-1`. |
+
+With telemetry, add it to `OTEL_RESOURCE_ATTRIBUTES` in the same managed settings; see [Telemetry](/collect/telemetry#regions). With the token entries endpoint, send it as a signal. A region the table has no row for gets the global price. Anthropic's US-only inference (`inference_geo: "us"`, 10 percent more) is read from its usage object.
+
+The Batch API, OpenAI's Flex processing and fast mode have prices of their own too, with the tier in front of the model, such as `batch/claude-sonnet-5`. A message says its tier with the signal `service_tier`; see [Service tiers](/reference/pricing-tables#tiers).
+
+Some models cost more when one call's prompt is long, such as Claude Haiku 5.5 over 100,000 tokens. Those prices have the threshold in front, such as `above_100k/claude-haiku-5-5`, and each message whose input, cache reads and cache writes add up to more is priced at them; see [Long prompts](/reference/pricing-tables#long-prompts).
+
+## Names a cloud gives a model {#names}
+
+Bedrock can report an application inference profile or a provisioned model by its ARN, and Codex on Azure reports the deployment name. Neither is a model name the table knows, so those messages are not priced yet. Under _Price table_, choose _Price as a model_ beside such a message, or _Price a name as a model_, and give the model it serves, under the same provider, such as `eu.anthropic.claude-sonnet-4-5-20250929-v1:0` for an EU profile or `eu/gpt-5.1` for an Azure EU Data Zone deployment. That adds your own rows for the name, with every price the model has had, its long prompt prices too (such as `above_100k/<the name>`), and the messages are priced at once. The rows are yours: a later price change of the model does not move them, so price the name again after one. Reverse them like any row of your own.
 
 ## From Claude Code's managed settings {#claude-code}
 
@@ -59,7 +81,7 @@ The key is stored sealed and only its last four characters are shown. Only `mode
 | | Shown as |
 | --- | --- |
 | A message without token counts | A count error. It has no cost and is listed on its own. |
-| A model with no row on the message's day | Not priced yet. |
+| A model with no row on the message's day | Not priced yet. A name a cloud gives a model, such as an inference profile ARN, is priced once you [price it as a model](#names). |
 | A message with no provider, and the providers in the table charge different prices for its model | Not priced yet. With no provider, a message is priced only when every provider in the table charges the same for that model. |
 
 The provider is never guessed from the model's name. A model name such as `anthropic/claude-sonnet-4-5` that arrives without a provider stays not priced yet until a provider is sent or the message gets a contract, whose provider then counts.

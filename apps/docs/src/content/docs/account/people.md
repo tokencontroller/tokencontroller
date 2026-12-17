@@ -1,0 +1,58 @@
+---
+title: "People"
+description: "Invite people one by one or import them from a CSV file with their teams and other ids, and what the invite email asks them to do."
+---
+
+When more people use agents than you want to invite one by one, you may bring them in from a file you already have, such as an export of your directory. _People_ in the web app lists everyone in the organization with their attributes and the ids their agents report. An org manager invites one person there, or imports many at once.
+
+## Invite a person {#invite}
+
+_Invite a person_ takes an email and a name. The person gets a [role](/account/roles) (agent manager unless you change it) and an email with a link that signs them in.
+
+When your organization collects [telemetry](/collect/telemetry) for everyone, which Token Controller takes as true once you have an organization token or telemetry has arrived, the email says there is nothing to install: their usage already arrives, and the link lets them see it. Otherwise the same email says how to connect their agents:
+
+| Step | What the email says |
+| --- | --- |
+| 1 | Install the CLI with Homebrew, or download it on Windows. |
+| 2 | `tc connect` with the invite link, which signs the CLI in. |
+| 3 | In Claude Code, add the mod with `/plugin marketplace add` and `/plugin install`. |
+
+So if you roll out telemetry, create the organization token before you invite or import people. An invite that was not used yet can be sent again from the list.
+
+## Import from a CSV file {#import}
+
+```csv
+email,name,team,role,other_ids
+mei@fernhill.example,Mei Lin,data,,mei-gh
+arjun@fernhill.example,Arjun Rao,web,org manager,arjun-gh;arjun@home.example
+```
+
+_Import people_ reads the file and shows what it would do before anything is written: who is invited, who changes, and which attribute values are new. The header row names the columns:
+
+| Column | Needed | Holds |
+| --- | --- | --- |
+| `email` | Yes | The address the person signs in with. |
+| `name` | No | Their name. |
+| `role` | No | `agent manager` (the default) or `org manager`, for new people. A people manager needs filters, so make them one under _Grants and roles_ after the import. Members already on record keep their role. |
+| `other_ids` | No | [Other ids](#other-ids), separated by spaces or semicolons. They are added to the ones a member already has. |
+| An attribute name, such as `team`, `department` or `location` | No | Its value for the person, such as `web`. A value that is not on record yet is added, so a file can bring the teams with the people. |
+
+A new address is invited; an address already in the organization gets the row's name, attributes and other ids. A changed attribute holds from the day of the import, so earlier messages keep the old team. Commas or semicolons both work as the separator. One file takes up to 1,000 people.
+
+Nothing is written while a row has an error, such as an address outside your sign-in domains or an other id that already names someone else; the preview names the line. You can choose not to email the invites, for example when you tell people yourself. A file that would pass your plan's member limit is refused; see [Plans and limits](/plans#members).
+
+The same import is `POST /members/import` in the [API](/reference/api/organization#import).
+
+## Other ids {#other-ids}
+
+An agent may report a person by another address or id than the one they sign in with, such as a personal claude.ai login, an account id or a GitHub login. Add those under _Other ids_ on the person's row, so their [telemetry](/collect/telemetry#person) is theirs. A member's own email always names them, and one id names one member.
+
+## Spend on no person {#no-person}
+
+Telemetry whose agent names no member waits on _no person_, for example during a rollout before everyone's address is known. An org manager sees it under _Spend on no person_: its cost, and each id it carried, such as `user.email` or Copilot's `user.name`, with the machines it came from. Pick the member under _Whose is it?_ and choose _This is_: the id joins their other ids, and the messages that carry it move to them at once. Inviting or importing someone whose address waited there moves their messages too. See [who a message belongs to](/collect/telemetry#person).
+
+Some agents send no id at all: Codex or Gemini CLI on an API key, or Copilot CLI with identity capture off. Their messages are listed as _Messages with no id_, by agent and by machine where the agent names one. No id can claim them, so they stay on no person. To name the person from then on, give that machine an [organization token for one person](/collect/telemetry#claims), or set the person's email for the agent.
+
+## Ids that named someone {#claims}
+
+The ids an agent sends are not checked: anyone with the organization token can send a colleague's address. _Ids that named someone_ lists, per member, the ids by which telemetry named them and from how many machines, marked unverified. Telemetry sent with an [organization token for one person](/collect/telemetry#claims) is theirs by the token, and is not listed.

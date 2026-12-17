@@ -1,12 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { CostReport, Filter } from "@/api/contract";
+import type { CostReport, CostRow, Filter } from "@/api/contract";
 import { api, type ReportQuery } from "@/api/endpoints";
 import { Amount, AsOf, FilterField, RangeControls, asOfParam, useRange } from "@/components/controls";
 import { Button } from "@/components/ui/button";
 import { CheckField } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
-import { Card, ErrorBox, Loading, Note, PageHeader, RowBar, Section } from "@/components/ui/display";
+import { Card, ErrorBox, Hint, Loading, Note, PageHeader, RowBar, Section } from "@/components/ui/display";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
@@ -104,6 +104,16 @@ function CostTab({ query }: { query: ReportQuery }) {
   if (report.error) return <ErrorBox error={report.error} />;
   if (!report.data) return <Loading />;
   const data = report.data;
+  // Seat plan fees stand beside the cost, never in it: a column where the
+  // grouping can hold them, else one line under the total.
+  const fees = Number(data.seat_fees) !== 0;
+  const feeColumn = fees && data.rows.some((r) => r.seat_fees !== null && r.seat_fees !== undefined);
+  const shareText = (value: string) => `${(Number(value) * 100).toFixed(1)} %`;
+  // Each row is rounded to the cent on its own; the total adds up the
+  // unrounded costs. Say so when the rounded rows miss the total.
+  const cents = (value: string) => Math.round(Number(value) * 100);
+  const rowsMissTotal =
+    data.view === "money" && data.rows.length > 1 && data.rows.reduce((sum, r) => sum + cents(r.amount), 0) !== cents(data.total);
   return (
     <Section title={describeFilter(data.filter)} flush>
       <div className="flex flex-wrap items-baseline gap-x-3 px-5 pb-4">
@@ -111,6 +121,14 @@ function CostTab({ query }: { query: ReportQuery }) {
         <AsOf at={data.as_of} />
       </div>
       <ContractParts report={data} />
+      {fees ? (
+        <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Seat plan fees">
+          Seat plan fees, not in the cost{" "}
+          <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
+          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or ChatGPT Business, goes to each row by its share of that month's agent cost, or by fixed shares set on the contract under Bills. A month with no agent use leaves it on no client.</Hint>
+        </div>
+      ) : null}
+      <MissingRate note={data.missing_rate} />
       {data.count_errors || data.not_priced_models.length ? (
         <div className="px-5 [&>*]:mb-3"><Note tone="exception">
           Not in the total: {data.count_errors ? `${String(data.count_errors)} count errors` : ""}
@@ -126,7 +144,11 @@ function CostTab({ query }: { query: ReportQuery }) {
         rows={data.rows}
         rowKey={(r) => r.key ?? "none"}
         empty="No cost in this filter and range."
-        totals={{ label: "Total", values: { amount: <Amount value={data.total} currency={data.currency} /> }, csv: { amount: data.total } }}
+        totals={{
+          label: "Total",
+          values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}) },
+          csv: { amount: data.view === "share" ? data.total : data.total_exact, ...(feeColumn ? { seat_fees: data.seat_fees } : {}) },
+        }}
         csvAfter={[
           { label: "On a plan", values: { amount: data.on_a_plan } },
           { label: "Metered", values: { amount: data.metered } },
@@ -137,11 +159,25 @@ function CostTab({ query }: { query: ReportQuery }) {
           { key: "key", header: groupLabel(query.by), cell: (r) => keyText(r.key), csv: (r) => r.key ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },
-          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{(Number(r.amount) * 100).toFixed(1)} %</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => r.amount },
+          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => (data.view === "share" ? r.amount : r.amount_exact) },
+          ...(feeColumn
+            ? [{ key: "seat_fees", header: "Seat plan fees", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
+            : []),
         ]}
       />
+      {rowsMissTotal ? (
+        <p className="px-5 pb-4 text-small text-muted">
+          Each row is rounded to the cent, so the rows can differ from the total by a few cents. The total adds up the exact costs; the CSV has every digit.
+        </p>
+      ) : null}
     </Section>
   );
+}
+
+/** Why the amounts are not in the reporting currency: its exchange rate is not known yet. */
+function MissingRate({ note }: { note: string | null | undefined }) {
+  if (!note) return null;
+  return <div className="px-5 [&>*]:mb-3"><Note tone="exception">{note}</Note></div>;
 }
 
 /** The messages not priced yet as people read them: "2 messages; 1.5M input; 50k output". */
@@ -181,6 +217,7 @@ function DeviationTab({ query }: { query: ReportQuery }) {
   const data = report.data;
   return (
     <Section title={describeFilter(data.filter)} flush hint={<>Deviation is plan minus cost. Positive is favourable. <AsOf at={data.as_of} /></>}>
+      <MissingRate note={data.missing_rate} />
       <DataTable
         caption="Deviation report"
         stack
@@ -214,6 +251,7 @@ function ForecastTab({ query }: { query: ReportQuery }) {
   const data = report.data;
   return (
     <Section title={describeFilter(data.filter)} flush hint="Where cost is heading in this range, from the cost per day of the three ranges of its length before it. Nothing is stored.">
+      <MissingRate note={data.missing_rate} />
       <DataTable
         caption="Forecast report"
         stack

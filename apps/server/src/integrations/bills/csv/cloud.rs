@@ -1,7 +1,7 @@
 //! The cost exports of the clouds that resell models: the AWS Cost and
 //! Usage Report (legacy or Data Exports) for Bedrock, the Google Cloud
 //! billing export (the cost table download or a `BigQuery` export saved as
-//! CSV) for Vertex AI, and the Azure Cost Management export for Foundry.
+//! CSV) for Google Cloud's Agent Platform, formerly Vertex AI, and the Azure Cost Management export for Foundry.
 //! Each cloud's columns and words for charges live here and nowhere else.
 
 use std::collections::BTreeMap;
@@ -29,7 +29,8 @@ const UNNAMED_ACCOUNT: &str = "default";
 pub enum Cloud {
     /// Amazon Bedrock, from the AWS Cost and Usage Report.
     Bedrock,
-    /// Vertex AI, from the Google Cloud billing export.
+    /// Google Cloud's Agent Platform, formerly Vertex AI, from the Google
+    /// Cloud billing export.
     Vertex,
     /// Foundry and Azure `OpenAI`, from the Azure Cost Management export.
     Foundry,
@@ -57,7 +58,7 @@ impl Cloud {
     const fn service(self) -> &'static str {
         match self {
             Self::Bedrock => "Amazon Bedrock",
-            Self::Vertex => "Vertex AI",
+            Self::Vertex => "Agent Platform (Vertex AI)",
             Self::Foundry => "Foundry",
         }
     }
@@ -249,6 +250,9 @@ struct Totals {
     currency: Option<Currency>,
     scope: Option<String>,
     usage: BTreeMap<(Date, Option<String>, String), Money>,
+    /// The usage rows that are provisioned throughput: a fixed fee for
+    /// capacity, not metered by token.
+    provisioned: Vec<Money>,
     discounts: Vec<Money>,
     credits: Vec<Money>,
 }
@@ -286,6 +290,7 @@ pub(super) fn parse(
         currency: None,
         scope: None,
         usage: BTreeMap::new(),
+        provisioned: Vec::new(),
         discounts: Vec::new(),
         credits: Vec::new(),
     };
@@ -315,6 +320,7 @@ pub(super) fn parse(
     let credit = Money::sum(totals.credits, currency)
         .and_then(Money::checked_neg)
         .map_err(too_large)?;
+    let provisioned = Money::sum(totals.provisioned, currency).map_err(too_large)?;
     let lines = totals
         .usage
         .into_iter()
@@ -337,12 +343,16 @@ pub(super) fn parse(
         source_api: cloud.source_api(),
         scope,
     };
-    PulledBill::from_lines(origin, period, lines, discount, credit, true).map_err(|error| {
-        CsvBillError::file(match error {
-            BillError::Money(_) => "The amounts in this export are too large to add up.".to_owned(),
-            other => format!("The export does not add up: {other}."),
+    PulledBill::from_lines(origin, period, lines, discount, credit, true)
+        .map(|bill| bill.with_fixed_fee(provisioned))
+        .map_err(|error| {
+            CsvBillError::file(match error {
+                BillError::Money(_) => {
+                    "The amounts in this export are too large to add up.".to_owned()
+                }
+                other => format!("The export does not add up: {other}."),
+            })
         })
-    })
 }
 
 fn not_an_export(cloud: Cloud) -> CsvBillError {
@@ -411,6 +421,9 @@ impl Row<'_> {
         };
         match charge {
             Charge::Usage => {
+                if self.is_provisioned() {
+                    totals.provisioned.push(cost);
+                }
                 let key = self.line_key(period)?;
                 let sum = match totals.usage.get(&key) {
                     Some(earlier) => earlier.checked_add(cost).map_err(|_| self.too_large())?,
@@ -451,6 +464,7 @@ impl Row<'_> {
             Cloud::Vertex => {
                 let service = lower(Role::ServiceDescription);
                 service == "vertex ai"
+                    || service.contains("agent platform")
                     || service.contains("claude")
                     || service.contains("anthropic")
                     || lower(Role::Seller).contains("anthropic")
@@ -471,6 +485,25 @@ impl Row<'_> {
                         .any(|word| product.contains(word))
             }
         }
+    }
+
+    /// Whether the row is provisioned throughput, which each cloud names in
+    /// its usage type, SKU or meter: Bedrock Provisioned Throughput, Vertex
+    /// AI Provisioned Throughput, Azure `OpenAI` Provisioned Managed
+    /// deployments.
+    fn is_provisioned(&self) -> bool {
+        [Role::Description, Role::ItemDescription, Role::ProductName]
+            .into_iter()
+            .any(|role| {
+                let text: String = self
+                    .columns
+                    .value(self.record, role)
+                    .chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .map(|c| c.to_ascii_lowercase())
+                    .collect();
+                text.contains("provisioned")
+            })
     }
 
     /// Whether the row belongs to the month: by its invoice month where the
@@ -688,6 +721,12 @@ mod tests {
     const VERTEX_BIGQUERY: &str =
         include_str!("../../../../tests/fixtures/bills/vertex_bigquery_export.csv");
     const FOUNDRY: &str = include_str!("../../../../tests/fixtures/bills/foundry_cost_details.csv");
+    const BEDROCK_PROVISIONED: &str =
+        include_str!("../../../../tests/fixtures/bills/bedrock_cur2_provisioned.csv");
+    const VERTEX_PROVISIONED: &str =
+        include_str!("../../../../tests/fixtures/bills/vertex_bigquery_provisioned.csv");
+    const FOUNDRY_PROVISIONED: &str =
+        include_str!("../../../../tests/fixtures/bills/foundry_cost_provisioned.csv");
 
     fn september() -> BillMonth {
         BillMonth::parse("2026-09").unwrap()
@@ -771,6 +810,34 @@ mod tests {
     }
 
     #[test]
+    fn the_last_hour_of_october_stays_in_october() {
+        let header = "service.description,usage_start_time,usage_end_time,cost,currency";
+        let row = "Vertex AI,2026-10-31 23:00:00 UTC,2026-11-01 00:00:00 UTC,3.04,USD";
+        let inside = "Vertex AI,2026-11-02 10:00:00 UTC,2026-11-02 11:00:00 UTC,1.00,USD";
+        let november = BillMonth::parse("2026-11").unwrap();
+        let by_start = format!("{header}\n{row}\n{inside}\n");
+        let bill = parse(Cloud::Vertex, &by_start, november).unwrap();
+        assert_eq!(bill.gross().nanos(), 1_000_000_000);
+        let on_invoice = |month: &str| {
+            let text = format!("{header},invoice.month\n{row},{month}\n{inside},202611\n");
+            parse(Cloud::Vertex, &text, november)
+                .unwrap()
+                .gross()
+                .nanos()
+        };
+        assert_eq!(on_invoice("202610"), 1_000_000_000);
+        assert_eq!(on_invoice("202611"), 4_040_000_000);
+    }
+
+    #[test]
+    fn the_new_name_agent_platform_is_read_too() {
+        let text = "service.description,usage_start_time,cost,currency\n\
+                    Agent Platform,2026-09-05 10:00:00 UTC,2.00,USD\n";
+        let bill = parse(Cloud::Vertex, text, september()).unwrap();
+        assert_eq!(bill.gross().nanos(), 2_000_000_000);
+    }
+
+    #[test]
     fn vertex_credits_may_be_one_number() {
         let text = "service.description,usage_start_time,cost,currency,credits\n\
                     Vertex AI,2026-09-05 10:00:00 UTC,4.00,USD,-0.25\n\
@@ -833,7 +900,7 @@ mod tests {
         );
         assert_eq!(
             error(Cloud::Vertex, BEDROCK),
-            "This is not a Google Cloud billing export for Vertex AI: no row names the \
+            "This is not a Google Cloud billing export for Agent Platform (Vertex AI): no row names the \
              columns it needs (unrounded_cost, service_description, and one of \
              usage_start_date, invoice_month)."
         );
@@ -921,5 +988,62 @@ mod tests {
         for credit in ["PROMOTION", "FREE_TIER", "Promotion", ""] {
             assert_eq!(credit_charge(credit), Charge::Credit, "{credit}");
         }
+    }
+
+    #[test]
+    fn provisioned_throughput_is_the_fee_and_the_rest_is_extra_usage() {
+        let november = BillMonth::parse("2026-11").unwrap();
+        // gross, net, fee, extra usage, in nanos.
+        for (cloud, text, gross, net, fee, extra) in [
+            (
+                Cloud::Bedrock,
+                BEDROCK_PROVISIONED,
+                983_400_000_000_i64,
+                973_400_000_000_i64,
+                950_400_000_000_i64,
+                23_000_000_000_i64,
+            ),
+            (
+                Cloud::Vertex,
+                VERTEX_PROVISIONED,
+                233_000_000_000,
+                233_000_000_000,
+                200_000_000_000,
+                33_000_000_000,
+            ),
+            (
+                Cloud::Foundry,
+                FOUNDRY_PROVISIONED,
+                1_393_750_000_000,
+                1_393_750_000_000,
+                1_380_000_000_000,
+                13_750_000_000,
+            ),
+        ] {
+            let bill = parse(cloud, text, november).unwrap();
+            assert_eq!(bill.gross().nanos(), gross, "{cloud:?}");
+            assert_eq!(bill.net().nanos(), net, "{cloud:?}");
+            let (fee_part, extra_part) = bill.fee_parts();
+            assert_eq!(fee_part.map(Money::nanos), Some(fee), "{cloud:?}");
+            assert_eq!(extra_part.map(Money::nanos), Some(extra), "{cloud:?}");
+            // The provisioned throughput stays a line of the bill.
+            assert!(
+                bill.lines().iter().any(|line| line.amount.nanos() == fee),
+                "{cloud:?}"
+            );
+            let uploaded = super::super::UploadedBill::from_pulled(&bill).unwrap();
+            assert_eq!(uploaded.amount.nanos(), net);
+            assert_eq!(uploaded.fee.map(Money::nanos), Some(fee));
+            assert_eq!(uploaded.extra_usage.map(Money::nanos), Some(extra));
+            assert_eq!(uploaded.contract_kind, None);
+        }
+    }
+
+    #[test]
+    fn a_bill_without_provisioned_throughput_has_no_fee() {
+        let bill = parse(Cloud::Bedrock, BEDROCK, september()).unwrap();
+        assert_eq!(bill.fee_parts(), (None, None));
+        let uploaded = super::super::UploadedBill::from_pulled(&bill).unwrap();
+        assert_eq!((uploaded.fee, uploaded.extra_usage), (None, None));
     }
 }

@@ -9,10 +9,10 @@ import { ErrorBox, Loading, PageHeader, Section } from "@/components/ui/display"
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
-import { additions } from "@/lib/additions";
 import { describeFilter, displayName, filterFromText } from "@/lib/format";
 import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole, roleLabel } from "@/lib/roles";
+import { InviteDialog } from "@/routes/people";
 
 const capabilities = ["view", "assign", "approve", "plan", "grant"] as const;
 
@@ -44,7 +44,6 @@ export function GrantsPage(): ReactNode {
           </>
         }
       />
-      {additions.parts.PeopleNote ? <additions.parts.PeopleNote /> : null}
       <Section
         title="Roles"
         flush
@@ -170,40 +169,6 @@ function PeopleManagerDialog({ person, onClose }: { person: Member; onClose: () 
           <Button type="submit" variant="primary" disabled={!filter.trim() || save.isPending}>Make people manager</Button>
         </div>
       </form>
-    </Dialog>
-  );
-}
-
-function InviteDialog({ onClose }: { onClose: () => void }) {
-  const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [link, setLink] = useState<string | null>(null);
-  const invite = useMutation({
-    mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
-    onSuccess: async (answer) => {
-      await refreshAll();
-      setLink(answer.invite_url);
-    },
-  });
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They get record and view on themselves.">
-      {link ? (
-        <div className="flex flex-col gap-3 text-body">
-          <p>Invited. They got an email; this is the same link:</p>
-          <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
-          <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
-        </div>
-      ) : (
-        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
-          <Field label="Work email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-          <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <FormError error={invite.error} />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={!email.trim() || invite.isPending}>Invite</Button>
-          </div>
-        </form>
-      )}
     </Dialog>
   );
 }

@@ -29,7 +29,7 @@ Added by anyone or any source, never changed. A wrong one is reversed.
 | 2 | Activity | Any other record from a session: a kind name, the session, the time and its signals. Today tool runs and counters such as commits or pull requests. No formula reads activities yet. |
 | 3 | Bill | Amount, currency, first and last day, and one contract tag. For a flat contract, the amount is the fee plus extra usage. See [Bill schema](/reference/bill). |
 | 4 | Tag value | Tag name, key, optional title and description, source id, default tags. Built-in tag names: `project`, `feature`, `client`, `contract`. |
-| 5 | Contract | A tag value of the built-in name `contract`, with its provider, metered or flat, the fee when flat, and its own price rows when it has them. Connecting or uploading a bill creates its contract. |
+| 5 | Contract | A tag value of the built-in name `contract`, with its provider, metered or flat, the fee when flat, fixed shares of that fee when someone set them, and its own price rows when it has them. Connecting or uploading a bill creates its contract. |
 | 6 | Price table row | Provider, model, token kind, price per million, valid from, its source (managed, imported or entered by hand), and optionally a contract and an attribute value. See [Price tables](/reference/pricing-tables). |
 | 7 | Attribute value | Like a tag value, for people: team, department, location, with default attributes. |
 | 8 | Estimate | Description, tag set, amount as a probability distribution in dollars (bands with a median), optional markup inside the amount, the estimator that made it. |
@@ -43,7 +43,7 @@ A signal named like a tag, such as `project`, is the sender's own assignment. It
 
 ### Token kinds {#token-kinds}
 
-A token kind is an open name. Today: `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`.
+A token kind is an open name. Today: `input`, `output`, `cache_read`, `cache_write`, `cache_write_5m`, `cache_write_1h`, `web_search`, and from OpenAI's usage objects `cache_write_30m` and `cache_write_12h`. Each kind counts tokens no other kind holds, so they add up: a provider's usage object is read that way on arrival (see [Usage objects](/reference/token-entry#usage)).
 
 | Kind | Priced as |
 | --- | --- |
@@ -94,13 +94,14 @@ Cost accounting. _t(e)_ is the time of message _e_, _p_ the price table, _F_ a f
 
 | | | |
 | --- | --- | --- |
-| (1) | C(e) = Σ over kinds k with a price: tokens_k(e) × p(c(e), provider(e), model(e), k, as of t(e)) | Cost of a message. Rows entered by hand win over imported rows, imported over ours; within a source, the contract's own row wins. No provider: priced when every provider in the table charges the same for the model, else not priced yet. No counts: a count error. Never a silent zero. |
+| (1) | C(e) = Σ over kinds k with a price: tokens_k(e) × p(c(e), provider(e), model(e), k, as of t(e)) | Cost of a message. Rows entered by hand win over imported rows, imported over ours; within a source, the contract's own row wins. A message that says its region (the signal `cloud.region`) takes the region's row where the table has one, else the model's own; see [Regions](/reference/pricing-tables#regions). A message that says its service tier (the signal `service_tier`) takes only that tier's rows; see [Service tiers](/reference/pricing-tables#tiers). A message whose prompt (input, cache reads and cache writes) is over a threshold the table has rows for takes those rows first; see [Long prompts](/reference/pricing-tables#long-prompts). No provider: priced when every provider in the table charges the same for the model, else not priced yet. No counts: a count error. Never a silent zero. |
 | (2) | T*(s) = the split's tag set closed under defaults, plus the message's contract | Feature brings project, project brings client; the person brings their attributes, team brings department. |
 | (3) | C(F, w) = Σ fraction(s) × C(e(s)) over splits s with F ⊆ T*(s) and t(e) ∈ w | The only formula reports use. F is any set of tags and attributes. |
 | (4) | Σ over the values of one tag name + C(no value) = C(F, w) | The values of one name partition the total. For `contract` this holds per message. Filters on different names are never summed. |
 | (5) | Metered: Bill(c, r) = C({contract: c}, r) + U(c, r), U ≥ 0 | The check on the bill's own range. U is unexplained, a line on the bill. U < 0 means a message is wrong. |
-| (6) | Flat: Bill(c, r) = fee(c, r) + X(c, r), and covered(c, r) = C({contract: c}, r) − X(c, r) | X is extra usage. Covered by the plan is what the plan was worth, shown for full months where the fee is known. |
+| (6) | Flat: Bill(c, r) = fee(c, r) + X(c, r), and covered(c, r) = C({contract: c}, r) − X(c, r) | X is extra usage. Covered by the plan is what the plan was worth, shown for full months where the fee is known. A metered contract's bill that gives a fee of its own, such as a cloud's provisioned throughput, is checked this way too, with covered never below zero: on-demand usage beyond every message is U, what no message explains (ADR 0038). |
 | | Beside every check | Messages of the same provider with no contract, and messages whose contract came from the fallback. |
+| (6a) | fee(c, r) = Σ parts, part(T) = fee(c, r) × C(T, r) / C(r) for every closed tag set T of the lines in r | A flat contract's fee spread over the work of its bill's range, each part on T with `contract` set to c. With fixed shares, part(v) = fee × percent(v) / 100 on the value v closed under its defaults. No cost in r: one part on `contract: c` alone. Shown beside C(F, w), never in it; a report counts the parts of bills whose range starts in w. See [Seat plans and clients](/account/bills#seat-fees). |
 | | Labels | A split with a feature is direct; with a project and no feature, project overhead; with neither, organization overhead. Cost under a flat contract is also marked "on a plan". |
 
 Reports show cost at the price table, the standard cost in controlling terms. The bills give the actual cost. Under a flat contract the two differ by design, and the difference is "covered by the plan".
@@ -123,7 +124,7 @@ The [worked month](/concepts#month) runs the cost formulas on three bills.
 <ol class="steps">
   <li><b>Nothing that arrives is thrown away.</b><p>Received records are stored before they are read, except content text an organization did not switch on.</p></li>
   <li><b>Nothing in the log is edited.</b><p>A correction is a reversal or a superseding assignment. Every figure is a fold of the log as of a date.</p></li>
-  <li><b>Every message has a person.</b><p>For a service token, the person who created it.</p></li>
+  <li><b>Every message has a person.</b><p>For a service token, the person who created it. Telemetry that names no member is on <em>no person</em>, never on the organization token's creator, until a member gets one of its ids: then a new message event moves it to them. Telemetry sent with an organization token for one person is that person's. See <a href="/collect/telemetry#person">who a message belongs to</a>.</p></li>
   <li><b>One value per tag name on a split, one contract per message.</b><p>So cost grouped by one tag name adds up to the total.</p></li>
   <li><b>Only messages are summed.</b><p>Bills are checked against them, plans are compared with them.</p></li>
   <li><b>Nothing is guessed.</b><p>The provider is never guessed from the model's name. Unknown is shown as unknown, and a message not priced yet is its own line with its token counts.</p></li>

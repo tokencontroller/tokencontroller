@@ -21,11 +21,11 @@ The endpoint stores what it received as a received record, after removing conten
 
 Each model call becomes a message with its token counts by kind, such as input, output, cache read and cache write; kinds are open names (see [token kinds](/reference/data-model#token-kinds)). Every other record, such as a tool run or a commit counter, is kept as an activity with its kind name. Cost comes from the [price table](/account/price-table) for every agent; the cost figure Claude Code sends along is kept as a signal and never shown as the cost.
 
-The person of a message is the member whose email the agent reports, else the person who created the organization token. Every other attribute the agent sends stays on the message as a [signal](/reference/data-model#signals).
+The person of a message is the member the agent names, by email or by one of the member's other ids; a message that names no member is on _no person_. Several agents send no email unless you set one: see [Who a message belongs to](#person). Every other attribute the agent sends stays on the message as a [signal](/reference/data-model#signals).
 
 | Agent | Provider it reports | Sign-in it reports |
 | --- | --- | --- |
-| Claude Code | Its route, `anthropic.provider`: the Anthropic API, Bedrock, Vertex or Foundry | `organization.id` for a claude.ai or Console sign-in |
+| Claude Code | Its route, `anthropic.provider`: the Anthropic API, Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) or Foundry | `organization.id` for a claude.ai or Console sign-in |
 | Gemini CLI | Its sign-in, `auth_type`: a Gemini API key or Google sign-in, or Vertex AI | |
 | Copilot CLI | `gen_ai.provider.name`, when it names a provider the price table knows | |
 | Codex CLI, Cursor | None | |
@@ -34,7 +34,7 @@ A message without a provider is priced when every provider in the price table ch
 
 ## Claude Code {#claude-code}
 
-An administrator adds this to Claude Code's managed settings:
+An administrator adds this to Claude Code's managed settings. On a Claude Team or Enterprise plan, an owner can paste it under claude.ai _Organization settings_ > _Claude Code_ > _Managed settings_, with no file on anyone's machine. One person can try it first in their own `~/.claude/settings.json`.
 
 ```json
 {
@@ -98,7 +98,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://app.tokencontroller.com/api/v1/ingest/otlp
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer tc_org_…"
 ```
 
-Setting the endpoint switches telemetry on. Copilot CLI reports each model call as a trace span, which Token Controller reads. Leave `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` off to send less data; the calls count either way. Session files are not read.
+Setting the endpoint switches telemetry on. Copilot CLI reports each model call as a trace span, which Token Controller reads. Leave `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` (older versions: `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`) off to send less data; the calls count either way. Session files are not read.
 
 ## Cursor Enterprise {#cursor}
 
@@ -110,20 +110,71 @@ Cursor pushes from its own servers, so an administrator sets it up once in Curso
 
 Cursor uses its own names for the same fields; Token Controller maps them. Session files are not read.
 
+## Who a message belongs to {#person}
+
+When an organization pays for its agents with API keys or through a cloud, you may find that most agents do not say who ran them. Token Controller looks for the person in these attributes, in this order, and takes the first one that names a member:
+
+| Order | Attribute | Sent by |
+| --- | --- | --- |
+| 1 | `user.email` | Claude Code signed in with claude.ai or the Console, Gemini CLI signed in with Google, and any agent you give it through `OTEL_RESOURCE_ATTRIBUTES` |
+| 2 | `enduser.id` | Whoever sets it through `OTEL_RESOURCE_ATTRIBUTES`; Anthropic suggests it for Claude Code with an API key or in a cloud |
+| 3 | `cursor.user.email` | Cursor |
+| 4 | `user.account_uuid`, `user.account_id`, `cursor.user.account_id` | Claude Code signed in, Codex signed in with ChatGPT, Cursor |
+| 5 | `enduser.pseudo.id` | Copilot CLI, a pseudonymous user id |
+| 6 | `user.id` | Claude Code, an anonymous id per installation |
+| 7 | `user.name` | Copilot CLI with identity capture on in your Copilot policy: the GitHub login |
+
+A value names a member when it is the member's email or one of their **other ids**, ignoring case. An org manager adds other ids under _People_, _Other ids_, or with a [CSV import](/account/people#import), such as the claude.ai login a person signs in to Claude Code with, or an account id their agent reports. A member's own email always names them. One id names one member.
+
+A message that names no member is on the person **no person**: never on whoever created the organization token, who did not run it. Reports show it as its own line, so cost per person and per team stays honest. _People_ lists the spend on _no person_ with each id it carried and the machines it came from, with a button to say whose it is. When a member gets one of those ids, by an invite, an import or an other id, the earlier messages that carry it move to them. Messages dated before the [cutoff](/account/cutoff) move only for someone who holds adjust.
+
+### An id is a claim; a token for one person is proof {#claims}
+
+Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out.
+
+Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. Your device management tool can set one token per person the same way it sets one email per person. A token for one person on a shared machine puts everyone's use on that person.
+
+### Sending the person's email {#send-email}
+
+Each person's machine needs its own value. Set it in that person's environment, for example with your device management tool, or in a per-person managed settings file:
+
+| Agent | Without a setting it sends | Set this per person |
+| --- | --- | --- |
+| Claude Code, claude.ai or Console sign-in | The email it is signed in with | Nothing, when that is the member's email. Otherwise add the login as an other id, or set `enduser.id` |
+| Claude Code with an API key, Bedrock, Agent Platform or Foundry | No email | `OTEL_RESOURCE_ATTRIBUTES=enduser.id=m.ortner@kestrel.example` in the `env` of its managed settings file |
+| Codex CLI with an API key | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
+| Gemini CLI with an API key or Vertex AI | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
+| Copilot CLI | A pseudonymous id; with identity capture on in your Copilot policy, the GitHub login as `user.name` | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment, or add each GitHub login as an other id once |
+| Cursor Enterprise | The Cursor account's email | Nothing, when that is the member's email. Otherwise add it as an other id |
+
+The value takes no spaces, quotes, commas or semicolons. Several attributes go in one variable, separated by commas.
+
+<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Agent Platform and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. Codex lets an administrator enforce its telemetry settings in <code>requirements.toml</code>; Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy. Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment.</div>
+
 ## Resource attributes are signals {#tags}
 
-Agents that read `OTEL_RESOURCE_ATTRIBUTES`, such as Claude Code and Copilot CLI, can send a value with every message from everyone who gets the setting, for example with one managed settings file per team:
+Agents that read `OTEL_RESOURCE_ATTRIBUTES` (Claude Code, Codex CLI, Gemini CLI and Copilot CLI) can send a value with every message from everyone who gets the setting, for example with one managed settings file per team:
 
 ```sh
 "OTEL_RESOURCE_ATTRIBUTES": "purpose=product"
 ```
 
-A resource attribute arrives as a [signal](/attribute/rules#signals). When its name is one of your tag names, such as `purpose`, it is the sender's own assignment: it sets that tag on the message and wins over your rules. Any other name stays a signal that a rule can read. A person's team and department come from their [attributes](/account/attributes). Resource attributes are the same for every session on a machine, so they suit a purpose or an environment, not features.
+A resource attribute arrives as a [signal](/attribute/rules#signals). When its name is one of your tag names, such as `purpose`, it is the sender's own assignment: it sets that tag on the message and wins over your rules. Any other name stays a signal that a rule can read. A person's team and department come only from their [attributes](/account/attributes): `team=web` from an agent stays a signal and never sets anyone's team. Resource attributes are the same for every session on a machine, so they suit a purpose or an environment, not features.
+
+### Regions {#regions}
+
+On Agent Platform and Azure a model costs more in a region than on the global endpoint, and the agents do not report where they ran. Send it as `cloud.region`, the OpenTelemetry name for it, so messages get the [regional price](/account/price-table#regions):
+
+```sh
+"OTEL_RESOURCE_ATTRIBUTES": "cloud.region=europe-west1"
+```
+
+Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
 
 ## What telemetry sees, and what it does not {#sees}
 
 Each model call in telemetry is one message: token counts by kind, model, person, repository, the provider where the agent reports it, and the ids of the session and message. Telemetry does not see the branch, the pull request or a summary. Organizations that only push telemetry get cost on projects, by a rule on the repository, and nobody submits anything. Adding the [mod](/collect/claude-code) or the [CLI](/collect/cli) puts cost on features, with the person's own check.
 
-When telemetry and a session file describe the same model call, by session id and message id, it counts once. For Claude Code that message id is the API request id (`req_…`): telemetry sends it with every call, and the CLI submits it from the session file. Where the ids do not match, such as Codex telemetry, which gives a call no id of its own, calls are matched one by one on time, model and token counts, inside one person's sessions that overlap in time. Both received records stay; one message counts.
+When telemetry and a session file describe the same model call, by session id and message id, it counts once. For Claude Code that message id is the API request id (`req_…`): telemetry sends it with every call, and the CLI submits it from the session file. Where the ids do not match, such as Codex telemetry, which gives a call no id of its own, calls are matched one by one on time, model and token counts, inside the same session whoever each source names, else inside one person's sessions that overlap in time. Both received records stay; one message counts.
 
 On the hosted service, an organization takes in a limited number of [messages and received bytes per day](/plans#messages). Above it, the endpoint answers `429` and none of the batch's messages count.

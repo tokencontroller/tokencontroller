@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM api_tokens\n               WHERE organization_id = $1 AND kind = 'organization' AND revoked_at IS NULL\n           ) OR EXISTS (\n               SELECT 1 FROM received_records\n               WHERE organization_id = $1 AND endpoint LIKE 'otlp-%'\n           ) AS \"sends!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sends!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7d5de27f147521f680fbfdc2c512ab210363018698a6e595e18097a60ede4ec2"
+}

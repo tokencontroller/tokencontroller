@@ -12,9 +12,9 @@ When you use AI agents, you may get bills from more than one provider, or two bi
 | [Anthropic, Enterprise plan](#anthropic-enterprise), usage at API rates | Enterprise Analytics API key | The cost report at list price | About 30 days after the month ends |
 | [Anthropic Console](#anthropic-console) or API keys | Console Admin API key | The Usage and Cost report, per workspace and day | When the month ends |
 | [OpenAI](#openai) API | OpenAI Admin key | The Costs API, per day, project and API key | When the month ends |
-| Bedrock, Vertex, Foundry | The cloud's export as [CSV](#csv), or a connector on an Enterprise plan contract | The cloud's export | On upload |
+| Bedrock, Agent Platform, Foundry | The cloud's export as [CSV](#csv), or a connector on an Enterprise plan contract | The cloud's export | On upload |
 | Anything else | [CSV](#csv), typed in by hand, or the [bills endpoint](/reference/api/bills#send) | That bill | On upload |
-| Seat plans, such as Claude Team, Max or Pro | [Typed in](#manual) under a flat contract, with the fee and any extra usage | The plan's invoice | On entry |
+| Seat plans and chat, such as Claude Team, ChatGPT Business, Copilot Business, Cursor seats, Max or Pro | [Typed in](#manual) under a flat contract, with the fee and any extra usage | The plan's invoice | On entry |
 
 ## Connecting a provider {#connect}
 
@@ -34,17 +34,23 @@ For organizations that pay OpenAI for API usage. An organization owner creates a
 
 ### CSV {#csv}
 
-Any bill can be uploaded as CSV, and this is the way for Bedrock, Vertex and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the cloud's own cost export. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and whether it is new, restates the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
+Any bill can be uploaded as CSV, and this is the way for Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the cloud's own cost export. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and whether it is new, restates the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
+
+#### Provisioned throughput {#provisioned}
+
+A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throughput, Agent Platform Provisioned Throughput (GSUs) or Azure OpenAI provisioned deployments (PTUs). It is a fixed fee for capacity, not usage by the token, so no message could explain it. Token Controller finds those lines by the word "provisioned" in the usage type, SKU or meter, and makes their sum the bill's `fee`; the rest of the bill is its `extra_usage`. Credits and discounts come off the extra usage first. The bill stays on the provider's metered contract, and its check says _metered + fixed fee_. It is [checked](#reconciliation) as fee plus on-demand usage: the cost of its messages minus the on-demand usage is what the provisioned throughput covered. When the messages come to less than the on-demand usage, as with a batch job or another app on the same account that sends no telemetry, the rest is what no message explains, as on any metered bill, and nothing is covered. Which messages ran on the provisioned capacity is not known, so the two are netted. A month without provisioned throughput is checked as metered, as before.
+
+To see what the provisioned capacity was worth, price the provisioned model's name as the model it serves; see [Names a cloud gives a model](/account/price-table#names).
 
 ### By hand {#manual}
 
-For a seat plan or any bill no API reports, choose _Add a bill_. Pick the contract, or leave _The provider's only contract_, or name a new one with its kind, metered or flat. For a flat contract, give the fee or the extra usage too; either is enough, since the bill is their sum.
+For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you; otherwise name a new one, such as Claude Team or ChatGPT Business, and it is saved as `claude-team` or `chatgpt-business`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
 
 ![The CSV upload: what the file holds, each bill against the bill in force, before anything is saved](/screens/17-upload-csv-bill.png)
 
 ## Restated bills and currency {#sources}
 
-A provider can restate a bill. The new figure is a new bill event for the same contract and range; the old one is reversed and stays visible. A pull with the same figures changes nothing. A bill in another currency keeps its own amount and the exchange rate of its last day.
+A provider can restate a bill. The new figure is a new bill event for the same contract and range; the old one is reversed and stays visible. A pull with the same figures changes nothing. A bill in another currency keeps its own amount and the exchange rate of its last day. Every check shows its figures in the organization's reporting currency, at the rate of the bill's last day, and the bill as invoiced beside it when the provider charged in another currency. So a Claude Team bill of €360 in an organization that reports in euros reads €360.00, and a Bedrock bill of $1,176.28 reads in euros with "Invoiced $1,176.28" under it.
 
 ## Reconciliation {#reconciliation}
 
@@ -54,12 +60,31 @@ Each bill has one contract, and the check runs on the bill's own date range agai
 | --- | --- |
 | Metered | Bill = cost of the messages with this contract in the range + what the bill has that no message explains |
 | Flat | Bill = fee + extra usage. The cost of its messages minus extra usage is covered by the plan. |
+| Metered, with a fee on the bill | Bill = fixed fee + on-demand usage, for a cloud's [provisioned throughput](#provisioned). The cost of its messages beyond the on-demand usage is covered by the fee; on-demand usage beyond every message is what no message explains. |
 
 What no message explains is a line on the bill: usage in the provider's own chat app, or per-call fees the agent does not report. It must be zero or positive. Negative means a message is wrong: a wrong count, a wrong model, a price row that is too high, or a message under the wrong contract. Find it and reverse it.
 
+Each check carries one word for where it stands: _no usage yet_ while no message has its contract, _balanced_, _gap_ when part of the bill has no message behind it, _covered_ when a fee paid for messages, _fee not known_, or _a message is wrong_.
+
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 
-Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, and a flat contract's fee per month.
+Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, a flat contract's fee per month (the contract's own, else the fee of its latest bill) and how that fee goes to clients.
+
+## Seat plans and clients {#seat-fees}
+
+If you work for clients, most of your AI bill may be seat plans: Claude Team, ChatGPT Business, Copilot or Cursor seats. Their fee is paid whatever the seats were used for, so Token Controller divides each month's fee over the work your agents did that month:
+
+| Seat plan fee of 200, March of the [worked month](/concepts#month) | Agent cost | Share of the fee |
+| --- | ---: | ---: |
+| Acme | 800 | 168.42 |
+| No client | 150 | 31.58 |
+| Total | 950 | 200.00 |
+
+Each client gets the part of the fee that matches its part of the month's agent cost at the price table, whatever contract that cost ran under. The same parts add up by project, person or team. A month with no agent use leaves the fee on no client. Seats used only for chat, such as ChatGPT Business, have no messages of their own, so their fee follows your agents' work too.
+
+If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Tags API](/reference/api/tags)).
+
+The fee is shown beside the cost in [reports](/report/reports#seat-fees), never added into it, so the check of each bill stays as it is.
 
 ![Bills and their checks: bill, cost of messages, what no message explains, per contract](/screens/06-bills-and-reconciliation.png)
 

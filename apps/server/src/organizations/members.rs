@@ -25,6 +25,9 @@ use crate::{AppState, Config, grants, tags};
 
 const INVITE_HTML: &str = include_str!("../sign_in/mail/invite.html");
 const INVITE_TEXT: &str = include_str!("../sign_in/mail/invite.txt");
+/// The invite of an organization that sends telemetry: nothing to install.
+const INVITE_TELEMETRY_HTML: &str = include_str!("../sign_in/mail/invite-telemetry.html");
+const INVITE_TELEMETRY_TEXT: &str = include_str!("../sign_in/mail/invite-telemetry.txt");
 
 /// Where a member stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -54,6 +57,10 @@ pub struct MemberView {
     /// `{"team": "web"}` or `{"client": "acme"}`.
     #[schema(value_type = Vec<TagsSchema>)]
     pub filters: Vec<BTreeMap<String, String>>,
+    /// Other emails and account ids their agents may report, such as a
+    /// claude.ai login. Telemetry that names any of them, ignoring case, is
+    /// theirs. Lowercased, in alphabetical order.
+    pub other_ids: Vec<String>,
     pub status: MemberStatus,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -108,6 +115,10 @@ pub struct MemberChange {
     #[serde(default)]
     #[schema(value_type = Option<Vec<TagsSchema>>)]
     pub filters: Option<Vec<BTreeMap<String, String>>>,
+    /// Other emails and account ids their agents may report, at most 20.
+    /// Replaces the earlier ones; an empty list removes them. Each may name
+    /// only this member.
+    pub other_ids: Option<Vec<String>>,
 }
 
 /// What an invite link shows before sign-in.
@@ -140,6 +151,7 @@ pub(super) async fn list(
     let log = Log::load(state, organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let today = tokencontroller_core::price::date_of(OffsetDateTime::now_utc());
+    let mut other_ids = super::other_ids::of_members(&state.db, organization_id).await?;
     rows.into_iter()
         .map(|row| {
             let status = match (row.removed_at, row.joined_at) {
@@ -156,6 +168,7 @@ pub(super) async fn list(
                     .map(json::tags_map)
                     .collect(),
                 role: grants::role_of(&log, row.id),
+                other_ids: other_ids.remove(&row.id).unwrap_or_default(),
                 email: row.email,
                 name: row.name,
                 status,
@@ -328,9 +341,14 @@ async fn invite_code_for(
         None => {}
     }
     super::check_room_for_one_more(state, organization_id).await?;
+    new_invite_code(&organization.slug)
+}
+
+/// A new invite code: the organization's slug and a random part, such as
+/// `kestrel-4f2a9c1e7b03`.
+pub(super) fn new_invite_code(slug: &str) -> Result<String, ApiError> {
     Ok(format!(
-        "{}-{}",
-        organization.slug,
+        "{slug}-{}",
         secret::short_code()
             .map_err(|error| ApiError::Internal(anyhow::anyhow!("no randomness: {error}")))?
     ))
@@ -419,6 +437,8 @@ pub(super) async fn invite_member(
         events::append(&mut tx, member.organization_id, &event).await?;
     }
     tx.commit().await?;
+    // Telemetry that waited on no person under this address is theirs now.
+    crate::ingest::no_person::claim(&state, member.organization_id, &caller).await?;
 
     super::record_audit_event(
         &state,
@@ -481,11 +501,21 @@ pub(super) async fn resend_invite(
     }))
 }
 
-fn invite_url(config: &Config, code: &str) -> String {
+/// The invite mail's text and HTML: with nothing to install when the
+/// organization sends telemetry, else with the steps to connect agents.
+const fn invite_templates(sends_telemetry: bool) -> (&'static str, &'static str) {
+    if sends_telemetry {
+        (INVITE_TELEMETRY_TEXT, INVITE_TELEMETRY_HTML)
+    } else {
+        (INVITE_TEXT, INVITE_HTML)
+    }
+}
+
+pub(super) fn invite_url(config: &Config, code: &str) -> String {
     format!("{}/i/{code}", config.public_url)
 }
 
-async fn send_invite(
+pub(super) async fn send_invite(
     state: &AppState,
     inviter_id: Uuid,
     person_id: Uuid,
@@ -503,6 +533,8 @@ async fn send_invite(
     .await?;
     let log = Log::load_grants(&state.db, row.organization_id).await?;
     let role = grants::role_of(&log, person_id).to_string();
+    let sends_telemetry = super::sends_telemetry(&state.db, row.organization_id).await?;
+    let (text, html) = invite_templates(sends_telemetry);
     let logo = mail::logo_url(&state.config.public_url);
     let values = [
         ("logo_url", logo.as_str()),
@@ -517,8 +549,8 @@ async fn send_invite(
         kind: "invite",
         to: row.email.clone(),
         subject: format!("Join {} on Token Controller", row.organization),
-        text: render(INVITE_TEXT, &values, false),
-        html: render(INVITE_HTML, &values, true),
+        text: render(text, &values, false),
+        html: render(html, &values, true),
     };
     // The invite exists either way; an org manager can send it again.
     if let Err(error) = mail::send(&state.db, &state.config, invite).await {
@@ -527,8 +559,8 @@ async fn send_invite(
     Ok(())
 }
 
-/// Change a member's name, email, role or filters. A new role or new
-/// filters replace the grants the old ones gave. Org managers only.
+/// Change a member's name, email, role, filters or other ids. A new role or
+/// new filters replace the grants the old ones gave. Org managers only.
 #[utoipa::path(
     patch,
     path = "/members/{id}",
@@ -537,7 +569,7 @@ async fn send_invite(
     request_body = MemberChange,
     responses(
         (status = OK, body = MemberView),
-        (status = CONFLICT, description = "The organization would have no org manager", body = crate::error::ErrorBody),
+        (status = CONFLICT, description = "The organization would have no org manager, or an other id already names another member", body = crate::error::ErrorBody),
         (status = NOT_FOUND, body = crate::error::ErrorBody),
     ),
 )]
@@ -587,7 +619,15 @@ pub(super) async fn update_member(
         None if regrant => Some(Vec::new()),
         None => None,
     };
+    let other_ids = change
+        .other_ids
+        .as_deref()
+        .map(|ids| super::other_ids::clean(ids, email.as_deref().unwrap_or(&current.email)))
+        .transpose()?;
     let mut tx = state.db.begin().await?;
+    if let Some(ids) = &other_ids {
+        super::other_ids::set(&mut tx, member.organization_id, id, ids).await?;
+    }
     sqlx::query!(
         r#"UPDATE people SET
              name = coalesce($3, name),
@@ -605,6 +645,11 @@ pub(super) async fn update_member(
         grants::set_role_grants(&mut tx, &log, id, &person, role, &filters, Some(&caller)).await?;
     }
     tx.commit().await?;
+    if other_ids.is_some() || email.is_some() {
+        // Telemetry that waited on no person under one of their ids is
+        // theirs now.
+        crate::ingest::no_person::claim(&state, member.organization_id, &caller).await?;
+    }
     super::record_audit_event(
         &state,
         member.organization_id,
@@ -862,6 +907,23 @@ pub fn clean_name(name: &str) -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_organization_that_sends_telemetry_invites_with_nothing_to_install() {
+        let (text, html) = invite_templates(true);
+        for part in [text, html] {
+            assert!(part.contains("Nothing to install"));
+            assert!(!part.contains("brew"));
+            assert!(!part.contains("tc connect"));
+            assert!(part.contains("{{invite_url}}"));
+        }
+        let (text, html) = invite_templates(false);
+        for part in [text, html] {
+            assert!(part.contains("brew install tc"));
+            assert!(part.contains("tc connect {{invite_url}}"));
+            assert!(!part.contains("Nothing to install"));
+        }
+    }
 
     #[test]
     fn names_are_trimmed_and_bounded() {

@@ -25,6 +25,7 @@ A token entry is one message, or one session with its messages. The fields are t
 ```http
 POST /api/v1/token-entries
 Authorization: Bearer tc_cli_…
+Content-Type: application/json
 
 {
   "agent_harness": "claude-code",
@@ -39,13 +40,38 @@ Authorization: Bearer tc_cli_…
   "feature": "KD-1",
   "signals": {
     "branch": "KD-1-saved-addresses",
-    "repository": "github.com/kestrel/shop",
+    "repository": "kestrel/shop",
     "organization.id": "kestrel-team"
   }
 }
 ```
 
 `provider` is who charges for the call, spelled as bills spell it. Leave it out when you do not know it: it is never guessed from the model's name, and the message's contract names its provider later. `tokens` takes any kind by its name, such as `{"input": 1200, "output": 300, "cache_write_1h": 5000}`; `cache_write` is a cache write of unknown duration, priced as 5 minutes. `signals` is an open list: any name beyond the named ones, such as `organization.id`, is kept as it came, and a signal named like a tag, such as `project`, is your own assignment and wins over the organization's rules. A `contract` in `tags` puts the message under that contract. See [Signals](/reference/data-model#signals) and [Token kinds](/reference/data-model#token-kinds).
+
+Instead of `tokens`, an entry may carry the `usage` object of one Anthropic or OpenAI API response as it came, with `usage_format` (`anthropic` or `openai`) and the response's `id` as `response_id`. The server reads it into token kinds: OpenAI's cached tokens come out of input, and reasoning stays inside output. See [Usage objects](/reference/token-entry#usage).
+
+```http
+POST /api/v1/token-entries
+Authorization: Bearer tc_svc_…
+Content-Type: application/json
+
+{
+  "agent_harness": "support-desk",
+  "provider": "openai",
+  "model": "gpt-5",
+  "started_at": "2026-03-18T10:00:00Z",
+  "ended_at": "2026-03-18T10:00:12Z",
+  "response_id": "resp_67cc…",
+  "usage_format": "openai",
+  "usage": {
+    "input_tokens": 1840,
+    "input_tokens_details": { "cached_tokens": 1536 },
+    "output_tokens": 420,
+    "output_tokens_details": { "reasoning_tokens": 256 }
+  },
+  "tags": { "client": "acme" }
+}
+```
 
 `201 Created` with one object per token entry, or a list for a list:
 
@@ -56,13 +82,15 @@ Authorization: Bearer tc_cli_…
   "cost": "400.00",
   "currency": "USD",
   "label": "direct",
-  "unknown_tags": []
+  "unknown_tags": [],
+  "not_priced_yet": 0,
+  "unpriced_kinds": []
 }
 ```
 
-`cost` is the token counts times the [price table](/account/price-table), as of now, in US dollars. `label` is `direct`, `project_overhead` or `organization_overhead`, from the entry's largest part. `unknown_tags` lists the new tag values the entry named, as `name: key`; they count as sent, and someone with assign records them. An entry with no token kind at all is stored as a count error with no cost, never as zero. An entry without `session_id` is counted under its `local_id`, else under a new id the answer names.
+`cost` is the token counts times the [price table](/account/price-table), as of now, in US dollars; `null` when none of the entry's messages is priced yet. `not_priced_yet` counts the messages the table cannot price yet, and `unpriced_kinds` names token kinds with tokens and no price row; neither adds to `cost`. `label` is `direct`, `project_overhead` or `organization_overhead`, from the entry's largest part. `unknown_tags` lists the new tag values the entry named, as `name: key`; they count as sent, and someone with assign records them. An entry with no token kind at all is stored as a count error with no cost, never as zero. An entry without `session_id` is counted under its `local_id`, else its `response_id`, else under a new id the answer names.
 
-A list is all or nothing: up to 1,000 entries per call, and an entry that breaks the schema gets `400` naming it, with nothing of the list in the log. Sending an entry again with the same `session_id` and `message_id`, or the same `local_id`, adds nothing. The person of every message is the token's creator; a signed-in person reports their own. `429` when the organization reached its [daily limit](/plans#messages) of messages or of bytes received; nothing of the call was stored.
+A list is all or nothing: up to 1,000 entries per call, and an entry that breaks the schema gets `400` naming the entry and the field, such as `token entry 1: tokens.output must be a whole number of tokens, 0 or more`, with nothing of the list in the log. A body without `Content-Type: application/json` gets `415`, as JSON like every error. Sending an entry again with the same `session_id` and `message_id`, the same `response_id`, or the same `local_id`, counts it once. The person of every message is the token's creator; a signed-in person reports their own. `429` when the organization reached its [daily limit](/plans#messages) of messages or of bytes received; nothing of the call was stored.
 
 ## CSV import {#csv}
 
@@ -142,7 +170,7 @@ GET /api/v1/messages?from=2026-03-01&to=2026-03-31&session_id=S2&as_of=2026-04-0
       "signals": {
         "branch": "KD-1-payment-component",
         "working_directory": null,
-        "repository": "github.com/kestrel/shop",
+        "repository": "kestrel/shop",
         "pull_request": null,
         "pull_request_title": null,
         "subagent_type": null,

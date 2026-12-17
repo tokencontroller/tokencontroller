@@ -1117,6 +1117,83 @@ async fn an_org_manager_changes_a_members_email(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_org_manager_adds_the_other_ids_a_members_agents_report(pool: PgPool) {
+    let app = app(&pool);
+    let (_, org_manager) = organization(&pool, "Kestrel Digital", "n.varga@kestrel.example")
+        .await
+        .unwrap();
+    let invited = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        Auth::Cookie(&org_manager),
+        Some(json!({"email": "m.ortner@kestrel.example", "name": "Mara Ortner"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_eq!(invited.json["member"]["other_ids"], json!([]));
+    let mara = format!(
+        "/api/v1/members/{}",
+        invited.json["member"]["id"].as_str().unwrap()
+    );
+    let change = |ids: Value| {
+        send(
+            &app,
+            Method::PATCH,
+            &mara,
+            Auth::Cookie(&org_manager),
+            Some(json!({ "other_ids": ids })),
+        )
+    };
+
+    // Her claude.ai login and the account id her agent reports, as typed.
+    let added = change(json!([
+        " Mara.Home@Example.com ",
+        "ACCOUNT-7f3a",
+        "mara.home@example.com"
+    ]))
+    .await
+    .unwrap();
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text);
+    assert_eq!(
+        added.json["other_ids"],
+        json!(["account-7f3a", "mara.home@example.com"])
+    );
+    assert_eq!(added.json["email"], "m.ortner@kestrel.example");
+
+    // Another member's email names that member, never her.
+    let taken = change(json!(["n.varga@kestrel.example"])).await.unwrap();
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.text);
+    let spaced = change(json!(["mara home"])).await.unwrap();
+    assert_eq!(spaced.status, StatusCode::BAD_REQUEST);
+
+    let members = send(
+        &app,
+        Method::GET,
+        "/api/v1/members",
+        Auth::Cookie(&org_manager),
+        None,
+    )
+    .await
+    .unwrap();
+    let listed: Vec<&Value> = members
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|member| member["email"] == "m.ortner@kestrel.example")
+        .collect();
+    assert_eq!(
+        listed[0]["other_ids"],
+        json!(["account-7f3a", "mara.home@example.com"])
+    );
+
+    let cleared = change(json!([])).await.unwrap();
+    assert_eq!(cleared.json["other_ids"], json!([]));
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn the_last_org_manager_stays(pool: PgPool) {
     let app = app(&pool);
     let (organization_id, org_manager) =
@@ -2910,4 +2987,56 @@ async fn last_seen_moves_at_most_once_a_minute_and_never_waits(pool: PgPool) {
     .unwrap();
     assert_eq!(me.status, StatusCode::OK, "{}", me.text);
     holder.rollback().await.unwrap();
+}
+
+// Docs: People, invite a person. An organization that collects telemetry
+// for everyone invites with nothing to install.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_organization_sends_telemetry_once_it_has_an_org_token_or_telemetry(pool: PgPool) {
+    let app = app(&pool);
+    let (organization_id, session) = organization(&pool, "Larch", "priya@larch.example")
+        .await
+        .unwrap();
+    let sends = || tokencontroller_server::organizations::sends_telemetry(&pool, organization_id);
+    assert!(!sends().await.unwrap());
+    let token = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Auth::Cookie(&session),
+        Some(json!({"kind": "organization", "name": "every agent"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(token.status, StatusCode::CREATED, "{}", token.text);
+    assert!(sends().await.unwrap());
+    let id = token.json["id"].as_str().unwrap().to_owned();
+    let revoked = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/api-tokens/{id}"),
+        Auth::Cookie(&session),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(revoked.status.is_success(), "{}", revoked.text);
+    assert!(!sends().await.unwrap());
+    // Usage from a service token is not telemetry; an OTLP export is.
+    for (id, endpoint, expected) in [
+        ("rcv_a", "token-entries", false),
+        ("rcv_b", "otlp-traces", true),
+    ] {
+        sqlx::query(
+            "INSERT INTO received_records (id, organization_id, endpoint, content_type, body, bytes, delete_after)
+             VALUES ($1, $2, $3, 'application/json', '\\x7b7d', 2, now() + interval '400 days')",
+        )
+        .bind(id)
+        .bind(organization_id)
+        .bind(endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(sends().await.unwrap(), expected, "{endpoint}");
+    }
 }

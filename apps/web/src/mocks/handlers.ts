@@ -7,6 +7,7 @@ import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 
 import { addedMocks } from "@/additions/mocks";
 import type {
   CostReport,
+  ImportRow,
   PriceConnection,
   DeviationReport,
   ForecastReport,
@@ -30,6 +31,8 @@ import {
   costOf,
   days,
   dec,
+  decFull,
+  feeParts,
   filterKey,
   fullTags,
   labelOf,
@@ -137,6 +140,7 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     role: "org_manager",
     attributes: {},
     filters: [],
+    other_ids: [],
     status: "invited",
     invited_at: now(),
     joined_at: null,
@@ -152,8 +156,13 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     sessions: [],
     splits: [],
     bills: [],
+    // A new organization has no contracts and no rows of its own yet; the managed price rows stay.
+    contracts: [],
+    contractAssignments: [],
+    prices: db.prices.filter((r) => r.source === "managed"),
     connections: [],
     priceConnections: [],
+    tagSources: [],
     estimates: [],
     accepted: {},
     shares: [],
@@ -286,7 +295,20 @@ function runBackContract(db: Db, rule: Pick<Rule, "signal" | "pattern" | "key" |
 }
 
 function contractView(c: Db["contracts"][number]) {
-  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee) };
+  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), fee_shares: c.fee_shares ?? null };
+}
+
+/** Seat fees per row of a cost report and their total (core: fees_by_tag), or no rows when the grouping holds none. */
+function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
+  const parts = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter) && canSee(db, me, p.tags));
+  const total = parts.reduce((sum, p) => sum + p.nanos, 0);
+  if (by && ["label", "agent_harness", "agent_name", "model", "day"].includes(by)) return { rows: null, total };
+  const rows = new Map<string | null, number>();
+  for (const p of parts) {
+    const key = by ? (p.tags[by] ?? null) : null;
+    rows.set(key, (rows.get(key) ?? 0) + p.nanos);
+  }
+  return { rows, total };
 }
 
 /** On a plan, metered and no contract: the cost report's parts by contract kind. */
@@ -301,7 +323,7 @@ function contractParts(db: Db, ls: ReturnType<typeof lines>, total: number, shar
 }
 
 /** A value of `contract`: its terms are required the first time, kept after. */
-function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null } | null }) {
+function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number> } | null } | null }) {
   const key = body.key.trim();
   if (!key || /\s/.test(key)) return error(400, "bad_request", "Give the contract a key without spaces, such as anthropic-api.");
   const earlier = db.contracts.find((c) => c.key === key);
@@ -311,16 +333,27 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
   if (terms?.kind === "metered" && terms.fee) return error(400, "bad_request", "contract: only a flat contract has a fee");
   if (terms?.fee && !/^\d+(\.\d+)?$/.test(terms.fee)) return error(400, "bad_request", "contract: the fee is a decimal number, such as 200.00");
   if (terms && !terms.provider.trim()) return error(400, "bad_request", "contract: give its provider");
+  const shares = terms?.fee_shares ?? null;
+  if (shares) {
+    if (terms?.kind !== "flat") return error(400, "bad_request", "only a flat contract's fee has shares");
+    for (const [key, percent] of Object.entries(shares.percents)) {
+      if (!db.tagValues.some((t) => t.name === shares.by && t.key === key) && !db.attributeValues.some((a) => a.name === shares.by && a.key === key)) return error(400, "bad_request", `${shares.by}: ${key} is not a value on record; add it first`);
+      if (!percent) return error(400, "bad_request", `${shares.by}: ${key} has no share; leave it out`);
+    }
+    if (Object.values(shares.percents).reduce((sum, p) => sum + p, 0) !== 100) return error(400, "bad_request", "fixed shares of a fee add up to 100");
+  }
   const contract = {
     key,
     title: body.title?.trim() || earlier?.title || null,
     provider: terms?.provider.trim() ?? earlier?.provider ?? "",
     kind: (terms?.kind ?? earlier?.kind ?? "metered") as "metered" | "flat",
     fee: terms ? (terms.fee ? parseDec(terms.fee) : null) : (earlier?.fee ?? null),
+    fee_shares: terms ? shares : (earlier?.fee_shares ?? null),
   };
   db.contracts = [...db.contracts.filter((c) => c.key !== key), contract];
   const value = { id: nextId(db, "val"), name: "contract", key, title: contract.title, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() };
-  return HttpResponse.json({ ...valueView(value), contract: { provider: contract.provider, kind: contract.kind, fee: contract.fee === null ? null : dec(contract.fee) } }, { status: 201 });
+  const view = contractView(contract);
+  return HttpResponse.json({ ...valueView(value), contract: { provider: view.provider, kind: view.kind, fee: view.fee, fee_shares: view.fee_shares } }, { status: 201 });
 }
 
 function estimateView(db: Db, e: MockEstimate) {
@@ -350,10 +383,24 @@ function estimateView(db: Db, e: MockEstimate) {
 // Mirrors the core's reconcile (crates/core/src/state.rs, bill.rs): the
 // messages under the bill's contract in its range, and beside the check the
 // same provider's messages with no contract and the part from the fallback.
-function reconciliationOf(db: Db, b: Db["bills"][number]) {
+/**
+ * The reference rates the mock knows, in US dollars per unit, the same on
+ * every day. The service checks a bill in US dollars, so a bill in another
+ * currency has no check until its rate is known (bills/mod.rs `reconcile`).
+ */
+const usdPer: Record<string, number> = { USD: 1, EUR: 1.25, GBP: 1.35, CHF: 1.2 };
+
+function reconciliationOf(db: Db, original: Db["bills"][number]) {
+  const rate = usdPer[original.currency];
+  if (rate === undefined) return null;
+  const convert = (nanos: number) => Math.round(nanos * rate);
+  const b = { ...original, amount: convert(original.amount), fee: original.fee === null ? null : convert(original.fee), extra_usage: original.extra_usage === null ? null : convert(original.extra_usage) };
   const terms = db.contracts.find((c) => c.key === b.contract);
   const provider = terms?.provider ?? b.provider;
   const kind = terms?.kind ?? b.kind;
+  // A metered bill with a fee of its own, such as a cloud's provisioned
+  // throughput, is fee plus on-demand usage and stays metered.
+  const provisioned = kind === "metered" && b.fee !== null;
   const ls = lines(db).filter((l) => l.day >= b.from && l.day <= b.to);
   const own = ls.filter((l) => l.contract?.key === b.contract);
   const messages = costOf(own);
@@ -374,22 +421,34 @@ function reconciliationOf(db: Db, b: Db["bills"][number]) {
     extra = b.extra_usage ?? (fee !== null ? b.amount - fee : null);
     unexplained = fee !== null && extra !== null ? b.amount - fee - extra : 0;
     covered = extra !== null ? messages - extra : null;
+  } else if (provisioned && b.fee !== null) {
+    fee = b.fee;
+    extra = b.extra_usage ?? b.amount - fee;
+    const beyond = messages - extra;
+    covered = Math.max(beyond, 0);
+    unexplained = b.amount - fee - extra + Math.max(-beyond, 0);
   }
+  // Shown in the reporting currency at the same rates (bills/mod.rs `reconcile`).
+  const reporting = db.organization.reporting_currency;
+  const shownRate = usdPer[reporting] ?? 1;
+  const out = (nanos: number) => dec(Math.round(nanos / shownRate));
   return {
     contract: b.contract,
     contract_kind: kind,
-    bill: dec(b.amount),
-    messages: dec(messages),
-    unexplained: dec(unexplained),
-    fee: fee === null ? null : dec(fee),
-    extra_usage: extra === null ? null : dec(extra),
-    covered: covered === null ? null : dec(covered),
-    same_provider_no_contract: dec(noContract),
-    contract_from_fallback: dec(fallback),
+    bill: out(b.amount),
+    messages: out(messages),
+    unexplained: out(unexplained),
+    fee: fee === null ? null : out(fee),
+    extra_usage: extra === null ? null : out(extra),
+    covered: covered === null ? null : out(covered),
+    same_provider_no_contract: out(noContract),
+    contract_from_fallback: out(fallback),
     a_message_is_wrong: kind === "flat" ? covered !== null && covered < 0 : unexplained < 0,
     count_errors: ids.size,
     not_priced_models: [...unknown],
-    currency: "USD",
+    currency: usdPer[reporting] === undefined ? "USD" : reporting,
+    invoiced: dec(original.amount),
+    invoiced_currency: original.currency,
   };
 }
 
@@ -539,6 +598,7 @@ export const handlers = [
         role: body.role ?? "agent_manager",
         attributes: (body.attributes ?? {}),
         filters: [],
+        other_ids: [],
         status: "invited",
         invited_at: now(),
         joined_at: null,
@@ -549,18 +609,96 @@ export const handlers = [
       return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}` }, { status: 201 });
     }, "people_manager"),
   ),
+  http.get(`${API}/telemetry-people`, member(({ db }) => HttpResponse.json(db.telemetryPeople), "org_manager")),
+  // Mirrors POST /members/import: a header row with email and any of name,
+  // role, other_ids and attribute names; nothing is written while a row has
+  // an error.
+  http.post(`${API}/members/import`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { csv: string; preview?: boolean };
+    const lines = body.csv.replace(/^\uFEFF/, "").split(/\r?\n/);
+    const separator = (lines[0] ?? "").split(";").length > (lines[0] ?? "").split(",").length ? ";" : ",";
+    const headers = (lines[0] ?? "").split(separator).map((h) => h.trim().toLowerCase());
+    if (!headers.includes("email")) return error(400, "bad_request", "The file needs an email column, such as: email,name,team");
+    const columns = headers.filter((h) => h && !["email", "name", "role", "other_ids", "other ids"].includes(h));
+    const unknown = columns.find((c) => !db.attributeNames.some((n) => n.name === c));
+    if (unknown) return error(400, "bad_request", `The column "${unknown}" is no attribute name of the organization. Add it under Attributes, or leave the column out.`);
+    const newValues = new Set<string>();
+    const seen = new Set<string>();
+    const rows = lines.slice(1).map((line, i) => ({ line: i + 2, cells: Object.fromEntries(headers.map((h, j) => [h, (line.split(separator)[j] ?? "").trim()])) })).filter((r) => Object.values(r.cells).some((v) => v)).map(({ line, cells }) => {
+      const email = (cells.email ?? "").toLowerCase();
+      const found = db.people.find((p) => p.email === email && p.status !== "removed");
+      const attributes = Object.fromEntries(columns.filter((c) => cells[c]).map((c) => [c, cells[c] ?? ""]));
+      for (const [name, key] of Object.entries(attributes)) if (!db.attributeValues.some((v) => v.name === name && v.key === key)) newValues.add(`${name}: ${key}`);
+      const otherIds = [...new Set([...(found?.other_ids ?? []), ...(cells.other_ids ?? cells["other ids"] ?? "").split(/[\s,;]+/).map((id) => id.toLowerCase()).filter((id) => id && id !== email)])].sort();
+      const role = (cells.role ?? "").toLowerCase().replace(/[_-]/g, " ");
+      let problem: string | null = null;
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) problem = email ? `"${email}" is no email address.` : "The email is missing.";
+      else if (seen.has(email)) problem = `${email} is in the file twice.`;
+      else if (role && role !== "agent manager" && role !== "org manager") problem = role === "people manager" ? "A people manager needs filters: import them as agent manager, then change the role under Grants and roles." : `"${role}" is no role: agent manager or org manager.`;
+      const taken = otherIds.find((id) => db.people.some((p) => p.email !== email && (p.email === id || p.other_ids.includes(id))));
+      if (!problem && taken) problem = `${taken} already names another member.`;
+      seen.add(email);
+      const name = cells.name || found?.name || "";
+      const changes = found ? found.name !== name || found.other_ids.join() !== otherIds.join() || Object.entries(attributes).some(([n, k]) => found.attributes[n] !== k) : true;
+      return {
+        line,
+        email,
+        name,
+        role: found?.role ?? (role === "org manager" ? "org_manager" : "agent_manager"),
+        attributes,
+        other_ids: otherIds,
+        outcome: problem ? "error" : !found ? "invite" : changes ? "update" : "unchanged",
+        error: problem,
+      } satisfies ImportRow;
+    });
+    if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
+    const answer = { rows, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, new_values: [...newValues].sort(), imported: false };
+    if (body.preview) return HttpResponse.json(answer);
+    const first = rows.find((r) => r.error);
+    if (first) return error(400, "bad_request", `Line ${String(first.line)}: ${first.error ?? ""} Nothing was imported; fix the file and try again.`);
+    for (const v of newValues) {
+      const [name = "", key = ""] = v.split(": ");
+      db.attributeValues.push({ id: nextId(db, "val"), name, key, title: null, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() });
+    }
+    for (const r of rows) {
+      const found = db.people.find((p) => p.email === r.email && p.status !== "removed");
+      if (found) {
+        Object.assign(found, { name: r.name, other_ids: r.other_ids, attributes: { ...found.attributes, ...r.attributes } });
+      } else {
+        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), joined_at: null };
+        db.people.push(person);
+        db.invites.push({ code: `${db.organization.slug}-${String(db.nextId++).slice(-4)}`, person: person.id });
+      }
+    }
+    return HttpResponse.json({ ...answer, imported: true });
+  }, "org_manager")),
   http.patch(
     `${API}/members/:id`,
     member(async ({ db, params, request }) => {
       const person = db.people.find((p) => p.id === params.id);
       if (!person) return error(404, "not_found", "No such member.");
-      const change = (await request.json()) as { name?: string | null; role?: Role | null; filters?: Tags[] | null };
+      const change = (await request.json()) as { name?: string | null; role?: Role | null; filters?: Tags[] | null; other_ids?: string[] | null };
       const managers = db.people.filter((p) => p.role === "org_manager" && p.status !== "removed");
       if (change.role && change.role !== "org_manager" && person.role === "org_manager" && managers.length === 1) return error(409, "conflict", "The last org manager cannot change role. Make someone else an org manager first.");
       if (change.role === "people_manager" && !(change.filters ?? person.filters).length) return error(400, "bad_request", "A people manager needs at least one filter, such as team: web or client: acme.");
       if (change.name) person.name = change.name;
       if (change.role) person.role = change.role;
       if (change.filters) person.filters = change.filters;
+      if (change.other_ids) {
+        const others = [...new Set(change.other_ids.map((id) => id.trim().toLowerCase()).filter((id) => id && id !== person.email))].sort();
+        if (others.some((id) => /\s/.test(id))) return error(400, "bad_request", "An other id has no spaces.");
+        const taken = others.find((id) => db.people.some((p) => p.id !== person.id && (p.email === id || p.other_ids.includes(id))));
+        if (taken) return error(409, "conflict", `${taken} already names another member.`);
+        person.other_ids = others;
+        // Telemetry that waited on no person under one of these ids moves to them.
+        const t = db.telemetryPeople;
+        for (const moved of t.no_person.filter((u) => others.includes(u.id.toLowerCase()))) {
+          t.no_person_messages -= moved.messages;
+          t.no_person_cost = (Number(t.no_person_cost) - Number(moved.cost)).toFixed(2);
+          t.claimed.push({ person: person.email, attribute: moved.attribute, id: moved.id, messages: moved.messages, hosts: moved.hosts });
+        }
+        t.no_person = t.no_person.filter((u) => !others.includes(u.id.toLowerCase()));
+      }
       if (person.role !== "people_manager") person.filters = [];
       return HttpResponse.json(person);
     }, "org_manager"),
@@ -633,7 +771,7 @@ export const handlers = [
   }, "people_manager")),
 
   // Tags
-  http.get(`${API}/tags`, member(({ db }) => HttpResponse.json(db.tagNames.map((n) => ({ ...n, values: db.tagValues.filter((v) => v.name === n.name).map(valueView) }))))),
+  http.get(`${API}/tags`, member(({ db }) => HttpResponse.json(withContractName(db.tagNames).map((n) => ({ ...n, values: db.tagValues.filter((v) => v.name === n.name).map(valueView) }))))),
   http.post(`${API}/tags`, member(async ({ db, request }) => {
     const { name } = (await request.json()) as { name: string };
     if (!/^[a-z][a-z0-9_-]*$/.test(name)) return error(400, "bad_request", "A tag name is lowercase letters, digits, - and _.");
@@ -889,6 +1027,25 @@ export const handlers = [
     return HttpResponse.json(row, { status: 201 });
   }, "org_manager")),
 
+  // A name a cloud gives a model, priced as a model the table has (docs:
+  // Price table > Names a cloud gives a model): every price of the model, as
+  // rows of the organization's own.
+  http.post(`${API}/price-table/same-as`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { provider: string; model: string; same_as: string };
+    const provider = body.provider.trim().toLowerCase();
+    const model = body.model.trim();
+    const sameAs = body.same_as.trim();
+    if (!model || !sameAs) return error(400, "bad_request", "Give the name and the model it is priced as.");
+    if (model === sameAs) return error(400, "bad_request", "model and same_as are the same name");
+    const source = db.prices.filter((p) => p.provider === provider && p.model === sameAs && !p.contract && !p.attribute);
+    if (!source.length) return error(400, "bad_request", `${provider}/${sameAs} has no prices; pick a model the price table has`);
+    const fresh = source.filter((p) => !db.prices.some((q) => q.provider === provider && q.model === model && q.kind === p.kind && q.valid_from === p.valid_from && q.price_per_million === p.price_per_million));
+    if (!fresh.length) return error(409, "conflict", `${model} already has the prices of ${sameAs}`);
+    const rows = fresh.map((p) => ({ ...p, id: nextId(db, "prc"), model, contract: null, attribute: null, source: "organization", recorded_at: now() }));
+    db.prices.push(...rows);
+    return HttpResponse.json(rows, { status: 201 });
+  }, "org_manager")),
+
   // Claude Code's managed prices (docs: Price table > From Claude Code's managed settings)
   http.get(`${API}/price-connections`, member(({ db }) => HttpResponse.json(db.priceConnections), "org_manager")),
   http.post(`${API}/price-connections`, member(async ({ db, request }) => {
@@ -957,6 +1114,7 @@ export const handlers = [
   http.post(`${API}/bills`, member(async ({ db, me, request }) => {
     const body = (await request.json()) as { provider: string; from: string; to: string; amount: string; currency: string; contract?: string | null; contract_kind?: string | null; fee?: string | null; extra_usage?: string | null };
     if (!body.provider.trim()) return error(400, "bad_request", "Give the provider.");
+    if (!/^[a-z0-9_]+$/.test(body.provider.trim())) return error(400, "bad_request", `${JSON.stringify(body.provider.trim())} is not a provider: use lower-case letters, digits and _, such as anthropic`);
     if (!/^\d+(\.\d+)?$/.test(body.amount)) return error(400, "bad_request", "The amount is a decimal number, such as 1000.00.");
     if (!(body.from <= body.to)) return error(400, "bad_request", "The first day is on or before the last.");
     for (const part of [body.fee, body.extra_usage]) if (part && !/^\d+(\.\d+)?$/.test(part)) return error(400, "bad_request", "Fee and extra usage are decimal numbers, such as 200.00.");
@@ -966,7 +1124,8 @@ export const handlers = [
     if (kind === "metered" && (body.fee || body.extra_usage)) return error(400, "bad_request", "Only a flat contract's bill has a fee and extra usage.");
     const contract = billContract(db, provider, body.contract, kind);
     const fee = body.fee ? parseDec(body.fee) : null;
-    ensureContract(db, contract, provider, kind, fee);
+    // A contract a bill creates carries no fee of its own (core: contracts_of_records_and_bills).
+    ensureContract(db, contract, provider, kind, null);
     const bill: MockBill = { id: nextId(db, "bil"), provider, contract, kind, fee, extra_usage: body.extra_usage ? parseDec(body.extra_usage) : null, from: body.from, to: body.to, amount: parseDec(body.amount), currency: body.currency.toUpperCase(), source: "manual", final: true, recorded_at: now(), recorded_by: me.email };
     db.bills = db.bills.filter((b) => !(b.contract === bill.contract && b.from === bill.from && b.to === bill.to));
     db.bills.push(bill);
@@ -983,7 +1142,7 @@ export const handlers = [
       const { contract } = refused[i] ?? { contract: "" };
       const current = db.bills.find((x) => x.contract === contract && x.from === b.from && x.to === b.to);
       const in_force = current ? { amount: dec(current.amount), currency: current.currency, same: current.amount === b.amount && current.currency === b.currency } : null;
-      return { provider: b.provider, from: b.from, to: b.to, amount: dec(b.amount), currency: b.currency, exchange_rate: b.exchange_rate, lines: b.lines, contract, in_force };
+      return { provider: b.provider, from: b.from, to: b.to, amount: dec(b.amount), currency: b.currency, exchange_rate: b.exchange_rate, lines: b.lines, contract, fee: b.fee === null ? null : dec(b.fee), in_force };
     });
     return HttpResponse.json({ bills, problem: null });
   }, "org_manager")),
@@ -1002,7 +1161,7 @@ export const handlers = [
         stored.push(billView(db, current));
         continue;
       }
-      ensureContract(db, contract, b.provider, kind, b.fee);
+      ensureContract(db, contract, b.provider, kind, null);
       const bill: MockBill = { id: nextId(db, "bil"), provider: b.provider, contract, kind, fee: b.fee, extra_usage: b.extra_usage, from: b.from, to: b.to, amount: b.amount, currency: b.currency, source: "csv", final: true, recorded_at: now(), recorded_by: me.email };
       db.bills = db.bills.filter((x) => !same(x));
       db.bills.push(bill);
@@ -1030,7 +1189,10 @@ export const handlers = [
     return HttpResponse.json(c, { status: 202 });
   }, "org_manager")),
   http.get(`${API}/reconciliation`, member(({ db }) =>
-    HttpResponse.json(db.bills.map((b) => ({ bill_id: b.id, provider: b.provider, from: b.from, to: b.to, final: b.final, ...reconciliationOf(db, b) }))),
+    HttpResponse.json(db.bills.flatMap((b) => {
+      const figures = reconciliationOf(db, b);
+      return figures ? [{ bill_id: b.id, provider: b.provider, from: b.from, to: b.to, final: b.final, ...figures }] : [];
+    })),
   "org_manager")),
   http.get(`${API}/contracts`, member(({ db }) => HttpResponse.json(db.contracts.map(contractView)))),
   http.post(`${API}/contract-assignments`, member(async ({ db, me, request }) => {
@@ -1060,10 +1222,15 @@ export const handlers = [
     const q = reportSetup(url);
     const ls = visibleLines(db, me, q.filter, w, q.approved);
     const total = costOf(ls);
-    const rows = [...groups(ls, q.by).entries()].map(([key, group]) => {
+    const fees = seatFees(db, me, q.filter, w, q.by);
+    const grouped = groups(ls, q.by);
+    for (const key of fees.rows?.keys() ?? []) if (!grouped.has(key)) grouped.set(key, []);
+    const rows = [...grouped.entries()].map(([key, group]) => {
       const amount = costOf(group);
       const share = total ? (amount / total).toFixed(6) : "0";
-      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size };
+      const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
+      const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
+      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1074,12 +1241,14 @@ export const handlers = [
       currency: "USD",
       view: q.share ? "share" : "money",
       total: dec(total),
+      total_exact: decFull(total),
       rows,
       count_errors: new Set(ls.filter((l) => l.costLabel === "count_error").map((l) => l.message.message_id)).size,
       not_priced_models: [...new Set(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => `${l.message.provider}/${l.message.model}`))],
       not_priced_yet: notPricedYet(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => l.message)),
       unpriced_kinds: [...new Set(ls.flatMap((l) => l.unpricedKinds))].sort(),
       ...contractParts(db, ls, total, q.share),
+      seat_fees: dec(fees.total),
     };
     return HttpResponse.json(report);
   })),
@@ -1155,10 +1324,12 @@ export const handlers = [
   // API tokens, Jira, the raw export
   http.get(`${API}/api-tokens`, member(({ db, me }) => HttpResponse.json(db.tokens.filter((t) => me.role === "org_manager" || t.person_id === me.id)))),
   http.post(`${API}/api-tokens`, member(async ({ db, me, request }) => {
-    const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string };
+    const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string; person_id?: string | null };
     if (body.kind === "organization" && me.role !== "org_manager") return error(403, "forbidden", "Only an org manager creates an organization token.");
+    if (body.person_id && body.kind !== "organization") return error(400, "bad_request", "Only an organization token is made for one person.");
+    if (body.person_id && !db.people.some((p) => p.id === body.person_id && p.status !== "removed")) return error(400, "bad_request", "The token's person must be a member of the organization.");
     const secret = `tc_${body.kind.slice(0, 3)}_${crypto.randomUUID().replace(/-/g, "")}`;
-    const token = { id: nextId(db, "tok"), name: body.name?.trim() || body.kind, kind: body.kind, person_id: me.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false };
+    const token = { id: nextId(db, "tok"), name: body.name?.trim() || body.kind, kind: body.kind, person_id: body.person_id ?? me.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: Boolean(body.person_id) };
     db.tokens.push(token);
     return HttpResponse.json({ ...token, token: secret }, { status: 201 });
   })),
@@ -1225,4 +1396,13 @@ function notPricedYet(messages: { message_id: string; tokens: object | null }[])
   const tokens: Record<string, number> = {};
   for (const m of seen.values()) for (const [kind, count] of Object.entries(m.tokens ?? {}) as [string, number][]) if (count) tokens[kind] = (tokens[kind] ?? 0) + count;
   return { messages: seen.size, tokens };
+}
+
+// `contract` is always a tag name, last among the built-in ones, as the
+// service lists it.
+function withContractName(names: { name: string; built_in: boolean }[]): { name: string; built_in: boolean }[] {
+  if (names.some((n) => n.name === "contract")) return names;
+  const at = names.findIndex((n) => !n.built_in);
+  const cut = at < 0 ? names.length : at;
+  return [...names.slice(0, cut), { name: "contract", built_in: true }, ...names.slice(cut)];
 }

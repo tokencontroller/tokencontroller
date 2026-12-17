@@ -1,0 +1,108 @@
+import { expect, test } from "@playwright/test";
+import { openFromMenu, signIn } from "./helpers";
+
+// Docs: People. An org manager imports people with their teams and other
+// ids from a CSV file: the file is checked first, then imported.
+test("an org manager imports people with their teams", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Import people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles({
+    name: "people.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("email,name,team,other_ids\nmei@kestrel.example,Mei Lin,data,mei-gh\nt.lindqvist@kestrel.example,,web,tom-gh\n"),
+  });
+  await expect(dialog.getByText("1 to invite, 1 to change. New values: team: data.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByText("1 invited, 1 changed")).toBeVisible();
+  const people = page.getByRole("table", { name: "People" });
+  const mei = people.locator("tr").filter({ hasText: "Mei Lin" });
+  await expect(mei.getByText("team: data").filter({ visible: true })).toBeVisible();
+  await expect(mei.getByText("invited").filter({ visible: true })).toBeVisible();
+  const tom = people.locator("tr").filter({ hasText: "Tom Lindqvist" });
+  await expect(tom.getByText("tom-gh").filter({ visible: true })).toBeVisible();
+});
+
+// A row with an error stops the import until the file is fixed.
+test("a file with an error imports nothing", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Import people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("email,role\nmei@kestrel.example,people manager\n") });
+  await expect(dialog.getByText("1 rows have an error")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
+});
+
+// Docs: Telemetry push, who a message belongs to. An org manager adds the
+// address a person's agent reports, such as a claude.ai login.
+test("an org manager adds another id a person's agent reports", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Other ids of Tom Lindqvist" }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Other ids" });
+  await dialog.getByLabel("Emails and account ids").fill("Tom.Home@Example.com");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Other ids saved")).toBeVisible();
+  const row = page.getByRole("table", { name: "People" }).locator("tr").filter({ hasText: "Tom Lindqvist" });
+  await expect(row.getByText("tom.home@example.com").filter({ visible: true })).toBeVisible();
+});
+
+// An invite is one click from People; the dialog says the email explains
+// the install.
+test("an org manager invites a person from People", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Invite a person" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite a person" });
+  await expect(dialog.getByText("an email that says how to install and connect")).toBeVisible();
+  await dialog.getByLabel("Work email").fill("lea@kestrel.example");
+  await dialog.getByRole("button", { name: "Invite" }).click();
+  await expect(dialog.getByText("Invited.")).toBeVisible();
+});
+
+// Docs: People, spend on no person. An id that came with no-person spend
+// is given to its member in one click, and the spend moves to them.
+test("an org manager says whose a no-person id is", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  const ids = page.getByRole("table", { name: "Ids on no person" });
+  const row = ids.locator("tr").filter({ hasText: "tom-lindqvist" });
+  await row.getByLabel("Whose is tom-lindqvist").filter({ visible: true }).selectOption({ label: "Tom Lindqvist" });
+  await row.getByRole("button", { name: "This is Tom Lindqvist" }).filter({ visible: true }).click();
+  await expect(page.getByText("Moved to Tom Lindqvist")).toBeVisible();
+  await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
+  const claims = page.getByRole("table", { name: "Ids that named someone" });
+  await expect(claims.locator("tr").filter({ hasText: "tom-lindqvist" }).getByText("unverified").filter({ visible: true })).toBeVisible();
+
+});
+
+// Docs: People, spend on no person. Messages that came with no id at all
+// show by agent and machine, so the spend is never hidden.
+test("spend with no id shows by agent and machine", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await expect(page.getByText("$5.10")).toBeVisible();
+  const noId = page.getByRole("table", { name: "Messages with no id" });
+  const row = noId.locator("tr").filter({ hasText: "codex-cli" });
+  await expect(row.getByText("build-01").filter({ visible: true })).toBeVisible();
+  await expect(row.getByText("$0.90").filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("Every message names a member.")).toHaveCount(0);
+});
+
+// Docs: Telemetry push, a token for one person. Everything sent with it is
+// theirs, whatever the agent claims.
+test("an org manager makes an organization token for one person", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  await page.getByRole("button", { name: "Create a token" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a token" });
+  await dialog.getByLabel("Access").selectOption("organization");
+  await expect(dialog.getByText("Starts with tc_org_.")).toBeVisible();
+  await dialog.getByRole("combobox", { name: /^For/ }).selectOption({ label: "Only Mara Ortner" });
+  await dialog.getByLabel("Token name").fill("Mara's laptop");
+  await dialog.getByRole("button", { name: "Create a token" }).click();
+  const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Mara's laptop" });
+  await expect(row.getByText("one person").filter({ visible: true })).toBeVisible();
+});

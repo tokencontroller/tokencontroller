@@ -35,7 +35,7 @@ use crate::event::{DateRange, Event, EventId, Record};
 use crate::message::{Message, MessageId, ModelRef, SessionId};
 use crate::money::{Currency, Money, MoneyError};
 use crate::plan::{Share, ShareSum, share_sums};
-use crate::price::{CostLabel, MessageCost, PriceTable, date_of};
+use crate::price::{CostLabel, MessageCost, PriceTable, Priced, date_of};
 use crate::rules::{Rule, per_tag_name};
 use crate::split::{AssignedBy, Label, Split, SplitError, SplitPart, SplitTarget};
 use crate::submit::{Decision, Submission, SubmissionStatus};
@@ -393,9 +393,9 @@ impl State {
     /// Matches each message whose id a usage endpoint built to a message of
     /// another source for the same call: same person, same model, the same
     /// counts however finely the cache writes are told, and times within
-    /// [`MATCH_WINDOW`]. It looks inside the message's own session first;
-    /// only a session with no other source's messages looks at the same
-    /// person's other sessions, which the time window keeps to those that
+    /// [`MATCH_WINDOW`]. It looks inside the message's own session first,
+    /// whatever person each source names there; only a session with no
+    /// other source's messages looks at the same person's other sessions, which the time window keeps to those that
     /// overlap it. Session totals are never
     /// used. Each message is matched once, the closest in time first. A
     /// built message with no match keeps counting: it may be a call only
@@ -424,9 +424,14 @@ impl State {
             let best = others
                 .iter()
                 .filter(|other| {
-                    other.person == built.person
-                        && (!own_session || other.session_id == built.session_id)
-                        && other.model.model == built.model.model
+                    // One session is one person's, whoever each source
+                    // names: telemetry may name nobody it knows. Across
+                    // sessions only the same person's are looked at.
+                    (if own_session {
+                        other.session_id == built.session_id
+                    } else {
+                        other.person == built.person
+                    }) && other.model.model == built.model.model
                         && match (&other.model.provider, &built.model.provider) {
                             (Some(a), Some(b)) => a == b,
                             _ => true,
@@ -468,6 +473,7 @@ impl State {
                     provider: bill.value.provider.clone(),
                     kind: bill.value.contract_kind.unwrap_or(ContractKind::Metered),
                     fee: None,
+                    fee_shares: None,
                 });
             bill.value.contract = Some(key);
         }
@@ -751,8 +757,9 @@ impl State {
             .prices
             .cost_for(
                 message.value.tokens.as_ref(),
-                model.provider.as_deref(),
-                &model.model,
+                Priced::model(model.provider.as_deref(), &model.model)
+                    .in_region(message.value.region())
+                    .in_tier(message.value.service_tier()),
                 message.value.at,
                 contract.as_ref(),
                 &person,
@@ -1079,7 +1086,10 @@ impl State {
     /// its contract, with the messages of the same provider that have no
     /// contract and those whose contract came from the fallback beside it.
     /// A flat contract's fee comes from the bill, else from the contract
-    /// when the bill is for one whole month.
+    /// when the bill is for one whole month. A metered contract's bill that
+    /// gives a fee of its own, such as a cloud's provisioned throughput, is
+    /// checked as fee plus on-demand usage, with what no message explains
+    /// kept ([`Reconciliation::provisioned`]).
     ///
     /// # Errors
     ///
@@ -1112,9 +1122,19 @@ impl State {
             .or(bill.contract_kind)
             .unwrap_or(ContractKind::Metered);
         match kind {
-            ContractKind::Metered => {
-                Reconciliation::metered(contract, bill.amount, messages, beside)
-            }
+            // A metered bill with a fixed fee of its own, such as a cloud's
+            // provisioned throughput, is fee plus on-demand usage, and
+            // stays metered.
+            ContractKind::Metered => match bill.fee {
+                Some(fee) => Reconciliation::provisioned(
+                    contract,
+                    bill.amount,
+                    messages,
+                    (fee, bill.extra_usage),
+                    beside,
+                ),
+                None => Reconciliation::metered(contract, bill.amount, messages, beside),
+            },
             ContractKind::Flat => {
                 let fee = bill.fee.or_else(|| {
                     terms
@@ -2958,6 +2978,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_built_id_matches_in_its_session_whoever_each_source_names() {
+        let at = datetime!(2026-03-10 09:00 UTC);
+        let later = |seconds| at.saturating_add(Duration::seconds(seconds));
+        let nobody = |event: Event| {
+            let Record::Message(mut message) = event.record else {
+                panic!("a message")
+            };
+            message.person = key("no person");
+            Event::new(event.id.as_str(), APRIL, Record::Message(message)).unwrap()
+        };
+        // Telemetry that named nobody, beside the session file of the
+        // same session: one call.
+        let file = call("c1", "turn-1", Some("openai"), at, 100);
+        let echo = nobody(call("c1", "otel:a", Some("openai"), later(4), 100));
+        assert_eq!(
+            matched_of(&[file, echo]),
+            [("c1/otel:a".to_owned(), "c1/turn-1".to_owned())]
+        );
+        // In another session it may be anyone's call: not matched.
+        let elsewhere = call("c2", "turn-1", Some("openai"), later(2), 100);
+        let lonely = nobody(call("tel", "otel:g", Some("openai"), later(4), 100));
+        assert!(matched_of(&[elsewhere, lonely]).is_empty());
+    }
+
     fn contract_bill(provider: &str, contract: Option<&str>, from: Date, amount: &str) -> Bill {
         let mut bill = Bill::of_provider(
             provider.to_owned(),
@@ -3030,6 +3075,109 @@ mod tests {
     }
 
     #[test]
+    fn a_metered_bill_with_a_fee_of_its_own_is_checked_as_fee_plus_extra_usage() {
+        // Two messages of 1 million input tokens at 3: 6 in March, under
+        // the one contract the bill creates.
+        let march = date!(2026 - 03 - 01);
+        let usage_only = contract_bill("anthropic", None, march, "10");
+        let events = vec![
+            event("p1", JANUARY, price_row(TokenKind::INPUT, "3")),
+            event("b1", APRIL, Record::Bill(usage_only.clone())),
+            event(
+                "m1",
+                APRIL,
+                Record::Message(Box::new(message(
+                    "s1",
+                    "m1",
+                    "mara",
+                    datetime!(2026-03-02 10:00 UTC),
+                    1,
+                ))),
+            ),
+            event(
+                "m2",
+                APRIL,
+                Record::Message(Box::new(message(
+                    "s1",
+                    "m2",
+                    "mara",
+                    datetime!(2026-03-03 10:00 UTC),
+                    1,
+                ))),
+            ),
+        ];
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        // Without a fee the metered check stands: 10 = 6 + 4 unexplained.
+        let check = state.reconcile(&usage_only).unwrap();
+        assert_eq!(check.kind, ContractKind::Metered);
+        assert_eq!(check.unexplained, usd("4"));
+        assert_eq!(check.fee, None);
+        // 100 of provisioned throughput and 4 of usage: the fee is no
+        // longer what no message explains, and the messages beyond the
+        // extra usage are what the fee covered.
+        let mut provisioned = contract_bill("anthropic", None, march, "104");
+        provisioned.fee = Some(usd("100"));
+        provisioned.extra_usage = Some(usd("4"));
+        let check = state.reconcile(&provisioned).unwrap();
+        assert_eq!(check.contract, key("anthropic"));
+        assert_eq!(check.kind, ContractKind::Metered);
+        assert_eq!(check.messages, usd("6"));
+        assert_eq!(check.fee, Some(usd("100")));
+        assert_eq!(check.extra_usage, Some(usd("4")));
+        assert_eq!(check.unexplained, usd("0"));
+        assert_eq!(check.covered, Some(usd("2")));
+        assert!(!check.a_message_is_wrong());
+        // The fee alone gives the extra usage as the rest of the bill.
+        provisioned.extra_usage = None;
+        let check = state.reconcile(&provisioned).unwrap();
+        assert_eq!(check.extra_usage, Some(usd("4")));
+        assert_eq!(check.covered, Some(usd("2")));
+        // On-demand usage beyond every message, such as a batch job with no
+        // telemetry: what no message explains, never a wrong message.
+        let mut batch = contract_bill("anthropic", None, march, "109");
+        batch.fee = Some(usd("100"));
+        let check = state.reconcile(&batch).unwrap();
+        assert_eq!(check.extra_usage, Some(usd("9")));
+        assert_eq!(check.covered, Some(usd("0")));
+        assert_eq!(check.unexplained, usd("3"));
+        assert!(!check.a_message_is_wrong());
+    }
+
+    #[test]
+    fn a_message_that_says_its_region_is_priced_at_the_regions_row() {
+        let regional = Record::PriceRow(PriceRow {
+            provider: "anthropic".to_owned(),
+            model: "regional/claude-sonnet-4-5".to_owned(),
+            kind: TokenKind::INPUT,
+            per_million: usd("3.3"),
+            valid_from: date!(2026 - 01 - 01),
+            source: PriceSource::Managed,
+            contract: None,
+            attribute: None,
+        });
+        let mut in_eu = message("s1", "m1", "mara", datetime!(2026-03-02 10:00 UTC), 1);
+        in_eu
+            .signals
+            .resource
+            .insert("cloud.region".to_owned(), "europe-west1".to_owned());
+        let global = message("s1", "m2", "mara", datetime!(2026-03-02 11:00 UTC), 1);
+        let events = vec![
+            event("p1", JANUARY, price_row(TokenKind::INPUT, "3")),
+            event("p2", JANUARY, regional),
+            event("m1", APRIL, Record::Message(Box::new(in_eu))),
+            event("m2", APRIL, Record::Message(Box::new(global))),
+        ];
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let costs: BTreeMap<&str, Option<Money>> = state
+            .message_costs()
+            .iter()
+            .map(|line| (line.message_id.as_str(), line.cost.amount))
+            .collect();
+        assert_eq!(costs.get("m1"), Some(&Some(usd("3.3"))));
+        assert_eq!(costs.get("m2"), Some(&Some(usd("3"))));
+    }
+
+    #[test]
     fn the_shipped_sign_in_rule_gives_the_signed_in_organizations_contract() {
         let mut signed_in = message("s1", "m1", "mara", datetime!(2026-03-02 10:00 UTC), 1);
         signed_in.signals.resource.insert(
@@ -3094,6 +3242,7 @@ mod tests {
                 provider: "anthropic".to_owned(),
                 kind: ContractKind::Flat,
                 fee: None,
+                fee_shares: None,
             }),
         };
         let mut with_rule = events;
@@ -3163,6 +3312,7 @@ mod tests {
                 provider: "anthropic".to_owned(),
                 kind: ContractKind::Flat,
                 fee: Some(usd("150")),
+                fee_shares: None,
             }),
         };
         let mut project = team.clone();

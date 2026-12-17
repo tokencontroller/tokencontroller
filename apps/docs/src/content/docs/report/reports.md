@@ -17,7 +17,7 @@ The full tag set is the split's own tags with their defaults (feature brings pro
 
 Group a report by any tag name or attribute name: `project`, `feature`, `client`, `contract`, `team`, `department`, `person`, or by agent harness, agent name, model or day. For one name, the values partition the total: cost per project adds up to the filter's cost, with one line for splits that have no value. In the [worked month](/concepts#month) every grouping of the same 950 adds up: Mara 700 and Tom 250; Shop 800 and none 150; team web 950.
 
-Filters on different names overlap: `team: web` and `project: shop` can count the same money. Add up lines within one grouping, never across two reports.
+Filters on different names overlap: `team: web` and `project: shop` can count the same money. Add up lines within one grouping, never across two reports. Each line is rounded to the cent on its own, so the lines can miss the total by a few cents; the total adds up the exact costs, the report says so under the table, and the CSV download has every digit.
 
 ## Labels {#labels}
 
@@ -34,7 +34,19 @@ Reports show cost at the [price table](/account/price-table), also for messages 
 | No contract | 0 |
 | Total | 950 |
 
-The web app shows this line under the total when some cost is on a plan or has no contract yet. Cost with no contract shows in the review list's [contract question](/attribute/review#contract). What the plan was worth against its fee is on the [check](/account/bills#reconciliation) of its bill, as covered by the plan.
+The web app shows this line under the total when some cost is on a plan or has no contract yet. The fee itself is the next section. Cost with no contract shows in the review list's [contract question](/attribute/review#contract). What the plan was worth against its fee is on the [check](/account/bills#reconciliation) of its bill, as covered by the plan.
+
+## Seat plan fees {#seat-fees}
+
+A cost report also shows the fees of seat plans whose bill starts in its range, divided over its rows: by each row's share of the month's agent cost, or by fixed shares set on the contract (see [Seat plans and clients](/account/bills#seat-fees)). In the worked month, by client:
+
+| Client | Cost | Seat plan fees |
+| --- | ---: | ---: |
+| Acme | 800 | 168.42 |
+| No client | 150 | 31.58 |
+| Total | 950 | 200.00 |
+
+The fees stand in a column of their own and are never in the cost. They add up to the fees on the bills, so cost plus seat plan fees is the money a row stands for. Grouped by model, day, label or agent, a fee belongs to no row, and the report shows only its total. The CSV has the column `seat_fees`.
 
 ## Not priced yet {#not-priced}
 

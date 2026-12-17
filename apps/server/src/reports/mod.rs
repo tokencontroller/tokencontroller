@@ -86,10 +86,21 @@ pub struct CostRow {
     pub key: Option<String>,
     #[schema(example = "700.00")]
     pub amount: String,
+    /// The row's cost with every digit it has, such as `0.1024`: `amount`
+    /// is rounded to the cent and rows rounded on their own need not add
+    /// up to `total`, which sums the unrounded costs. Money, also in the
+    /// share view.
+    #[schema(example = "700.00")]
+    pub amount_exact: String,
     /// The row's share of the total, a decimal fraction.
     #[schema(example = "0.736842")]
     pub share: String,
     pub messages: usize,
+    /// The row's share of seat fees: the part of flat contracts' fees
+    /// spread to this value, beside its cost and never in it. `null` when
+    /// the grouping cannot hold fees, such as model or day.
+    #[schema(example = "90.00")]
+    pub seat_fees: Option<String>,
 }
 
 /// Rows of a cost report in the making: the amount and the messages of
@@ -112,10 +123,16 @@ pub struct CostReport {
     pub by: Option<String>,
     #[schema(example = "USD")]
     pub currency: String,
+    /// Set when the report is not in the currency asked for, because its
+    /// exchange rate is not known yet: the amounts are in `currency`.
+    pub missing_rate: Option<String>,
     /// `money` or `share`.
     pub view: String,
     #[schema(example = "950.00")]
     pub total: String,
+    /// The total with every digit it has, the sum of the unrounded costs.
+    #[schema(example = "950.00")]
+    pub total_exact: String,
     pub rows: Vec<CostRow>,
     /// Messages in the filter and range with no counts; their cost is not
     /// in the total.
@@ -135,6 +152,12 @@ pub struct CostReport {
     pub metered: String,
     /// The part of the total with no contract yet.
     pub no_contract: String,
+    /// The fees of flat contracts, such as seat plans, whose bill starts in
+    /// the range, spread over the filter by each value's share of the
+    /// usage or by the contract's fixed shares (ADR 0033). Beside the
+    /// total, never in it.
+    #[schema(example = "270.00")]
+    pub seat_fees: String,
 }
 
 /// The messages of a report that are not priced yet, never a silent zero.
@@ -175,6 +198,9 @@ pub struct DeviationReport {
     pub filter: BTreeMap<String, String>,
     pub by: Option<String>,
     pub currency: String,
+    /// Set when the report is not in the currency asked for, because its
+    /// exchange rate is not known yet: the amounts are in `currency`.
+    pub missing_rate: Option<String>,
     pub rows: Vec<DeviationRow>,
 }
 
@@ -215,6 +241,9 @@ pub struct ForecastReport {
     pub filter: BTreeMap<String, String>,
     pub by: Option<String>,
     pub currency: String,
+    /// Set when the report is not in the currency asked for, because its
+    /// exchange rate is not known yet: the amounts are in `currency`.
+    pub missing_rate: Option<String>,
     pub rows: Vec<ForecastRow>,
 }
 
@@ -354,7 +383,38 @@ struct Setup {
     grouping: Option<Grouping>,
     currency: Currency,
     rate: tokencontroller_core::ExchangeRate,
+    /// Why the report is not in the currency asked for: no rate yet.
+    missing_rate: Option<String>,
     share: bool,
+}
+
+/// A report's currency and rate: the one asked for, or, while its rate is
+/// missing, the fold's own with a note that says why. A missing rate never
+/// blanks a report.
+fn currency_and_rate(
+    fold_currency: Currency,
+    asked: Currency,
+    rate: Result<tokencontroller_core::ExchangeRate, crate::bills::rates::RateError>,
+) -> (Currency, tokencontroller_core::ExchangeRate, Option<String>) {
+    match rate {
+        Ok(rate) => (asked, rate, None),
+        Err(error) => {
+            let day = match &error {
+                crate::bills::rates::RateError::Missing { day, .. } => {
+                    format!(" for {}", crate::dates::text(*day))
+                }
+                _ => String::new(),
+            };
+            let note = format!(
+                "There is no exchange rate from {fold_currency} to {asked}{day} yet, so amounts are in {fold_currency}. The daily rate refresh brings it."
+            );
+            (
+                fold_currency,
+                tokencontroller_core::ExchangeRate::identity(fold_currency),
+                Some(note),
+            )
+        }
+    }
 }
 
 impl Setup {
@@ -373,9 +433,16 @@ impl Setup {
                 crate::organizations::reporting_currency(&state.db, caller.organization_id).await?
             }
         };
-        let rate = crate::bills::rates::between(&state.db, fold.currency(), currency, window.to)
-            .await?
-            .map_err(|error| ApiError::Conflict(error.to_string()))?;
+        let rate =
+            crate::bills::rates::between(&state.db, fold.currency(), currency, window.to).await?;
+        // A CSV file has no place for the note, so a download without the
+        // rate is refused rather than given in another currency unsaid.
+        if crate::reports::csv::wants_csv(query.format.as_deref())
+            && let Err(error) = &rate
+        {
+            return Err(ApiError::Conflict(error.to_string()));
+        }
+        let (currency, rate, missing_rate) = currency_and_rate(fold.currency(), currency, rate);
         let share = match query.view.as_deref().map(str::trim) {
             None | Some("" | "money") => false,
             Some("share") => true,
@@ -394,6 +461,7 @@ impl Setup {
             grouping,
             currency,
             rate,
+            missing_rate,
             share,
         })
     }
@@ -405,6 +473,15 @@ impl Setup {
             .convert(amount)
             .map_err(|error| ApiError::Internal(error.into()))?;
         Ok(json::money(converted))
+    }
+
+    /// An amount in the report's currency with every digit it has.
+    fn money_full(&self, amount: Money) -> Result<String, ApiError> {
+        let converted = self
+            .rate
+            .convert(amount)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        Ok(json::money_full(converted))
     }
 
     /// The filter of one row: the report's filter plus the row's value.
@@ -520,23 +597,31 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
             ("amount", "/amount"),
             ("share", "/share"),
             ("messages", "/messages"),
+            ("seat_fees", "/seat_fees"),
         ],
         &report.rows,
     )?;
     let empty = String::new;
-    file.row(["total".to_owned(), report.total.clone(), empty(), empty()]);
+    file.row([
+        "total".to_owned(),
+        report.total.clone(),
+        empty(),
+        empty(),
+        report.seat_fees.clone(),
+    ]);
     for (key, amount) in [
         ("on a plan", &report.on_a_plan),
         ("metered", &report.metered),
         ("no contract", &report.no_contract),
     ] {
-        file.row([key.to_owned(), amount.clone(), empty(), empty()]);
+        file.row([key.to_owned(), amount.clone(), empty(), empty(), empty()]);
     }
     file.row([
         "not priced yet".to_owned(),
         empty(),
         empty(),
         report.not_priced_yet.messages.to_string(),
+        empty(),
     ]);
     Ok(file)
 }
@@ -595,6 +680,8 @@ pub async fn cost(
         .fold
         .by_contract_kind(&setup.filter, setup.window)
         .map_err(|error| ApiError::Internal(error.into()))?;
+    let fees = SeatFees::of(&setup)?;
+    fees.add_rows(&mut groups, setup.fold.currency());
     let kind_total = |kind: Option<ContractKind>| {
         kinds
             .iter()
@@ -612,13 +699,11 @@ pub async fn cost(
     for (key, (amount, messages)) in &groups {
         rows.push(CostRow {
             key: key.clone(),
-            amount: if setup.share {
-                share_text(amount.nanos(), total.nanos())
-            } else {
-                setup.money(*amount)?
-            },
+            amount: part(*amount)?,
+            amount_exact: setup.money_full(*amount)?,
             share: share_text(amount.nanos(), total.nanos()),
             messages: messages.len(),
+            seat_fees: fees.row(&setup, key.as_ref())?,
         });
     }
     Ok(CostReport {
@@ -628,8 +713,10 @@ pub async fn cost(
         filter: json::tags_map(&setup.filter.0),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
+        missing_rate: setup.missing_rate.clone(),
         view: if setup.share { "share" } else { "money" }.to_owned(),
         total: setup.money(total)?,
+        total_exact: setup.money_full(total)?,
         rows,
         count_errors: cost.count_errors.len(),
         not_priced_models: cost
@@ -646,7 +733,81 @@ pub async fn cost(
         on_a_plan: part(cost.on_a_plan)?,
         metered: part(kind_total(Some(ContractKind::Metered)))?,
         no_contract: part(kind_total(None))?,
+        seat_fees: setup.money(fees.total)?,
     })
+}
+
+/// Seat fees the caller may view: per value of the grouping, or `None`
+/// when the grouping cannot hold fees, such as model or day, and their
+/// total. A fee part goes to the value its tags carry; parts without one,
+/// such as a month with no usage, are the `None` row: "not on a client".
+struct SeatFees {
+    by_key: Option<BTreeMap<Option<String>, Money>>,
+    total: Money,
+}
+
+impl SeatFees {
+    fn of(setup: &Setup) -> Result<Self, ApiError> {
+        let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+        let name = match &setup.grouping {
+            None => None,
+            Some(Grouping::Tag(name)) => Some(Some(name.clone())),
+            Some(Grouping::Person) => Some(Some(TagName::person())),
+            Some(_) => Some(None),
+        };
+        let mut by_key: BTreeMap<Option<String>, Money> = BTreeMap::new();
+        let mut total = Money::zero(setup.fold.currency());
+        for share in setup
+            .fold
+            .fees(&setup.filter, setup.window)
+            .map_err(internal)?
+        {
+            if !access::can_view(&setup.fold, &setup.person, &share.tags) {
+                continue;
+            }
+            let key = name
+                .as_ref()
+                .and_then(|name| name.as_ref())
+                .and_then(|name| share.tags.get(name))
+                .map(|value| value.as_str().to_owned());
+            let sum = by_key
+                .entry(key)
+                .or_insert_with(|| Money::zero(setup.fold.currency()));
+            *sum = sum.checked_add(share.amount).map_err(internal)?;
+            total = total.checked_add(share.amount).map_err(internal)?;
+        }
+        let holds_fees = !matches!(name, Some(None));
+        Ok(Self {
+            by_key: holds_fees.then_some(by_key),
+            total,
+        })
+    }
+
+    /// Adds a row for each value with a fee part and no cost, such as a
+    /// client with a fixed share and no usage.
+    fn add_rows(&self, groups: &mut Groups, currency: Currency) {
+        for key in self.by_key.iter().flat_map(BTreeMap::keys) {
+            groups
+                .entry(key.clone())
+                .or_insert_with(|| (Money::zero(currency), std::collections::BTreeSet::new()));
+        }
+    }
+
+    /// One row's seat fees as the report shows them.
+    fn row(&self, setup: &Setup, key: Option<&String>) -> Result<Option<String>, ApiError> {
+        let Some(by_key) = &self.by_key else {
+            return Ok(None);
+        };
+        let fee = by_key
+            .get(&key.cloned())
+            .copied()
+            .unwrap_or_else(|| Money::zero(setup.fold.currency()));
+        Ok(Some(if setup.share {
+            share_text(fee.nanos(), self.total.nanos())
+        } else {
+            setup.money(fee)?
+        }))
+    }
 }
 
 /// The messages not priced yet and their tokens added up by kind.
@@ -744,6 +905,7 @@ async fn deviation_report(
         filter: json::tags_map(&setup.filter.0),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
+        missing_rate: setup.missing_rate.clone(),
         rows,
     };
     table(
@@ -856,6 +1018,7 @@ async fn forecast_report(
         filter: json::tags_map(&setup.filter.0),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
+        missing_rate: setup.missing_rate.clone(),
         rows,
     };
     table(
@@ -1050,6 +1213,29 @@ mod tests {
         assert_eq!(past[2].from, date!(2026 - 03 - 22));
         assert_eq!(past[0].from, date!(2026 - 03 - 02));
         assert!(past.iter().all(|window| window.days() == 10));
+    }
+
+    #[test]
+    fn a_missing_rate_keeps_the_report_in_dollars_with_a_note() {
+        let eur = Currency::new("EUR").unwrap();
+        let missing = crate::bills::rates::RateError::Missing {
+            from: Currency::USD,
+            to: eur,
+            day: date!(2026 - 12 - 16),
+        };
+        let (currency, rate, note) = currency_and_rate(Currency::USD, eur, Err(missing));
+        assert_eq!(currency, Currency::USD);
+        assert_eq!(
+            rate,
+            tokencontroller_core::ExchangeRate::identity(Currency::USD)
+        );
+        let note = note.unwrap();
+        assert!(note.contains("from USD to EUR for 2026-12-16"), "{note}");
+        assert!(note.contains("amounts are in USD"), "{note}");
+
+        let known = tokencontroller_core::ExchangeRate::new(Currency::USD, eur, "0.9").unwrap();
+        let (currency, rate, note) = currency_and_rate(Currency::USD, eur, Ok(known));
+        assert_eq!((currency, rate, note), (eur, known, None));
     }
 
     #[test]

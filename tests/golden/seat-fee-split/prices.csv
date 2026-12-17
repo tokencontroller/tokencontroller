@@ -1,0 +1,2 @@
+id,recorded_at,provider,model,kind,per_million,valid_from,source
+p1,2026-01-01T00:00:00Z,anthropic,claude-sonnet-4-5,input,10,2026-01-01,managed

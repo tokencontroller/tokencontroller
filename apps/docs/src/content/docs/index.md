@@ -35,7 +35,7 @@ About fifteen minutes, once. To connect a bill you need an admin key from Anthro
   <li><b>Look at the price table.</b><p>The price table is built in, with prices for thousands of models. You can add rows for prices you negotiated, for every contract or for one. See <a href="/account/price-table">Price table</a>.</p></li>
   <li><b>Bring in the bills.</b><p>Under <em>Bills</em>, connect an Anthropic Enterprise Analytics key, a Console admin key or an OpenAI admin key, upload a CSV, or add a bill by hand. Each bill creates its contract, so there is nothing to set up first. See <a href="/account/bills">Bills</a>.</p></li>
   <li><b>Create your tag values.</b><p>Under <em>Tags</em>, create projects with their client, connect Jira if features live there, and add rules such as "key <code>^KD-\d+</code> in the branch is that feature" and "repository <code>kestrel/shop</code> is project Shop". See <a href="/account/tags">Tags</a> and <a href="/attribute/rules">Rules</a>.</p></li>
-  <li><b>Invite people.</b><p>Give each person their attributes, such as <code>team: web</code>, and a role. They install the mod or the CLI (<a href="#engineers">below</a>), or you cover everyone on Claude Code at once with <a href="/collect/telemetry">telemetry push</a>. See <a href="/account/attributes">Attributes</a> and <a href="/account/roles">Grants and roles</a>.</p></li>
+  <li><b>Invite people.</b><p>Under <em>People</em>, invite people one by one, or import a CSV file with their teams. Each gets their attributes, such as <code>team: web</code>, and a role. The invite email says how to install the mod or the CLI (<a href="#engineers">below</a>), or you cover everyone on Claude Code at once with <a href="/collect/telemetry">telemetry push</a>. See <a href="/account/people">People</a> and <a href="/account/roles">Grants and roles</a>.</p></li>
   <li><b>Move the cutoff.</b><p>When the bills of a date range are checked and the submissions you want are in, you may move the cutoff to its last day. Figures up to it are frozen. See <a href="/account/cutoff">Cutoff</a>.</p></li>
 </ol>
 
@@ -50,6 +50,7 @@ Your sessions become messages as you work, and your organization's rules put the
 ```sh
 # macOS and Linux
 brew tap tokencontroller/tap https://github.com/tokencontroller/tokencontroller
+brew trust tokencontroller/tap   # newer Homebrew asks this once
 brew install tc
 
 # Windows: tc-x86_64-pc-windows-msvc.zip from the GitHub releases

@@ -241,6 +241,17 @@ pub struct Message {
 /// gave the call no id of its own, such as Codex telemetry (ADR 0018).
 pub const BUILT_ID_PREFIX: &str = "otel:";
 
+/// The signal that names the region a model call ran in, such as
+/// `europe-west1` on Vertex or `eu` for an Azure EU data zone deployment.
+/// `OpenTelemetry`'s name for it, so a resource attribute and a token
+/// entry's signal read the same.
+pub const REGION_SIGNAL: &str = "cloud.region";
+
+/// The signal that names the service tier that served a model call, such
+/// as Anthropic's or `OpenAI`'s `batch`, `flex` or `fast`. A message of a
+/// tier is priced only at that tier's rows ([`crate::price::priced_names`]).
+pub const SERVICE_TIER_SIGNAL: &str = "service_tier";
+
 impl Message {
     /// The key a message is counted under: its session and message ids.
     #[must_use]
@@ -254,6 +265,42 @@ impl Message {
     #[must_use]
     pub fn has_built_id(&self) -> bool {
         self.message_id.as_str().starts_with(BUILT_ID_PREFIX)
+    }
+
+    /// The region the call ran in, when the sender said: the signal
+    /// [`REGION_SIGNAL`] as a telemetry resource attribute or as a signal
+    /// of its own. Prices of that region win where the table has them.
+    #[must_use]
+    pub fn region(&self) -> Option<&str> {
+        self.signals
+            .resource
+            .get(REGION_SIGNAL)
+            .map(String::as_str)
+            .or_else(|| {
+                self.signals
+                    .other
+                    .get(REGION_SIGNAL)
+                    .and_then(serde_json::Value::as_str)
+            })
+            .map(str::trim)
+            .filter(|region| !region.is_empty())
+    }
+
+    /// The service tier that served the call, when the sender said: the
+    /// signal [`SERVICE_TIER_SIGNAL`], as sent. Prices of that tier are
+    /// the only ones that count for it.
+    #[must_use]
+    pub fn service_tier(&self) -> Option<&str> {
+        self.signals
+            .other
+            .get(SERVICE_TIER_SIGNAL)
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                self.signals
+                    .resource
+                    .get(SERVICE_TIER_SIGNAL)
+                    .map(String::as_str)
+            })
     }
 }
 
@@ -280,6 +327,49 @@ mod tests {
             session: SessionFacts::default(),
             received: None,
         }
+    }
+
+    #[test]
+    fn the_service_tier_comes_from_a_signal_or_a_resource_attribute() {
+        let mut sent = message("m1");
+        assert_eq!(sent.service_tier(), None);
+        sent.signals
+            .resource
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), "flex".to_owned());
+        assert_eq!(sent.service_tier(), Some("flex"));
+        sent.signals
+            .other
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!("batch"));
+        assert_eq!(sent.service_tier(), Some("batch"));
+        sent.signals
+            .other
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!(2));
+        assert_eq!(sent.service_tier(), Some("flex"));
+    }
+
+    #[test]
+    fn the_region_comes_from_a_resource_attribute_or_a_signal() {
+        let mut sent = message("m1");
+        assert_eq!(sent.region(), None);
+        sent.signals
+            .other
+            .insert(REGION_SIGNAL.to_owned(), serde_json::json!(" eu "));
+        assert_eq!(sent.region(), Some("eu"));
+        sent.signals
+            .resource
+            .insert(REGION_SIGNAL.to_owned(), "europe-west1".to_owned());
+        assert_eq!(sent.region(), Some("europe-west1"));
+        let mut blank = message("m2");
+        blank
+            .signals
+            .other
+            .insert(REGION_SIGNAL.to_owned(), serde_json::json!(""));
+        assert_eq!(blank.region(), None);
+        blank
+            .signals
+            .other
+            .insert(REGION_SIGNAL.to_owned(), serde_json::json!(3));
+        assert_eq!(blank.region(), None);
     }
 
     #[test]

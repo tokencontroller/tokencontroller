@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { costOf, dec, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
+import { costOf, dec, decFull, feeParts, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
 import { createDb, emails } from "./seed";
 
 // The mocks answer the worked month of the docs (How it works, A worked
@@ -20,6 +20,14 @@ describe("the worked month in the mocks", () => {
     expect(cost({ client: "acme" })).toBe("800.00");
     expect(cost({ team: "web" })).toBe("950.00");
     expect(cost({ department: "engineering" })).toBe("950.00");
+  });
+
+  test("the seat plan's fee of 200 follows each client's use", () => {
+    const parts = feeParts(db);
+    const of = (client: string | undefined) => dec(parts.filter((p) => p.tags.client === client).reduce((sum, p) => sum + p.nanos, 0));
+    expect(dec(parts.reduce((sum, p) => sum + p.nanos, 0))).toBe("200.00");
+    expect(of("acme")).toBe("168.42");
+    expect(of(undefined)).toBe("31.58");
   });
 
   test("an org manager views all of it", () => {
@@ -70,5 +78,15 @@ describe("token kinds in the mocks", () => {
     const both = messageCost(db, message({ cache_write: 2_000_000, cache_write_5m: 1_000_000, cache_write_1h: 1_000_000 }));
     expect(dec(both.nanos ?? 0)).toBe("12.50");
     expect(both.unpriced_kinds).toEqual(["cache_write_1h"]);
+  });
+});
+
+describe("exact amounts in the mocks", () => {
+  test("keep every digit and at least two decimals, as the service writes them", () => {
+    expect(decFull(5_100_000)).toBe("0.0051");
+    expect(decFull(3_000_000_000)).toBe("3.00");
+    expect(decFull(12_500_000_000)).toBe("12.50");
+    expect(decFull(-105_000_000)).toBe("-0.105");
+    expect(decFull(0)).toBe("0.00");
   });
 });

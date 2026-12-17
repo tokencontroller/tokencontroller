@@ -70,6 +70,9 @@ pub struct Arrival<'a> {
     /// The size as it arrived, which the daily byte cap counts.
     pub bytes: usize,
     pub content_kept: bool,
+    /// Sent with an organization token for one person: its records are
+    /// `received_by`'s, whatever ids they carry.
+    pub person_pinned: bool,
 }
 
 /// Whether the organization keeps content text (prompts, responses, tool
@@ -144,8 +147,8 @@ pub async fn store(
     let id = format!("{ID_PREFIX}{}", Uuid::new_v4().simple());
     sqlx::query!(
         r#"INSERT INTO received_records
-             (id, organization_id, endpoint, received_by, content_type, body, bytes, content_kept, delete_after)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9))"#,
+             (id, organization_id, endpoint, received_by, content_type, body, bytes, content_kept, delete_after, person_pinned)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10)"#,
         id,
         organization_id,
         arrival.endpoint.as_str(),
@@ -155,6 +158,7 @@ pub async fn store(
         i64::try_from(arrival.bytes).unwrap_or(i64::MAX),
         arrival.content_kept,
         i32::try_from(RETENTION_DAYS).unwrap_or(i32::MAX),
+        arrival.person_pinned,
     )
     .execute(db)
     .await?;
@@ -409,7 +413,7 @@ pub async fn reread(state: &AppState, organization_id: Uuid) -> Result<Reread, A
     .fetch_one(&state.db)
     .await?;
     let records = sqlx::query!(
-        "SELECT id, endpoint, content_type, body, received_by FROM received_records
+        "SELECT id, endpoint, content_type, body, received_by, person_pinned FROM received_records
          WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
         organization_id,
     )
@@ -429,22 +433,15 @@ pub async fn reread(state: &AppState, organization_id: Uuid) -> Result<Reread, A
         };
         // A record the reader cannot decode stays stored as it is.
         let Ok(extracted) = read else { continue };
-        let Some(fallback) = record
-            .received_by
-            .as_deref()
-            .and_then(|email| tokencontroller_core::TagValue::new(email).ok())
-        else {
-            continue;
-        };
         let outcome = store::store_received_telemetry(
             state,
             organization_id,
-            &fallback,
             Telemetry {
                 messages: extracted.messages,
                 activities: extracted.activities,
                 received: Some(record.id),
                 reread: true,
+                pinned: record.received_by.filter(|_| record.person_pinned),
             },
         )
         .await?;

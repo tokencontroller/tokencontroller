@@ -167,7 +167,7 @@ export function parseBills(text: string): Read {
 
 export type Cloud = "bedrock" | "vertex" | "foundry";
 
-const clouds: Record<Cloud, { provider: string; service: string; export: string; date: string[]; cost: string[]; currency: string[]; kind: string[]; skip: string[] }> = {
+const clouds: Record<Cloud, { provider: string; service: string; export: string; date: string[]; cost: string[]; currency: string[]; kind: string[]; skip: string[]; described: string[] }> = {
   bedrock: {
     provider: "aws_bedrock",
     service: "Amazon Bedrock",
@@ -177,16 +177,18 @@ const clouds: Record<Cloud, { provider: string; service: string; export: string;
     currency: ["line_item_currency_code"],
     kind: ["line_item_line_item_type"],
     skip: ["tax", "fee", "rifee", "savingsplanrecurringfee", "savingsplanupfrontfee"],
+    described: ["line_item_usage_type", "line_item_line_item_description", "product_product_name"],
   },
   vertex: {
     provider: "gcp_vertex",
-    service: "Vertex AI",
+    service: "Agent Platform (Vertex AI)",
     export: "a Google Cloud billing export",
     date: ["usage_start_date", "usage_start_time", "usage_date"],
     cost: ["unrounded_cost", "cost"],
     currency: ["currency"],
     kind: ["cost_type"],
     skip: ["tax", "total", "roundingerror"],
+    described: ["sku_description", "service_description"],
   },
   foundry: {
     provider: "azure_foundry",
@@ -197,6 +199,7 @@ const clouds: Record<Cloud, { provider: string; service: string; export: string;
     currency: ["billing_currency", "billing_currency_code", "currency"],
     kind: ["charge_type", "charge_category"],
     skip: ["tax", "purchase", "roundingadjustment"],
+    described: ["meter_name", "x_sku_meter_name", "product_name"],
   },
 };
 
@@ -227,8 +230,12 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
   const costAt = find(spec.cost);
   const currencyAt = find(spec.currency);
   const kindAt = find(spec.kind);
+  const describedAt = spec.described.map((n) => header.indexOf(n)).filter((i) => i >= 0);
 
   let total = 0;
+  // Provisioned throughput: a fixed fee for capacity, named in the usage
+  // type, SKU or meter (integrations/bills/csv/cloud.rs).
+  let provisioned = 0;
   let lines = 0;
   let currency: string | null = null;
   for (const [index, row] of rows.slice(headerIndex + 1).entries()) {
@@ -246,10 +253,13 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
     if (currency && code !== currency) return problem(`This row is in ${code}; the rows before it are in ${currency}. A bill is in one currency.`, number, spec.currency[0] ?? null);
     currency = code;
     total += parseDec(cost);
+    if (describedAt.some((i) => (row[i] ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").includes("provisioned"))) provisioned += parseDec(cost);
     lines += 1;
   }
   if (!currency) return problem(`No row of this export is ${spec.service} cost in ${month}. Check that the export covers ${month} and includes ${spec.service}.`);
-  return { bills: [{ provider: spec.provider, from: range.from, to: range.to, amount: Math.max(0, total), currency, exchange_rate: null, lines, contract: null, contract_kind: null, fee: null, extra_usage: null }], problem: null };
+  const amount = Math.max(0, total);
+  const fee = provisioned > 0 ? Math.min(provisioned, amount) : null;
+  return { bills: [{ provider: spec.provider, from: range.from, to: range.to, amount, currency, exchange_rate: null, lines, contract: null, contract_kind: null, fee, extra_usage: fee === null ? null : amount - fee }], problem: null };
 }
 
 /** Reads a file the way the two CSV bill endpoints do, from their query. */

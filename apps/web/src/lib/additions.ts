@@ -47,7 +47,7 @@ export interface RouteKit {
 export interface PageParts {
   /** Settings, for org managers: a line about the organization's plan. */
   SettingsPlan?: ComponentType;
-  /** Grants and roles, under the page header. */
+  /** People, under the page header. */
   PeopleNote?: ComponentType;
   /** Overview, at the end of the page. */
   OverviewNote?: ComponentType;

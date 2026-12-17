@@ -1,0 +1,5 @@
+id,recorded_at,provider,from,to,amount,contract,contract_kind,fee,extra_usage
+b1,2026-04-02T00:00:00Z,anthropic,2026-03-01,2026-03-31,400,anthropic-api,metered,,
+b2,2026-04-02T00:00:00Z,anthropic,2026-03-01,2026-03-31,150,claude-team,flat,150,0
+b3,2026-04-02T00:00:00Z,openai,2026-03-01,2026-03-31,120,chatgpt-business,flat,120,0
+b4,2026-05-02T00:00:00Z,anthropic,2026-04-01,2026-04-30,150,claude-team,flat,,

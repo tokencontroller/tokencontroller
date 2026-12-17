@@ -10,14 +10,14 @@ use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
 use tokencontroller_core::state::State as Fold;
 use tokencontroller_core::{
-    Activity, Event, EventId, Label, Message, MessageId, ModelRef, Record, SessionFacts, SessionId,
-    Split, SplitPart, SplitTarget, TagValue, Tags,
+    Activity, CostLabel, Event, EventId, Label, Message, MessageId, ModelRef, Record, SessionFacts,
+    SessionId, Split, SplitPart, SplitTarget, TagValue, Tags,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::entry::CheckedTokenEntry;
-use super::model::{TelemetryActivity, TelemetryMessage};
+use super::model::{PersonId, TelemetryActivity, TelemetryMessage};
 use super::quota;
 use crate::AppState;
 use crate::error::ApiError;
@@ -32,8 +32,13 @@ pub struct StoredEntry {
     pub session_id: String,
     /// How many messages the entry stands for.
     pub messages: usize,
-    /// `C(e)` summed over the entry's messages, as of now, in US dollars.
-    pub cost: String,
+    /// `C(e)` summed over the entry's messages, as of now, in US dollars,
+    /// with every digit it has (at least two decimals), such as `0.0051`:
+    /// answers added up give the session's cost, not a sum of rounded
+    /// cents. `null` when none of them is priced yet: not priced is never
+    /// zero.
+    #[schema(example = "0.0051")]
+    pub cost: Option<String>,
     pub currency: &'static str,
     /// The label of the entry's largest part: `direct`, `project_overhead`
     /// or `organization_overhead`.
@@ -41,16 +46,25 @@ pub struct StoredEntry {
     /// Tags the entry named that are no value on record, as `name: key`.
     /// They count as sent; add the values to see them in autocomplete.
     pub unknown_tags: Vec<String>,
+    /// How many of the session's messages are not priced yet: the price
+    /// table has no row for their model, or for their service tier. They
+    /// add nothing to `cost` and show on their own line in reports.
+    pub not_priced_yet: usize,
+    /// Token kinds of the session with tokens and no price row, such as
+    /// `cache_write_12h`. They add nothing to `cost`; the rest is priced.
+    pub unpriced_kinds: Vec<String>,
 }
 
 /// The id a session record without a session id is counted under: the
-/// entry's local id, or a fresh one.
+/// entry's local id, the provider's response id, or a fresh one. The
+/// first two make sending the same entry again count it once.
 fn session_id(checked: &CheckedTokenEntry) -> Result<SessionId, ApiError> {
     let text = checked
         .entry
         .session_id
         .clone()
         .or_else(|| checked.entry.local_id.clone())
+        .or_else(|| checked.entry.response_id.clone())
         .unwrap_or_else(|| format!("entry-{}", Uuid::new_v4().simple()));
     SessionId::new(&text).map_err(|error| ApiError::BadRequest(error.to_string()))
 }
@@ -214,22 +228,24 @@ fn split_events(
                 tags: json::tags(&split.tags)?,
             });
         }
-        splits.push(Split {
-            target: SplitTarget::Session(session.clone()),
-            parts,
-        });
+        if checked.fractions_per_message {
+            for message in &checked.messages {
+                splits.push(Split {
+                    target: message_target(session, &message.message_id)?,
+                    parts: parts.clone(),
+                });
+            }
+        } else {
+            splits.push(Split {
+                target: SplitTarget::Session(session.clone()),
+                parts,
+            });
+        }
     } else {
         for split in &checked.splits {
             let tags = json::tags(&split.tags)?;
             for id in &split.message_ids {
-                splits.push(Split::whole(
-                    SplitTarget::Message {
-                        session_id: session.clone(),
-                        message_id: MessageId::new(id)
-                            .map_err(|error| ApiError::BadRequest(error.to_string()))?,
-                    },
-                    tags.clone(),
-                ));
+                splits.push(Split::whole(message_target(session, id)?, tags.clone()));
             }
         }
     }
@@ -238,6 +254,24 @@ fn split_events(
         events.push(crate::splits::event_for(log, split, person, at)?);
     }
     Ok(events)
+}
+
+fn message_target(session: &SessionId, message_id: &str) -> Result<SplitTarget, ApiError> {
+    Ok(SplitTarget::Message {
+        session_id: session.clone(),
+        message_id: MessageId::new(message_id)
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?,
+    })
+}
+
+/// A label as the token entries answer and the docs spell it, the same
+/// words as the label's JSON everywhere else.
+const fn wire_label(label: Label) -> &'static str {
+    match label {
+        Label::Direct => "direct",
+        Label::ProjectOverhead => "project_overhead",
+        Label::OrganizationOverhead => "organization_overhead",
+    }
 }
 
 /// The answer for a session as the fold sees it.
@@ -259,12 +293,29 @@ fn answer(fold: &Fold, session: &SessionId, messages: usize, tags: &Tags) -> Sto
         .iter()
         .max_by_key(|(_, amount)| amount.nanos())
         .map_or_else(|| Label::of(tags), |(label, _)| *label);
+    let mut priced = false;
+    let mut not_priced_yet = 0_usize;
+    let mut unpriced_kinds = BTreeSet::new();
+    for line in fold
+        .message_costs()
+        .iter()
+        .filter(|line| line.session_id == *session)
+    {
+        match line.cost.label {
+            CostLabel::Priced => priced = true,
+            CostLabel::NotPricedYet => not_priced_yet = not_priced_yet.saturating_add(1),
+            CostLabel::CountError => {}
+        }
+        unpriced_kinds.extend(line.cost.unpriced_kinds.iter().map(ToString::to_string));
+    }
     StoredEntry {
         session_id: session.to_string(),
         messages,
-        cost: json::money(cost),
+        cost: priced.then(|| json::money_full(cost)),
+        not_priced_yet,
+        unpriced_kinds: unpriced_kinds.into_iter().collect(),
         currency: "USD",
-        label: label.as_str(),
+        label: wire_label(label),
         unknown_tags: tags::unknown_values(fold, tags),
     }
 }
@@ -453,8 +504,11 @@ pub async fn store_received_entries(
         .collect())
 }
 
-/// The attributes of a telemetry message that are names on the
-/// organization's lists, as tags.
+/// The attributes of a telemetry message that are tag names of the
+/// organization, as tags: the sender's own assignment (ADR 0028). An
+/// attribute name such as `team` is never taken: a person's attributes
+/// come only from what the organization recorded for them, so nobody picks
+/// their own team by sending one. It stays a signal.
 async fn telemetry_tags(
     db: &sqlx::PgPool,
     organization_id: Uuid,
@@ -462,7 +516,7 @@ async fn telemetry_tags(
 ) -> Result<Tags, ApiError> {
     let mut tags = Tags::new();
     for (name, value) in &message.attributes {
-        if tags::kind_of(db, organization_id, name).await?.is_some()
+        if tags::kind_of(db, organization_id, name).await? == Some(tags::Kind::Tag)
             && let (Ok(name), Ok(value)) = (
                 tokencontroller_core::TagName::new(name),
                 TagValue::new(value),
@@ -478,13 +532,16 @@ async fn telemetry_tags(
 /// on the record as a resource signal.
 fn telemetry_record(
     message: &TelemetryMessage,
-    person: TagValue,
+    person: &Person,
     tags: Tags,
     received: Option<&str>,
 ) -> Result<Message, ApiError> {
     let mut signals = tokencontroller_core::Signals {
-        repository: message.repository.clone(),
-        resource: message.attributes.clone(),
+        // One spelling, owner/name, whatever the sender wrote.
+        repository: message.repository.as_deref().map(|raw| {
+            tokencontroller_core::repository::name(raw).unwrap_or_else(|| raw.to_owned())
+        }),
+        resource: person.with_ids(&message.attributes, &message.person_ids),
         ..Default::default()
     };
     without_content_text(&mut signals);
@@ -493,7 +550,7 @@ fn telemetry_record(
             .map_err(|error| ApiError::BadRequest(error.to_string()))?,
         message_id: MessageId::new(&message.message_id)
             .map_err(|error| ApiError::BadRequest(error.to_string()))?,
-        person,
+        person: person.value.clone(),
         model: message.provider.as_deref().map_or_else(
             || ModelRef::unreported(&message.model),
             |provider| ModelRef::new(provider, &message.model),
@@ -515,11 +572,11 @@ fn telemetry_record(
 /// received record read again, adds it once.
 fn telemetry_activity(
     activity: &TelemetryActivity,
-    person: TagValue,
+    person: &Person,
     received: Option<&str>,
 ) -> Result<(String, Activity), ApiError> {
     let mut signals = tokencontroller_core::Signals {
-        resource: activity.attributes.clone(),
+        resource: person.with_ids(&activity.attributes, &activity.person_ids),
         ..Default::default()
     };
     without_content_text(&mut signals);
@@ -535,7 +592,7 @@ fn telemetry_activity(
         activity.kind.clone(),
         activity.session_id.clone().unwrap_or_default(),
         activity.occurred_at.unix_timestamp_nanos().to_string(),
-        person.to_string(),
+        person.value.to_string(),
         serde_json::to_string(&activity.attributes).unwrap_or_default(),
     ] {
         hasher.update(part.as_bytes());
@@ -548,13 +605,105 @@ fn telemetry_activity(
         Activity {
             kind: activity.kind.clone(),
             session_id,
-            person,
+            person: person.value.clone(),
             at: activity.occurred_at,
             agent_harness: activity.harness.name().to_owned(),
             signals,
             received: received.map(str::to_owned),
         },
     ))
+}
+
+/// The person of a telemetry message whose agent names no member: not the
+/// organization token's creator, who did not make the call. Reports show
+/// it as its own person, so cost per person stays honest. It is no email,
+/// so no member can have it.
+pub const NO_PERSON: &str = "no person";
+
+/// The name of the signal that says how a telemetry message found its
+/// person: [`BY_TOKEN`], or the attribute whose id named the member, such
+/// as `user.email`. An id the agent sent is a claim nobody checked; a
+/// token for one person is not (docs: Collect > Telemetry push).
+pub const PERSON_BY: &str = "person_by";
+
+/// [`PERSON_BY`] for a message sent with an organization token for one
+/// person.
+pub const BY_TOKEN: &str = "token";
+
+/// The member a record's agent names: the first of its person ids, in the
+/// order of `otlp::PERSON_ATTRIBUTES`, that is a member's email or one of
+/// their other ids, ignoring case. Returns the member's email.
+#[must_use]
+pub fn person_named<'p>(people: &'p BTreeMap<String, String>, ids: &[PersonId]) -> Option<&'p str> {
+    person_and_attribute(people, ids).map(|(email, _)| email)
+}
+
+/// [`person_named`], with the attribute that named them.
+#[must_use]
+pub fn person_and_attribute<'p, 'i>(
+    people: &'p BTreeMap<String, String>,
+    ids: &'i [PersonId],
+) -> Option<(&'p str, &'i str)> {
+    ids.iter().find_map(|id| {
+        people
+            .get(&id.value.to_lowercase())
+            .map(|email| (email.as_str(), id.attribute.as_str()))
+    })
+}
+
+/// Who a telemetry record belongs to, and how they were found.
+struct Person {
+    value: TagValue,
+    /// [`BY_TOKEN`] or the attribute that named the member; `None` for
+    /// [`NO_PERSON`].
+    by: Option<String>,
+}
+
+impl Person {
+    /// The member the token is for, when it is for one; otherwise the
+    /// member the agent names, else [`NO_PERSON`].
+    fn of(
+        people: &BTreeMap<String, String>,
+        ids: &[PersonId],
+        pinned: Option<&str>,
+    ) -> Result<Self, ApiError> {
+        if let Some(email) = pinned {
+            return Ok(Self {
+                value: events::person(email)?,
+                by: Some(BY_TOKEN.to_owned()),
+            });
+        }
+        Ok(match person_and_attribute(people, ids) {
+            Some((email, attribute)) => Self {
+                value: events::person(email)?,
+                by: Some(attribute.to_owned()),
+            },
+            None => Self {
+                value: events::person(NO_PERSON)?,
+                by: None,
+            },
+        })
+    }
+
+    /// The record's signals: its attributes, the ids its agent sent, so an
+    /// org manager can see whom to add an id to or whom an agent claimed,
+    /// and how the person was found.
+    fn with_ids(
+        &self,
+        attributes: &BTreeMap<String, String>,
+        ids: &[PersonId],
+    ) -> BTreeMap<String, String> {
+        let mut signals = attributes.clone();
+        for id in ids {
+            signals
+                .entry(id.attribute.clone())
+                .or_insert_with(|| id.value.clone());
+        }
+        if let Some(by) = &self.by {
+            signals.insert(PERSON_BY.to_owned(), by.clone());
+        }
+        signals
+    }
 }
 
 /// What a telemetry batch did.
@@ -576,12 +725,16 @@ pub struct Telemetry {
     /// Read again from a stored record by a newer reader: what it adds does
     /// not count against the daily limit.
     pub reread: bool,
+    /// The email of the member the organization token was made for. Every
+    /// record is theirs, whatever ids the agent sends.
+    pub pinned: Option<String>,
 }
 
 /// Stores the model calls of a telemetry batch as message events. A call
 /// already on record, under the same session and message id, is counted
-/// once and left as it is. The person is the member the harness names by
-/// email, else the organization token's creator.
+/// once and left as it is. The person is the member the harness names (see
+/// [`person_named`]), else [`NO_PERSON`]: never the organization token's
+/// creator, who did not make the call.
 ///
 /// # Errors
 ///
@@ -591,13 +744,11 @@ pub struct Telemetry {
 pub async fn store_telemetry(
     state: &AppState,
     organization_id: Uuid,
-    fallback: &TagValue,
     messages: Vec<TelemetryMessage>,
 ) -> Result<TelemetryOutcome, ApiError> {
     store_received_telemetry(
         state,
         organization_id,
-        fallback,
         Telemetry {
             messages,
             ..Telemetry::default()
@@ -616,7 +767,6 @@ pub async fn store_telemetry(
 pub async fn store_received_telemetry(
     state: &AppState,
     organization_id: Uuid,
-    fallback: &TagValue,
     telemetry: Telemetry,
 ) -> Result<TelemetryOutcome, ApiError> {
     let Telemetry {
@@ -624,29 +774,17 @@ pub async fn store_received_telemetry(
         activities,
         received,
         reread,
+        pinned,
     } = telemetry;
+    let pinned = pinned.as_deref();
     let received = received.as_deref();
     let limit = quota::limit_unless(state, organization_id, reread).await?;
     quota::check(state, organization_id, limit.as_ref(), 0).await?;
     let log = Log::load(state, organization_id).await?;
-    let members: BTreeSet<String> = sqlx::query_scalar!(
-        "SELECT email FROM people WHERE organization_id = $1",
-        organization_id
-    )
-    .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .collect();
+    let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
     let now = OffsetDateTime::now_utc();
     let mut outcome = TelemetryOutcome::default();
     let mut new_events = Vec::new();
-    let person_of = |email: Option<&str>| match email
-        .map(str::to_lowercase)
-        .filter(|email| members.contains(email))
-    {
-        Some(email) => events::person(&email),
-        None => Ok(fallback.clone()),
-    };
     let mut rows = Vec::new();
     let mut known_by_session: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let empty = BTreeMap::new();
@@ -664,9 +802,9 @@ pub async fn store_received_telemetry(
             outcome.known_messages = outcome.known_messages.saturating_add(1);
             continue;
         }
-        let person = person_of(message.person_email.as_deref())?;
+        let person = Person::of(&people, &message.person_ids, pinned)?;
         let tags = telemetry_tags(&state.db, organization_id, &message).await?;
-        let record = telemetry_record(&message, person, tags, received)?;
+        let record = telemetry_record(&message, &person, tags, received)?;
         let event = Event::new(
             &events::new_id(prefix::MESSAGE),
             now.saturating_add(time::Duration::microseconds(
@@ -685,8 +823,8 @@ pub async fn store_received_telemetry(
     }
     let mut activity_ids = BTreeSet::new();
     for activity in &activities {
-        let person = person_of(activity.person_email.as_deref())?;
-        let (id, record) = telemetry_activity(activity, person, received)?;
+        let person = Person::of(&people, &activity.person_ids, pinned)?;
+        let (id, record) = telemetry_activity(activity, &person, received)?;
         if log.find(&id).is_some() || !activity_ids.insert(id.clone()) {
             continue;
         }
@@ -735,7 +873,7 @@ async fn append_telemetry(
 }
 
 /// Remembers which event holds each model call, by session and message id.
-async fn remember_message_events(
+pub(crate) async fn remember_message_events(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     organization_id: Uuid,
     rows: &[(String, String, EventId)],
@@ -814,7 +952,7 @@ mod tests {
         ];
         let fold = Fold::fold(&events, datetime!(2026-04-01 00:00 UTC), Currency::USD).unwrap();
         let answer = answer(&fold, &session, 1, &Tags::parse(["feature=KD-1"]).unwrap());
-        assert_eq!(answer.cost, "3.00");
+        assert_eq!(answer.cost.as_deref(), Some("3.00"));
         assert_eq!(answer.label, "direct");
         assert_eq!(answer.unknown_tags, vec!["feature: KD-1"]);
     }

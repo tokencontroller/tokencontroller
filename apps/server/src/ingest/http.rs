@@ -14,12 +14,13 @@ use utoipa::ToSchema;
 
 use super::csv_import::{self, RowProblem};
 use super::entry::NewTokenEntry;
+use super::entry_body;
 use super::otlp::{self, DecodeError, Encoding, Signal};
 use super::received::{self, Arrival, Endpoint};
 use super::store::{self, StoredEntry, Telemetry, TelemetryOutcome};
 use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
-use crate::sign_in::{Caller, CredentialKind, Member};
+use crate::sign_in::{Caller, Credential, CredentialKind, Member};
 
 /// The most token entries one call may send.
 pub const MAX_ENTRIES_PER_CALL: usize = 1_000;
@@ -46,11 +47,14 @@ pub enum StoredEntries {
 
 /// Report token entries: one message or session record, or a list. The
 /// person of every message is the token's creator, or you when signed in.
-/// What arrived is stored first as a received record, without content text
-/// unless the organization keeps it. Each entry becomes message events; a message sent again with the same
-/// session id and message id is the same record, and an entry with a
-/// `local_id` seen before adds nothing. The answer carries each entry's
-/// cost, label and the tags that are no value on record.
+/// Send the counts by kind as `tokens`, or paste the `usage` object of an
+/// Anthropic or `OpenAI` response as it came, with `usage_format` and the
+/// provider's `response_id`. What arrived is stored first as a received
+/// record, without content text unless the organization keeps it. Each
+/// entry becomes message events; a message sent again with the same session
+/// id and message id, or the same `response_id`, is the same record, and an
+/// entry with a `local_id` seen before adds nothing. The answer carries each
+/// entry's cost, label and the tags that are no value on record.
 #[utoipa::path(
     post,
     path = "/token-entries",
@@ -58,27 +62,32 @@ pub enum StoredEntries {
     request_body = TokenEntries,
     responses(
         (status = CREATED, body = StoredEntries),
-        (status = BAD_REQUEST, description = "A token entry breaks the schema; no message was made, the received record is kept", body = ErrorBody),
+        (status = BAD_REQUEST, description = "The body is not JSON, or a token entry breaks the schema; the message names the field. No message was made; a body that is JSON is kept as a received record", body = ErrorBody),
+        (status = UNSUPPORTED_MEDIA_TYPE, description = "The request has no Content-Type: application/json header", body = ErrorBody),
         (status = TOO_MANY_REQUESTS, description = "The organization reached its daily limit of messages or received bytes; no message was made", body = ErrorBody),
     ),
 )]
 pub(super) async fn create_token_entries(
     State(state): State<AppState>,
     caller: Caller,
-    Json(body): Json<serde_json::Value>,
-) -> Result<(StatusCode, Json<StoredEntries>), ApiError> {
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
     caller.require_credential(&[CredentialKind::Service, CredentialKind::Session])?;
     if caller.credential.kind() == CredentialKind::Session && caller.person_removed {
         return Err(ApiError::Unauthorized);
     }
+    if !is_json(headers.get(CONTENT_TYPE)) {
+        return Ok(unsupported_media_type(
+            "send the token entries as JSON with the header Content-Type: application/json",
+        ));
+    }
+    let body: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|error| ApiError::BadRequest(format!("the body is not valid JSON: {error}")))?;
     let person = caller.person()?;
     let received = receive_entries(&state, caller.organization_id, &person, body).await?;
-    let body: TokenEntries = serde_json::from_value(received.stripped)
-        .map_err(|error| ApiError::BadRequest(format!("the token entries do not read: {error}")))?;
-    let (one, entries) = match body {
-        TokenEntries::One(entry) => (true, vec![*entry]),
-        TokenEntries::Many(entries) => (false, entries),
-    };
+    let (one, entries) =
+        entry_body::read(received.stripped).map_err(|error| ApiError::BadRequest(error.0))?;
     if entries.len() > MAX_ENTRIES_PER_CALL {
         return Err(ApiError::BadRequest(format!(
             "send at most {MAX_ENTRIES_PER_CALL} token entries per call"
@@ -109,7 +118,29 @@ pub(super) async fn create_token_entries(
             StoredEntries::Many(bodies)
         }
     };
-    Ok((StatusCode::CREATED, Json(answer)))
+    Ok((StatusCode::CREATED, Json(answer)).into_response())
+}
+
+/// Whether a `Content-Type` header names JSON, such as `application/json`
+/// or `application/json; charset=utf-8`.
+fn is_json(header: Option<&axum::http::HeaderValue>) -> bool {
+    header
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|media| media.trim().to_ascii_lowercase())
+        .is_some_and(|media| media == "application/json" || media.ends_with("+json"))
+}
+
+/// A `415` with the error shape every other error has.
+fn unsupported_media_type(message: &str) -> Response {
+    (
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        Json(ErrorBody {
+            error: "unsupported_media_type",
+            message: message.to_owned(),
+        }),
+    )
+        .into_response()
 }
 
 /// A received record of token entries, stored, and the entries without
@@ -170,6 +201,7 @@ async fn receive_entries(
             body: &stored,
             bytes: raw.len(),
             content_kept: keep,
+            person_pinned: false,
         },
     )
     .await?;
@@ -281,6 +313,7 @@ pub(super) async fn import_csv(
             body: stripped.as_ref().map_or(&body[..], String::as_bytes),
             bytes: body.len(),
             content_kept: keep,
+            person_pinned: false,
         },
     )
     .await?;
@@ -341,6 +374,20 @@ fn read_export(
     }
 }
 
+/// Whether the caller's organization token was made for one person, whose
+/// every message it then is.
+async fn pins_person(state: &AppState, caller: &Caller) -> Result<bool, ApiError> {
+    let Credential::Organization { token_id } = caller.credential else {
+        return Ok(false);
+    };
+    Ok(
+        sqlx::query_scalar!("SELECT pins_person FROM api_tokens WHERE id = $1", token_id)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
 /// One OTLP export: checks the organization token, hands the batch to the
 /// extension, drops prompt text and stores each model call.
 async fn receive(
@@ -384,6 +431,7 @@ async fn receive(
         None => (encoding.content_type(), raw.as_slice()),
     };
     let person = caller.person()?;
+    let pinned = pins_person(state, caller).await?;
     let id = received::store(
         &state.db,
         caller.organization_id,
@@ -398,6 +446,7 @@ async fn receive(
             body,
             bytes: raw.len(),
             content_kept: keep,
+            person_pinned: pinned,
         },
     )
     .await?;
@@ -407,12 +456,12 @@ async fn receive(
         store::store_received_telemetry(
             state,
             caller.organization_id,
-            &person,
             Telemetry {
                 messages: extracted.messages,
                 activities: extracted.activities,
                 received: Some(id),
                 reread: false,
+                pinned: pinned.then(|| person.to_string()),
             },
         )
         .await?

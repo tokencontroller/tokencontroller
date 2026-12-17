@@ -71,6 +71,14 @@ impl TokenKind {
         &self.0
     }
 
+    /// Whether tokens of this kind are part of a call's prompt: input, cache
+    /// reads and cache writes of every duration. A provider that prices
+    /// long prompts higher counts these against its threshold.
+    #[must_use]
+    pub fn is_prompt(&self) -> bool {
+        *self == Self::INPUT || *self == Self::CACHE_READ || self.0.starts_with("cache_write")
+    }
+
     /// The kind priced the same way when this kind has no price row of its
     /// own: a cache write of unknown duration is priced as 5 minutes, and a
     /// 5-minute write takes the price of a plain cache write.
@@ -216,6 +224,16 @@ impl TokenCounts {
         compared
     }
 
+    /// The tokens of the call's prompt: every kind that
+    /// [is part of it](TokenKind::is_prompt), cache writes counted once.
+    /// Clamped at the largest count rather than wrapping.
+    #[must_use]
+    pub fn prompt(&self) -> u64 {
+        self.summed()
+            .filter(|(kind, _)| kind.is_prompt())
+            .fold(0_u64, |sum, (_, count)| sum.saturating_add(count))
+    }
+
     /// Adds two counts kind by kind, or `None` if a count would overflow.
     #[must_use]
     pub fn checked_add(&self, other: &Self) -> Option<Self> {
@@ -326,6 +344,33 @@ mod tests {
         assert!(TokenCounts::new().is_zero());
         assert!(!counts().is_zero());
         assert!(!TokenCounts::new().with(TokenKind::CACHE_READ, 1).is_zero());
+    }
+
+    #[test]
+    fn the_prompt_is_input_cache_reads_and_cache_writes_counted_once() {
+        for kind in [
+            "input",
+            "cache_read",
+            "cache_write",
+            "cache_write_1h",
+            "cache_write_12h",
+        ] {
+            assert!(TokenKind::new(kind).unwrap().is_prompt(), "{kind}");
+        }
+        for kind in ["output", "reasoning", "web_search", "cached_input"] {
+            assert!(!TokenKind::new(kind).unwrap().is_prompt(), "{kind}");
+        }
+        assert_eq!(TokenCounts::new().prompt(), 0);
+        assert_eq!(TokenCounts::common(1, 20, 300, 4000).prompt(), 4301);
+        let finer = TokenCounts::common(1, 20, 300, 4000)
+            .with(TokenKind::CACHE_WRITE_5M, 100)
+            .with(TokenKind::CACHE_WRITE_1H, 200)
+            .with(TokenKind::WEB_SEARCH, 2);
+        assert_eq!(finer.prompt(), 4301);
+        let huge = TokenCounts::new()
+            .with(TokenKind::INPUT, u64::MAX)
+            .with(TokenKind::CACHE_READ, 1);
+        assert_eq!(huge.prompt(), u64::MAX);
     }
 
     #[test]

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.other_id, p.email\n           FROM person_other_ids o\n           JOIN people p ON p.organization_id = o.organization_id AND p.id = o.person_id\n           WHERE o.organization_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "other_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "person_other_ids",
+            "name": "other_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1d559b91c3c0336acefd0884dbb7c4abc3c312c198344c8dd1acf8d4b18d933b"
+}

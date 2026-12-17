@@ -37,7 +37,15 @@ use time::macros::datetime;
 use tokencontroller_core::{Currency, Money};
 
 use super::*;
-use crate::ingest::model::{TelemetryHarness, TelemetryMessage, TokenCounts};
+use crate::ingest::model::{PersonId, TelemetryHarness, TelemetryMessage, TokenCounts};
+
+/// Person ids as an agent sends them, in the order they are looked up.
+fn ids(pairs: &[(&str, &str)]) -> Vec<PersonId> {
+    pairs
+        .iter()
+        .map(|(attribute, value)| PersonId::new(attribute, value))
+        .collect()
+}
 
 const CLAUDE_CODE_LOGS: &str = include_str!("../../../tests/fixtures/otlp/claude_code_logs.json");
 const CODEX_CLI_LOGS: &str = include_str!("../../../tests/fixtures/otlp/codex_cli_logs.json");
@@ -476,9 +484,16 @@ fn claude_code_sonnet_call() -> TelemetryMessage {
         occurred_at: datetime!(2026-10-05 09:14:03.512 UTC),
         tokens: TokenCounts::common(1204, 1873, 3170, 48211),
         reported_cost: Some(usd(42_391_500)),
-        person_email: Some("ana.silva@acme.example".to_owned()),
-        person_account_id: Some("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d".to_owned()),
-        repository: Some("github.com/acme/storefront".to_owned()),
+        person_ids: ids(&[
+            ("user.email", "Ana.Silva@Acme.example"),
+            ("user.account_uuid", "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"),
+            ("user.account_id", "user_01BWBeN28kQ7fYxR4tLmZ9pS"),
+            (
+                "user.id",
+                "4b8f0a7c2e1d93f65a0c7e2b9d41f8a3c6e05b17d29f84a6c3e1b0d7f5a29c84",
+            ),
+        ]),
+        repository: Some("acme/storefront".to_owned()),
         attributes: tags(&[
             ("client_request_id", "7c9e6679-7425-40de-944b-e07fc1f90ae7"),
             ("department", "engineering"),
@@ -495,11 +510,6 @@ fn claude_code_sonnet_call() -> TelemetryMessage {
             ("speed", "normal"),
             ("team", "web"),
             ("terminal.type", "vscode"),
-            ("user.account_id", "user_01BWBeN28kQ7fYxR4tLmZ9pS"),
-            (
-                "user.id",
-                "4b8f0a7c2e1d93f65a0c7e2b9d41f8a3c6e05b17d29f84a6c3e1b0d7f5a29c84",
-            ),
             ("vcs.owner.name", "acme"),
             ("vcs.provider.name", "github"),
             ("vcs.repository.name", "storefront"),
@@ -517,8 +527,14 @@ fn claude_code_haiku_call() -> TelemetryMessage {
         occurred_at: datetime!(2026-10-05 09:14:05.020 UTC),
         tokens: TokenCounts::common(312, 96, 0, 0),
         reported_cost: Some(usd(792_000)),
-        person_email: Some("ana.silva@acme.example".to_owned()),
-        person_account_id: Some("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d".to_owned()),
+        person_ids: ids(&[
+            ("user.email", "Ana.Silva@Acme.example"),
+            ("user.account_uuid", "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"),
+            (
+                "user.id",
+                "4b8f0a7c2e1d93f65a0c7e2b9d41f8a3c6e05b17d29f84a6c3e1b0d7f5a29c84",
+            ),
+        ]),
         repository: None,
         attributes: tags(&[
             ("department", "engineering"),
@@ -529,10 +545,6 @@ fn claude_code_haiku_call() -> TelemetryMessage {
             ("service.name", "claude-code"),
             ("service.version", "2.1.290"),
             ("team", "web"),
-            (
-                "user.id",
-                "4b8f0a7c2e1d93f65a0c7e2b9d41f8a3c6e05b17d29f84a6c3e1b0d7f5a29c84",
-            ),
         ]),
     }
 }
@@ -648,35 +660,42 @@ fn codex_cli_calls() -> [TelemetryMessage; 2] {
         ("slug", "gpt-5-codex"),
         ("terminal.type", "iTerm.app/3.6.2"),
         ("ttft_ms", "740"),
-        ("user.account_id", "8d2e4f6a-0b1c-4d3e-9f5a-7b9c1d3e5f7a"),
     ]);
-    let message =
-        |message_id: &str, occurred_at, tokens, attributes: &[(&str, &str)]| TelemetryMessage {
-            harness: TelemetryHarness::CodexCli,
-            provider: None,
-            session_id: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b".to_owned(),
-            message_id: message_id.to_owned(),
-            model: "gpt-5-codex".to_owned(),
-            occurred_at,
-            tokens,
-            reported_cost: None,
-            person_email: Some("dev.lee@acme.example".to_owned()),
-            person_account_id: None,
-            repository: Some("github.com/acme/payments-api".to_owned()),
-            attributes: tags(attributes),
-        };
+    let email = ("user.email", "Dev.Lee@Acme.example");
+    let message = |message_id: &str,
+                   occurred_at,
+                   tokens,
+                   attributes: &[(&str, &str)],
+                   person_ids: &[(&str, &str)]| TelemetryMessage {
+        harness: TelemetryHarness::CodexCli,
+        provider: None,
+        session_id: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b".to_owned(),
+        message_id: message_id.to_owned(),
+        model: "gpt-5-codex".to_owned(),
+        occurred_at,
+        tokens,
+        reported_cost: None,
+        person_ids: ids(person_ids),
+        repository: Some("acme/payments-api".to_owned()),
+        attributes: tags(attributes),
+    };
     [
         message(
             "otel:14e75c2e78e64804ccbaa3cabd9643e4",
             datetime!(2026-10-05 10:02:11.348 UTC),
             TokenCounts::common(3000, 950, 0, 15000),
             &first,
+            &[
+                email,
+                ("user.account_id", "8d2e4f6a-0b1c-4d3e-9f5a-7b9c1d3e5f7a"),
+            ],
         ),
         message(
             "otel:b495861eba362a45069666d4c9c7b607",
             datetime!(2026-10-05 10:02:19.901 UTC),
             TokenCounts::common(1290, 312, 0, 17920),
             &resource,
+            &[email],
         ),
     ]
 }
@@ -832,8 +851,7 @@ fn gemini_cli_api_responses_become_messages() {
         // The prompt includes the cached content; thoughts are output.
         tokens: TokenCounts::common(3000, 800, 0, 6000),
         reported_cost: None,
-        person_email: Some("kim.park@acme.example".to_owned()),
-        person_account_id: None,
+        person_ids: ids(&[("user.email", "Kim.Park@Acme.example")]),
         repository: None,
         attributes: tags(&[
             ("auth_type", "oauth-personal"),
@@ -914,8 +932,7 @@ fn copilot_cli_calls() -> [TelemetryMessage; 2] {
             occurred_at,
             tokens,
             reported_cost: None,
-            person_email: Some("sam.ortiz@acme.example".to_owned()),
-            person_account_id: None,
+            person_ids: ids(&[("user.email", "Sam.Ortiz@Acme.example")]),
             repository: None,
             attributes: tags(&attributes),
         }
@@ -1148,8 +1165,10 @@ fn cursor_api_requests_become_messages() {
         occurred_at: datetime!(2026-10-05 12:45:30.125 UTC),
         tokens: TokenCounts::common(2400, 610, 1800, 30_500),
         reported_cost: None,
-        person_email: Some("lena.fischer@acme.example".to_owned()),
-        person_account_id: Some("user_2Wm8Qd7Lk3".to_owned()),
+        person_ids: ids(&[
+            ("cursor.user.email", "Lena.Fischer@Acme.example"),
+            ("cursor.user.account_id", "user_2Wm8Qd7Lk3"),
+        ]),
         repository: None,
         attributes: tags(&[
             ("cursor.api.billable", "true"),
@@ -1172,8 +1191,7 @@ fn cursor_api_requests_become_messages() {
         occurred_at: datetime!(2026-10-05 12:45:30.125 UTC),
         tokens: TokenCounts::common(5000, 200, 0, 0),
         reported_cost: None,
-        person_email: None,
-        person_account_id: None,
+        person_ids: Vec::new(),
         repository: None,
         attributes: tags(&[
             ("cursor.source_event.id", "src_91ab"),
@@ -1705,8 +1723,8 @@ fn counters_of_an_agent_become_activities() {
     assert_eq!(commits.harness, TelemetryHarness::ClaudeCode);
     assert_eq!(commits.session_id.as_deref(), Some("s-1"));
     assert_eq!(
-        commits.person_email.as_deref(),
-        Some("mara@kestrel.example")
+        commits.person_ids,
+        ids(&[("user.email", "Mara@Kestrel.example")])
     );
     assert_eq!(
         commits.attributes.get("value").map(String::as_str),
@@ -2000,12 +2018,11 @@ fn a_web_search_counts_one_search_at_the_side_calls_model() {
     assert_eq!(searches.reported_cost, None);
     assert_eq!(searches.occurred_at, datetime!(2026-12-09 09:57:06.862 UTC));
     assert_eq!(
-        searches.person_email.as_deref(),
-        Some("ana.silva@acme.example")
-    );
-    assert_eq!(
-        searches.person_account_id.as_deref(),
-        Some("ca725561-36bb-4bd6")
+        searches.person_ids,
+        ids(&[
+            ("user.email", "Ana.Silva@acme.example"),
+            ("user.account_uuid", "ca725561-36bb-4bd6"),
+        ])
     );
     assert_eq!(
         searches.attributes.get("tool_use_id").map(String::as_str),

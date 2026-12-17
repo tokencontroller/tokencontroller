@@ -43,6 +43,9 @@ function byModel(rows: PriceRow[]): ModelRow[] {
   return [...out.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model) || a.valid_from.localeCompare(b.valid_from));
 }
 
+/** Rows shown at once; a search or a provider narrows the rest. */
+const SHOWN = 50;
+
 const priceOf = (g: ModelRow, kind: string) => g.rows.find((r) => r.kind === kind)?.price_per_million;
 
 // Docs: Price table. The only thing that turns token counts into cost. The
@@ -55,7 +58,11 @@ export function PriceTablePage(): ReactNode {
   const messages = useQuery({ queryKey: ["messages", "all"], queryFn: () => api.messages() });
   const personName = usePersonName();
   const [adding, setAdding] = useState(false);
+  // A name a cloud gives a model, such as a Bedrock inference profile ARN or
+  // an Azure deployment, priced as a model the table has.
+  const [naming, setNaming] = useState<{ provider: string; model: string } | null>(null);
   const [find, setFind] = useState("");
+  const [provider, setProvider] = useState("");
   const remove = useMutation({
     mutationFn: async (group: ModelRow) => {
       for (const row of group.rows) await api.reverse(row.id);
@@ -67,20 +74,33 @@ export function PriceTablePage(): ReactNode {
   });
   const missing = messages.data?.messages.filter((m) => m.cost_label !== "priced") ?? [];
   const allGroups = byModel(table.data?.rows ?? []);
-  // The built-in table holds thousands of models: without a search, show
-  // your own rows and the models your messages use.
+  // The built-in table holds thousands of models: your own rows and the
+  // models your messages use come first, then the rest, up to SHOWN rows.
   const used = new Set((messages.data?.messages ?? []).map((m) => m.model));
   const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const groups = words.length
-    ? allGroups.filter((g) => words.every((w) => `${g.provider}/${g.model}`.toLowerCase().includes(w)))
-    : allGroups.filter((g) => g.source !== "managed" || used.has(g.model));
+  const rank = (g: ModelRow) => (g.source !== "managed" ? 0 : used.has(g.model) ? 1 : 2);
+  const matching = allGroups
+    .filter((g) => (!provider || g.provider === provider) && words.every((w) => `${g.provider}/${g.model}`.toLowerCase().includes(w)))
+    .toSorted((a, b) => rank(a) - rank(b));
+  const groups = matching.slice(0, SHOWN);
   const allModels = new Set(allGroups.map((g) => `${g.provider}/${g.model}`)).size;
+  const tableProviders = [...new Set(allGroups.map((g) => g.provider))].sort();
   const present = new Set((table.data?.rows ?? []).map((r) => r.kind));
   const columnKinds = [...kinds.filter((k, i) => i < 4 || present.has(k)), ...[...present].filter((k) => !kinds.includes(k))];
   return (
     <>
-      <PageHeader title="Price table" lead="Per million tokens, US dollars." actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a row</Button>} />
+      <PageHeader
+        title="Price table"
+        lead="Per million tokens, US dollars."
+        actions={
+          <>
+            <Button onClick={() => setNaming({ provider: "aws_bedrock", model: "" })}>Price a name as a model</Button>
+            <Button variant="primary" onClick={() => setAdding(true)}>Add a row</Button>
+          </>
+        }
+      />
       <AddRowDialog open={adding} onOpenChange={setAdding} />
+      {naming ? <SameAsDialog key={`${naming.provider}/${naming.model}`} start={naming} onClose={() => setNaming(null)} /> : null}
       {missing.length ? (
         <Section title={`${String(missing.length)} messages without a cost`} flush hint="Count errors and models not priced yet have no cost, never zero. A bill's check shows them until the counts or the row arrive.">
           <DataTable
@@ -102,6 +122,17 @@ export function PriceTablePage(): ReactNode {
                 },
               },
               { key: "why", header: "", cell: (m) => <Badge tone="exception">{m.cost_label === "count_error" ? "count error" : "not priced yet"}</Badge> },
+              {
+                key: "act",
+                header: "",
+                align: "right",
+                cell: (m) =>
+                  m.cost_label === "not_priced_yet" && m.provider ? (
+                    <Button size="sm" onClick={() => setNaming({ provider: m.provider ?? "", model: m.model })}>
+                      Price as a model
+                    </Button>
+                  ) : null,
+              },
             ]}
           />
         </Section>
@@ -115,7 +146,17 @@ export function PriceTablePage(): ReactNode {
         title="Rows in force"
         flush
         hint="The built-in rows come from LiteLLM's price list, with our own rows on top. Your rows win over them."
-        actions={<Input type="search" aria-label="Search the price table" placeholder={`Find among ${String(allModels)} models`} value={find} onChange={(e) => setFind(e.target.value)} className="w-64" />}
+        actions={
+          <>
+            <Select aria-label="Provider" value={provider} onChange={(e) => setProvider(e.target.value)} className="w-44">
+              <option value="">Every provider</option>
+              {tableProviders.map((p) => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </Select>
+            <Input type="search" aria-label="Search the price table" placeholder={`Find among ${allModels.toLocaleString("en-US")} models`} value={find} onChange={(e) => setFind(e.target.value)} className="w-64 max-sm:w-full" />
+          </>
+        }
       >
         {table.error ? <ErrorBox error={table.error} /> : null}
         {!table.data ? (
@@ -126,6 +167,7 @@ export function PriceTablePage(): ReactNode {
             stack
             csvName="price-table.csv"
             rows={groups}
+            empty="No model matches. Add a row for it."
             rowKey={(g) => g.id}
             columns={[
               {
@@ -166,6 +208,11 @@ export function PriceTablePage(): ReactNode {
             ]}
           />
         )}
+        {matching.length > groups.length ? (
+          <p className="border-t border-line px-5 py-3 text-small text-muted">
+            {groups.length} of {matching.length.toLocaleString("en-US")} shown. Search or pick a provider to find a model.
+          </p>
+        ) : null}
         <FormError error={remove.error} />
       </Section>
     </>
@@ -230,6 +277,60 @@ function AddRowDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button variant="primary" type="submit" disabled={!model || !price || !kind.trim() || add.isPending}>
             Add the row
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+// Docs: Price table > Names a cloud gives a model. Rows of your own for the
+// name, with every price the chosen model has had.
+function SameAsDialog({ start, onClose }: { start: { provider: string; model: string }; onClose: () => void }) {
+  const [provider, setProvider] = useState(start.provider);
+  const [model, setModel] = useState(start.model);
+  const [sameAs, setSameAs] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.priceAsModel({ provider: provider.trim(), model: model.trim(), same_as: sameAs.trim() }),
+    onSuccess: async (rows) => {
+      await refreshAll();
+      notify("Name priced", `${model.trim()} as ${sameAs.trim()}, ${String(rows.length)} rows`);
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title="Price a name as a model"
+      description="For a name a cloud gives a model, such as a Bedrock inference profile ARN or an Azure deployment: your rows for the name take every price the model has had, kind by kind."
+      wide
+    >
+      <form
+        className="grid gap-3 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <Field label="Provider" className="sm:col-span-2">
+          <Input value={provider} onChange={(e) => setProvider(e.target.value)} />
+        </Field>
+        <Field label="Name the messages carry" className="sm:col-span-2">
+          <Input className="font-mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder="arn:aws:bedrock:eu-central-1:…:application-inference-profile/…" />
+        </Field>
+        <Field label="Priced as model" hint="A model of the same provider in the price table" className="sm:col-span-2">
+          <Input className="font-mono" value={sameAs} onChange={(e) => setSameAs(e.target.value)} placeholder="eu.anthropic.claude-sonnet-4-5-20250929-v1:0" />
+        </Field>
+        <div className="sm:col-span-2">
+          <FormError error={save.error} />
+        </div>
+        <div className="flex justify-end gap-2 sm:col-span-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={!provider.trim() || !model.trim() || !sameAs.trim() || save.isPending}>
+            Price the name
           </Button>
         </div>
       </form>
