@@ -10,6 +10,7 @@
 
 pub mod caller;
 pub mod links;
+pub mod person_tokens;
 pub mod secret;
 pub mod sign_up;
 pub mod tokens;
@@ -38,6 +39,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(tokens::revoke))
         .routes(routes!(tokens::hand_over))
+        .routes(routes!(person_tokens::create_for_people))
 }
 
 /// Adds the two ways to sign in to the OpenAPI document: the web app's

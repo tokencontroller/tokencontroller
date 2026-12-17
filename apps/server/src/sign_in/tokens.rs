@@ -43,7 +43,7 @@ impl TokenKind {
         }
     }
 
-    const fn prefix(self) -> &'static str {
+    pub(super) const fn prefix(self) -> &'static str {
         match self {
             Self::Service => secret::SERVICE,
             Self::Read => secret::READ,
