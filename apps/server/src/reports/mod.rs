@@ -86,6 +86,12 @@ pub struct CostRow {
     pub key: Option<String>,
     #[schema(example = "700.00")]
     pub amount: String,
+    /// The row's cost with every digit it has, such as `0.1024`: `amount`
+    /// is rounded to the cent and rows rounded on their own need not add
+    /// up to `total`, which sums the unrounded costs. Money, also in the
+    /// share view.
+    #[schema(example = "700.00")]
+    pub amount_exact: String,
     /// The row's share of the total, a decimal fraction.
     #[schema(example = "0.736842")]
     pub share: String,
@@ -124,6 +130,9 @@ pub struct CostReport {
     pub view: String,
     #[schema(example = "950.00")]
     pub total: String,
+    /// The total with every digit it has, the sum of the unrounded costs.
+    #[schema(example = "950.00")]
+    pub total_exact: String,
     pub rows: Vec<CostRow>,
     /// Messages in the filter and range with no counts; their cost is not
     /// in the total.
@@ -466,6 +475,15 @@ impl Setup {
         Ok(json::money(converted))
     }
 
+    /// An amount in the report's currency with every digit it has.
+    fn money_full(&self, amount: Money) -> Result<String, ApiError> {
+        let converted = self
+            .rate
+            .convert(amount)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        Ok(json::money_full(converted))
+    }
+
     /// The filter of one row: the report's filter plus the row's value.
     fn row_filter(&self, key: Option<&str>) -> Result<Filter, ApiError> {
         let mut tags = self.filter.0.clone();
@@ -682,6 +700,7 @@ pub async fn cost(
         rows.push(CostRow {
             key: key.clone(),
             amount: part(*amount)?,
+            amount_exact: setup.money_full(*amount)?,
             share: share_text(amount.nanos(), total.nanos()),
             messages: messages.len(),
             seat_fees: fees.row(&setup, key.as_ref())?,
@@ -697,6 +716,7 @@ pub async fn cost(
         missing_rate: setup.missing_rate.clone(),
         view: if setup.share { "share" } else { "money" }.to_owned(),
         total: setup.money(total)?,
+        total_exact: setup.money_full(total)?,
         rows,
         count_errors: cost.count_errors.len(),
         not_priced_models: cost

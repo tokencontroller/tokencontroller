@@ -282,6 +282,28 @@ pub async fn check_room_for_one_more(
     Ok(())
 }
 
+/// Whether an organization collects its agents' usage by telemetry: it
+/// has an organization token in force, or telemetry has arrived. Its
+/// invites then say there is nothing to install.
+///
+/// # Errors
+///
+/// A database error.
+pub async fn sends_telemetry(db: &PgPool, organization_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM api_tokens
+               WHERE organization_id = $1 AND kind = 'organization' AND revoked_at IS NULL
+           ) OR EXISTS (
+               SELECT 1 FROM received_records
+               WHERE organization_id = $1 AND endpoint LIKE 'otlp-%'
+           ) AS "sends!""#,
+        organization_id
+    )
+    .fetch_one(db)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
