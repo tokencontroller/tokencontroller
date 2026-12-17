@@ -141,7 +141,7 @@ The endpoint stores the body it received as a received record before it reads it
 {
   "session_id": "support-desk:1182",
   "messages": 1,
-  "cost": "0.02",
+  "cost": "0.01798",
   "currency": "USD",
   "label": "project_overhead",
   "unknown_tags": [],
@@ -150,7 +150,7 @@ The endpoint stores the body it received as a received record before it reads it
 }
 ```
 
-`cost` is the session's cost from the price table as of now. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports; `not_priced_yet` counts those messages, and `cost` is `null` when none of the session's messages is priced, never `"0.00"`. `unpriced_kinds` names token kinds the table has no price for, such as a new cache write; the rest of the message is priced. Token Controller accepts every token entry and fits the pieces together afterwards:
+`cost` is the session's cost from the price table as of now, with every digit it has and at least two decimals, such as `"0.01798"` or `"3.00"`: it is not rounded to the cent, so the costs of many answers add up to what reports show. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports; `not_priced_yet` counts those messages, and `cost` is `null` when none of the session's messages is priced, never `"0.00"`. `unpriced_kinds` names token kinds the table has no price for, such as a new cache write; the rest of the message is priced. Token Controller accepts every token entry and fits the pieces together afterwards:
 
 - A tag the entry names counts under that value at once, even a new one. A value not on record yet is listed in `unknown_tags` until someone with assign records it or reverses the tag.
 - A token entry for a message Token Controller already has, by session id and message id, or by `response_id`, is the same record, counted once.

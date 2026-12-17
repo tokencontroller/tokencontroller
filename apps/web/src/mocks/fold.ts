@@ -14,6 +14,16 @@ export function dec(nanos: number): string {
   return toWireDecimal({ nanos: Math.round(nanos), currency: "USD" });
 }
 
+/** Nanos of US dollars with every digit, at least two decimals, as the
+ * service writes `amount_exact`: `0.0051`, `3.00`. */
+export function decFull(nanos: number): string {
+  const n = BigInt(Math.round(nanos));
+  const size = n < 0n ? -n : n;
+  const whole = (size / 1_000_000_000n).toString();
+  const fraction = (size % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "").padEnd(2, "0");
+  return `${n < 0n ? "-" : ""}${whole}.${fraction}`;
+}
+
 export function parseDec(text: string): number {
   return Math.round(Number(text) * NANOS);
 }

@@ -31,6 +31,7 @@ import {
   costOf,
   days,
   dec,
+  decFull,
   feeParts,
   filterKey,
   fullTags,
@@ -1216,7 +1217,7 @@ export const handlers = [
       const share = total ? (amount / total).toFixed(6) : "0";
       const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
       const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
-      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
+      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1227,6 +1228,7 @@ export const handlers = [
       currency: "USD",
       view: q.share ? "share" : "money",
       total: dec(total),
+      total_exact: decFull(total),
       rows,
       count_errors: new Set(ls.filter((l) => l.costLabel === "count_error").map((l) => l.message.message_id)).size,
       not_priced_models: [...new Set(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => `${l.message.provider}/${l.message.model}`))],

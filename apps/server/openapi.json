@@ -6034,6 +6034,7 @@
           "currency",
           "view",
           "total",
+          "total_exact",
           "rows",
           "count_errors",
           "not_priced_models",
@@ -6126,6 +6127,11 @@
             "type": "string",
             "example": "950.00"
           },
+          "total_exact": {
+            "type": "string",
+            "description": "The total with every digit it has, the sum of the unrounded costs.",
+            "example": "950.00"
+          },
           "unpriced_kinds": {
             "type": "array",
             "items": {
@@ -6144,12 +6150,18 @@
         "description": "One row of the cost report.",
         "required": [
           "amount",
+          "amount_exact",
           "share",
           "messages"
         ],
         "properties": {
           "amount": {
             "type": "string",
+            "example": "700.00"
+          },
+          "amount_exact": {
+            "type": "string",
+            "description": "The row's cost with every digit it has, such as `0.1024`: `amount`\nis rounded to the cent and rows rounded on their own need not add\nup to `total`, which sums the unrounded costs. Money, also in the\nshare view.",
             "example": "700.00"
           },
           "key": {
@@ -9953,7 +9965,8 @@
               "string",
               "null"
             ],
-            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars.\n`null` when none of them is priced yet: not priced is never zero."
+            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars,\nwith every digit it has (at least two decimals), such as `0.0051`:\nanswers added up give the session's cost, not a sum of rounded\ncents. `null` when none of them is priced yet: not priced is never\nzero.",
+            "example": "0.0051"
           },
           "currency": {
             "type": "string"
