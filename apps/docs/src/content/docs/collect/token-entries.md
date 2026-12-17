@@ -101,6 +101,17 @@ Thinking tokens are inside `output_tokens` too, and are not counted again. A fie
 
 `usage_format` says whose shape the object has, not who charges: an Anthropic model on Amazon Bedrock returns the Anthropic shape, so send `"usage_format": "anthropic"` with `"provider": "aws_bedrock"`. A field of the other shape that changes how the counts read, such as `prompt_tokens` or OpenAI's `cached_tokens` with `"usage_format": "anthropic"`, gets `400` naming it, and a provider's field put into `tokens`, such as `input_tokens`, gets `400` pointing to `usage`.
 
+## Through LiteLLM or OpenRouter {#routers}
+
+A call through a router comes back with the router's `usage` object. Send it as it came, the same way:
+
+| Router | `usage_format` | What is read |
+| --- | --- | --- |
+| LiteLLM (SDK or proxy) | `"litellm"` (`"openai"` reads it too) | OpenAI's Chat Completions shape with Anthropic's `cache_creation_input_tokens` and `cache_read_input_tokens`. `prompt_tokens` holds the cache reads and writes, so both come out of input; `cache_creation_token_details` gives the writes by length. For a Claude model, `service_tier`, `inference_geo` and an advisor step in `iterations` are read as from Anthropic. |
+| OpenRouter | `"openai"` | Its Chat Completions or Responses `usage`. Its `cost` is kept as the message's `reported_cost`, a fact shown next to the figure, never the figure. For a multi-turn run, `deferred_tools_details` holds the whole run's input and output, which is what is counted. |
+
+`provider` says who charges. With `"provider": "openrouter"` the message is [not priced yet](/reference/pricing-tables#unknown) until you add rows for OpenRouter's model names, such as `anthropic/claude-sonnet-5`, in your [price table](/account/price-table); its `reported_cost` is kept meanwhile. To price it at the model maker's list price instead, send that provider, such as `"provider": "anthropic"`, and the model's own name. Behind LiteLLM, send the provider LiteLLM calls, such as `anthropic` or `aws_bedrock`.
+
 ## Service tiers and regions {#tiers}
 
 The same tokens cost less on a provider's Batch API and more in fast mode or with US-only inference. Token Controller prices each message at the tier and region it says, with the signals `service_tier` and `cloud.region`:
@@ -152,7 +163,7 @@ Only a request that is not a token entry at all gets an error, as JSON with a co
 | `415` | No `Content-Type: application/json` header. | `send the token entries as JSON with the header Content-Type: application/json` |
 | `400` | Broken JSON. | `the body is not valid JSON: EOF while parsing a value at line 1 column 10` |
 | `400` | A field is missing, has the wrong type or is not in the schema. In a list, the entry is named too. | `token entry 1: tokens.output must be a whole number of tokens, 0 or more` |
-| `400` | A provider's usage object in `tokens`, or `usage` without `usage_format`. | `usage_format is missing: say whose usage object usage is, "anthropic" or "openai"` |
+| `400` | A provider's usage object in `tokens`, or `usage` without `usage_format`. | `usage_format is missing: say whose usage object usage is, "anthropic", "openai" or "litellm"` |
 | `400` | A tag name the organization does not have. | `purpose is not a tag or attribute name of the organization; an org manager adds names` |
 
 ## Tags {#placing}
