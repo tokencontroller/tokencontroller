@@ -1086,7 +1086,8 @@ impl State {
     /// A flat contract's fee comes from the bill, else from the contract
     /// when the bill is for one whole month. A metered contract's bill that
     /// gives a fee of its own, such as a cloud's provisioned throughput, is
-    /// checked as fee plus extra usage too.
+    /// checked as fee plus on-demand usage, with what no message explains
+    /// kept ([`Reconciliation::provisioned`]).
     ///
     /// # Errors
     ///
@@ -1118,17 +1119,20 @@ impl State {
             .map(|terms| terms.kind)
             .or(bill.contract_kind)
             .unwrap_or(ContractKind::Metered);
-        // A metered bill with a fixed fee of its own, such as a cloud's
-        // provisioned throughput, is checked as fee plus extra usage, the
-        // same as a plan with extra usage.
-        let kind = match (kind, bill.fee) {
-            (ContractKind::Metered, Some(_)) => ContractKind::Flat,
-            (kind, _) => kind,
-        };
         match kind {
-            ContractKind::Metered => {
-                Reconciliation::metered(contract, bill.amount, messages, beside)
-            }
+            // A metered bill with a fixed fee of its own, such as a cloud's
+            // provisioned throughput, is fee plus on-demand usage, and
+            // stays metered.
+            ContractKind::Metered => match bill.fee {
+                Some(fee) => Reconciliation::provisioned(
+                    contract,
+                    bill.amount,
+                    messages,
+                    (fee, bill.extra_usage),
+                    beside,
+                ),
+                None => Reconciliation::metered(contract, bill.amount, messages, beside),
+            },
             ContractKind::Flat => {
                 let fee = bill.fee.or_else(|| {
                     terms
@@ -3114,7 +3118,7 @@ mod tests {
         provisioned.extra_usage = Some(usd("4"));
         let check = state.reconcile(&provisioned).unwrap();
         assert_eq!(check.contract, key("anthropic"));
-        assert_eq!(check.kind, ContractKind::Flat);
+        assert_eq!(check.kind, ContractKind::Metered);
         assert_eq!(check.messages, usd("6"));
         assert_eq!(check.fee, Some(usd("100")));
         assert_eq!(check.extra_usage, Some(usd("4")));
@@ -3126,6 +3130,15 @@ mod tests {
         let check = state.reconcile(&provisioned).unwrap();
         assert_eq!(check.extra_usage, Some(usd("4")));
         assert_eq!(check.covered, Some(usd("2")));
+        // On-demand usage beyond every message, such as a batch job with no
+        // telemetry: what no message explains, never a wrong message.
+        let mut batch = contract_bill("anthropic", None, march, "109");
+        batch.fee = Some(usd("100"));
+        let check = state.reconcile(&batch).unwrap();
+        assert_eq!(check.extra_usage, Some(usd("9")));
+        assert_eq!(check.covered, Some(usd("0")));
+        assert_eq!(check.unexplained, usd("3"));
+        assert!(!check.a_message_is_wrong());
     }
 
     #[test]

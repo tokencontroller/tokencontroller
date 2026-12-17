@@ -10,6 +10,7 @@ import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
 import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
+import { fromDecimal, sum, toDecimal } from "@/lib/money";
 import { useMe } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 import { today } from "@/lib/today";
@@ -36,6 +37,9 @@ export function OverviewPage(): ReactNode {
   const lineOf = (label: string) => cost.data?.rows.find((r) => r.key === label)?.amount ?? "0.00";
   const checks = (reconciliation.data ?? []).filter((r) => r.from >= range.from && r.to <= range.to);
   const onAPlan = cost.data && Number(cost.data.on_a_plan) > 0 ? cost.data.on_a_plan : null;
+  // What the bills of these days came to, beside the cost of the messages:
+  // only when every check is in the report's currency, never € and $ added up.
+  const billed = cost.data && checks.length && checks.every((r) => r.currency === cost.data.currency) ? toDecimal(sum(checks.map((r) => fromDecimal(r.bill, r.currency)), cost.data.currency)) : null;
   return (
     <>
       <PageHeader
@@ -52,7 +56,14 @@ export function OverviewPage(): ReactNode {
       ) : (
         <>
           <KpiRow>
-            <Kpi hero label="Cost" value={<Amount value={cost.data.total} currency={cost.data.currency} />} note={onAPlan ? <>On a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : "Everything you may view"} />
+            <Kpi hero label="Cost" value={<Amount value={cost.data.total} currency={cost.data.currency} />} note={
+                <>
+                  {onAPlan ? <>On a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : "Messages at the price table"}
+                  {billed ? <span className="block">Billed <Amount value={billed} currency={cost.data.currency} /> in {checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`}</span> : null}
+                </>
+              }
+              hint="What the messages you may view cost at the price table. What the providers billed for these days is under it, and each bill's check under Checks."
+            />
             <Kpi label="Direct" value={<Amount value={lineOf("direct")} currency={cost.data.currency} />} note="On a feature" />
             <Kpi label="Project overhead" value={<Amount value={lineOf("project overhead")} currency={cost.data.currency} />} note="On a project, no feature" />
             <Kpi label="Organization overhead" value={<Amount value={lineOf("organization overhead")} currency={cost.data.currency} />} note="On no project" tone={Number(lineOf("organization overhead")) > 0 ? "exception" : undefined} />
@@ -76,10 +87,13 @@ export function OverviewPage(): ReactNode {
                 {r.contract_kind === "flat" ? <Badge tone="accent">flat</Badge> : null}
                 {r.a_message_is_wrong ? <Badge tone="exception">a message is wrong</Badge> : null}
                 <span className="text-small text-muted">
-                  {r.contract_kind === "flat" ? "covered " : "no message explains "}
-                  <Amount value={(r.contract_kind === "flat" ? r.covered : r.unexplained) ?? null} currency={r.currency} />
+                  {/* Covered where a fee was paid and nothing is left unexplained; else what no message explains. */}
+                  {r.covered !== null && r.covered !== undefined && (r.contract_kind === "flat" || Number(r.unexplained) <= 0) ? <>covered <Amount value={r.covered} currency={r.currency} /></> : <>no message explains <Amount value={r.unexplained} currency={r.currency} /></>}
                 </span>
-                <span className="w-28 text-right font-medium"><Amount value={r.bill} currency={r.currency} /></span>
+                <span className="w-28 text-right font-medium">
+                  <Amount value={r.bill} currency={r.currency} />
+                  {r.invoiced_currency !== r.currency ? <span className="block text-caption text-muted">Invoiced <Amount value={r.invoiced} currency={r.invoiced_currency} /></span> : null}
+                </span>
               </li>
             ))}
           </ul>

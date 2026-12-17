@@ -102,7 +102,7 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
           columns={[
             { key: "key", header: "Contract", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{c.title ?? c.key}</span>{c.title ? <span className="font-mono text-caption text-muted">{c.key}</span> : null}</span> },
             { key: "provider", header: "Provider", cell: (c) => c.provider },
-            { key: "kind", header: "Kind", cell: (c) => <Badge tone={c.kind === "flat" ? "accent" : "neutral"}>{c.kind}</Badge> },
+            { key: "kind", header: "Kind", cell: (c) => <KindBadge kind={c.kind} fee={false} /> },
             { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
           ]}
         />
@@ -114,14 +114,28 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
 /** Where a check stands, in one badge. */
 function status(r: Reconciliation): ReactNode {
   if (r.a_message_is_wrong) return <Badge tone="exception">a message is wrong</Badge>;
-  if (r.contract_kind === "flat") return r.covered === null || r.covered === undefined ? <Badge>fee not known</Badge> : <Badge tone="posted">covered</Badge>;
-  return Number(r.unexplained) === 0 ? <Badge tone="posted">balanced</Badge> : <Badge>gap</Badge>;
+  // Nothing is covered and nothing is balanced before any message arrives.
+  if (Number(r.messages) === 0) return <Badge>no usage yet</Badge>;
+  if (r.contract_kind === "flat" && (r.covered === null || r.covered === undefined)) return <Badge>fee not known</Badge>;
+  if (Number(r.unexplained) > 0) return <span title="Part of the bill that no message explains"><Badge>gap</Badge></span>;
+  if (r.covered !== null && r.covered !== undefined) return Number(r.covered) > 0 ? <Badge tone="posted">covered</Badge> : <Badge>nothing covered</Badge>;
+  return <Badge tone="posted">balanced</Badge>;
 }
 
-/** One bill's check under its contract: three or four figures, then what stands beside it. */
+/** The contract's kind, the same word on the card, the table and the API; a metered bill with a fixed fee says so. */
+function KindBadge({ kind, fee }: { kind: string; fee: boolean }) {
+  const flat = kind === "flat";
+  return <Badge tone={flat ? "accent" : "neutral"}>{flat ? "flat" : fee ? "metered + fixed fee" : "metered"}</Badge>;
+}
+
+/** One bill's check under its contract: three to five figures, then what stands beside it. */
 function Check({ row: r, title }: { row: Reconciliation; title: string }) {
   const flat = r.contract_kind === "flat";
+  // A metered bill with a fixed fee, such as a cloud's provisioned throughput.
+  const provisioned = !flat && r.fee !== null && r.fee !== undefined;
   const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={r.currency} />;
+  // The bill as invoiced, when the provider charged in another currency than the check shows.
+  const invoiced = r.invoiced_currency !== r.currency ? <Amount value={r.invoiced} currency={r.invoiced_currency} /> : null;
   return (
     <div role="group" aria-label={`${title} ${formatRange(r.from, r.to)}`}>
       <Section
@@ -129,19 +143,23 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
         actions={
           <span className="flex flex-wrap items-center gap-2 text-small text-muted">
             {formatRange(r.from, r.to)}
-            <Badge tone={flat ? "accent" : "neutral"}>{flat ? "flat" : "metered"}</Badge>
+            <KindBadge kind={r.contract_kind} fee={provisioned} />
             {r.final ? null : <Badge>not final</Badge>}
             {status(r)}
           </span>
         }
       >
-        <div className={`grid grid-cols-2 gap-4 ${flat ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-          <Figure size="lg" label="Bill" value={money(r.bill)} />
-          {flat ? (
+        <div className={`grid grid-cols-2 gap-4 ${provisioned ? "sm:grid-cols-5" : flat ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div className="min-w-0">
+            <Figure size="lg" label="Bill" value={money(r.bill)} />
+            {invoiced ? <div className="mt-0.5 text-caption text-muted">Invoiced {invoiced}</div> : null}
+          </div>
+          {flat || provisioned ? (
             <>
-              <Figure label="Fee" value={money(r.fee)} />
-              <Figure label="Extra usage" value={money(r.extra_usage)} />
+              <Figure label={provisioned ? "Fixed fee" : "Fee"} value={money(r.fee)} />
+              <Figure label={provisioned ? "On-demand usage" : "Extra usage"} value={money(r.extra_usage)} />
               <Figure label="Covered" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.covered)} />
+              {provisioned ? <Figure label="No message explains" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.unexplained)} /> : null}
             </>
           ) : (
             <>
@@ -152,6 +170,12 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
         </div>
         {/* The two lines beside every check, 0.00 included, so a check cannot balance by leaving messages out. */}
         <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-small">
+          {flat || provisioned ? (
+            <li className="flex justify-between gap-3 text-muted">
+              <span>Cost of messages</span>
+              {money(r.messages)}
+            </li>
+          ) : null}
           <li className={`flex justify-between gap-3 ${Number(r.same_provider_no_contract) === 0 ? "text-muted" : "text-exception"}`}>
             <span>Same provider, no contract</span>
             {money(r.same_provider_no_contract)}
@@ -190,7 +214,7 @@ function Waiting({ bill: b, title }: { bill: Bill; title: string }) {
         actions={
           <span className="flex flex-wrap items-center gap-2 text-small text-muted">
             {formatRange(b.from, b.to)}
-            <Badge tone={flat ? "accent" : "neutral"}>{flat ? "flat" : "metered"}</Badge>
+            <KindBadge kind={b.contract_kind ?? "metered"} fee={!flat && b.fee !== null && b.fee !== undefined} />
             <Badge tone="exception">not checked yet</Badge>
           </span>
         }

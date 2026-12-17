@@ -38,19 +38,19 @@ Any bill can be uploaded as CSV, and this is the way for Bedrock, Vertex and Fou
 
 #### Provisioned throughput {#provisioned}
 
-A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throughput, Vertex AI Provisioned Throughput (GSUs) or Azure OpenAI provisioned deployments (PTUs). It is a fixed fee for capacity, not usage by the token, so no message could explain it. Token Controller finds those lines by the word "provisioned" in the usage type, SKU or meter, and makes their sum the bill's `fee`; the rest of the bill is its `extra_usage`. Credits and discounts come off the extra usage first. The bill stays on the provider's metered contract and is [checked](#reconciliation) as fee plus extra usage, like a plan: the cost of its messages minus the extra usage is what the provisioned throughput covered. A month without provisioned throughput is checked as metered, as before.
+A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throughput, Vertex AI Provisioned Throughput (GSUs) or Azure OpenAI provisioned deployments (PTUs). It is a fixed fee for capacity, not usage by the token, so no message could explain it. Token Controller finds those lines by the word "provisioned" in the usage type, SKU or meter, and makes their sum the bill's `fee`; the rest of the bill is its `extra_usage`. Credits and discounts come off the extra usage first. The bill stays on the provider's metered contract, and its check says _metered + fixed fee_. It is [checked](#reconciliation) as fee plus on-demand usage: the cost of its messages minus the on-demand usage is what the provisioned throughput covered. When the messages come to less than the on-demand usage, as with a batch job or another app on the same account that sends no telemetry, the rest is what no message explains, as on any metered bill, and nothing is covered. Which messages ran on the provisioned capacity is not known, so the two are netted. A month without provisioned throughput is checked as metered, as before.
 
 To see what the provisioned capacity was worth, price the provisioned model's name as the model it serves; see [Names a cloud gives a model](/account/price-table#names).
 
 ### By hand {#manual}
 
-For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you; otherwise name a new one, such as Claude Team, and it is saved as `claude-team`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked in US dollars once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
+For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you; otherwise name a new one, such as Claude Team, and it is saved as `claude-team`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
 
 ![The CSV upload: what the file holds, each bill against the bill in force, before anything is saved](/screens/17-upload-csv-bill.png)
 
 ## Restated bills and currency {#sources}
 
-A provider can restate a bill. The new figure is a new bill event for the same contract and range; the old one is reversed and stays visible. A pull with the same figures changes nothing. A bill in another currency keeps its own amount and the exchange rate of its last day.
+A provider can restate a bill. The new figure is a new bill event for the same contract and range; the old one is reversed and stays visible. A pull with the same figures changes nothing. A bill in another currency keeps its own amount and the exchange rate of its last day. Every check shows its figures in the organization's reporting currency, at the rate of the bill's last day, and the bill as invoiced beside it when the provider charged in another currency. So a Claude Team bill of €360 in an organization that reports in euros reads €360.00, and a Bedrock bill of $1,176.28 reads in euros with "Invoiced $1,176.28" under it.
 
 ## Reconciliation {#reconciliation}
 
@@ -60,9 +60,11 @@ Each bill has one contract, and the check runs on the bill's own date range agai
 | --- | --- |
 | Metered | Bill = cost of the messages with this contract in the range + what the bill has that no message explains |
 | Flat | Bill = fee + extra usage. The cost of its messages minus extra usage is covered by the plan. |
-| Metered, with a fee on the bill | The same as flat, for a cloud's [provisioned throughput](#provisioned): the fee is not what no message explains. |
+| Metered, with a fee on the bill | Bill = fixed fee + on-demand usage, for a cloud's [provisioned throughput](#provisioned). The cost of its messages beyond the on-demand usage is covered by the fee; on-demand usage beyond every message is what no message explains. |
 
 What no message explains is a line on the bill: usage in the provider's own chat app, or per-call fees the agent does not report. It must be zero or positive. Negative means a message is wrong: a wrong count, a wrong model, a price row that is too high, or a message under the wrong contract. Find it and reverse it.
+
+Each check carries one word for where it stands: _no usage yet_ while no message has its contract, _balanced_, _gap_ when part of the bill has no message behind it, _covered_ when a fee paid for messages, _fee not known_, or _a message is wrong_.
 
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 

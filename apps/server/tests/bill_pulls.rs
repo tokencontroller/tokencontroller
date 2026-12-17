@@ -831,7 +831,14 @@ async fn provisioned_throughput_in_a_cloud_export_is_the_bills_fee(pool: PgPool)
         .find(|bill| bill["provider"] == "aws_bedrock")
         .unwrap();
     let check = &bedrock["reconciliation"];
-    // Checked as fee plus extra usage, not as 973.40 no message explains.
-    assert_eq!(check["contract_kind"], "flat", "{bedrock}");
-    assert_eq!(check["unexplained"], "0.00", "{bedrock}");
+    // Checked as fee plus on-demand usage, not as 973.40 no message
+    // explains. With no message yet, the 23.00 of on-demand usage is what no
+    // message explains, and no message is wrong. The contract stays metered
+    // on the bill and on its check.
+    assert_eq!(bedrock["contract_kind"], "metered", "{bedrock}");
+    assert_eq!(check["contract_kind"], "metered", "{bedrock}");
+    assert_eq!(check["fee"], "950.40", "{bedrock}");
+    assert_eq!(check["unexplained"], "23.00", "{bedrock}");
+    assert_eq!(check["covered"], "0.00", "{bedrock}");
+    assert_eq!(check["a_message_is_wrong"], false, "{bedrock}");
 }

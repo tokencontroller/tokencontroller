@@ -99,7 +99,7 @@ Cost accounting. _t(e)_ is the time of message _e_, _p_ the price table, _F_ a f
 | (3) | C(F, w) = Σ fraction(s) × C(e(s)) over splits s with F ⊆ T*(s) and t(e) ∈ w | The only formula reports use. F is any set of tags and attributes. |
 | (4) | Σ over the values of one tag name + C(no value) = C(F, w) | The values of one name partition the total. For `contract` this holds per message. Filters on different names are never summed. |
 | (5) | Metered: Bill(c, r) = C({contract: c}, r) + U(c, r), U ≥ 0 | The check on the bill's own range. U is unexplained, a line on the bill. U < 0 means a message is wrong. |
-| (6) | Flat: Bill(c, r) = fee(c, r) + X(c, r), and covered(c, r) = C({contract: c}, r) − X(c, r) | X is extra usage. Covered by the plan is what the plan was worth, shown for full months where the fee is known. A metered contract's bill that gives a fee of its own, such as a cloud's provisioned throughput, is checked this way too. |
+| (6) | Flat: Bill(c, r) = fee(c, r) + X(c, r), and covered(c, r) = C({contract: c}, r) − X(c, r) | X is extra usage. Covered by the plan is what the plan was worth, shown for full months where the fee is known. A metered contract's bill that gives a fee of its own, such as a cloud's provisioned throughput, is checked this way too, with covered never below zero: on-demand usage beyond every message is U, what no message explains (ADR 0034). |
 | | Beside every check | Messages of the same provider with no contract, and messages whose contract came from the fallback. |
 | | Labels | A split with a feature is direct; with a project and no feature, project overhead; with neither, organization overhead. Cost under a flat contract is also marked "on a plan". |
 
