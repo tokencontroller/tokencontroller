@@ -20,7 +20,7 @@ use super::received::{self, Arrival, Endpoint};
 use super::store::{self, StoredEntry, Telemetry, TelemetryOutcome};
 use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
-use crate::sign_in::{Caller, CredentialKind, Member};
+use crate::sign_in::{Caller, Credential, CredentialKind, Member};
 
 /// The most token entries one call may send.
 pub const MAX_ENTRIES_PER_CALL: usize = 1_000;
@@ -201,6 +201,7 @@ async fn receive_entries(
             body: &stored,
             bytes: raw.len(),
             content_kept: keep,
+            person_pinned: false,
         },
     )
     .await?;
@@ -312,6 +313,7 @@ pub(super) async fn import_csv(
             body: stripped.as_ref().map_or(&body[..], String::as_bytes),
             bytes: body.len(),
             content_kept: keep,
+            person_pinned: false,
         },
     )
     .await?;
@@ -372,6 +374,20 @@ fn read_export(
     }
 }
 
+/// Whether the caller's organization token was made for one person, whose
+/// every message it then is.
+async fn pins_person(state: &AppState, caller: &Caller) -> Result<bool, ApiError> {
+    let Credential::Organization { token_id } = caller.credential else {
+        return Ok(false);
+    };
+    Ok(
+        sqlx::query_scalar!("SELECT pins_person FROM api_tokens WHERE id = $1", token_id)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
 /// One OTLP export: checks the organization token, hands the batch to the
 /// extension, drops prompt text and stores each model call.
 async fn receive(
@@ -415,6 +431,7 @@ async fn receive(
         None => (encoding.content_type(), raw.as_slice()),
     };
     let person = caller.person()?;
+    let pinned = pins_person(state, caller).await?;
     let id = received::store(
         &state.db,
         caller.organization_id,
@@ -429,6 +446,7 @@ async fn receive(
             body,
             bytes: raw.len(),
             content_kept: keep,
+            person_pinned: pinned,
         },
     )
     .await?;
@@ -443,6 +461,7 @@ async fn receive(
                 activities: extracted.activities,
                 received: Some(id),
                 reread: false,
+                pinned: pinned.then(|| person.to_string()),
             },
         )
         .await?

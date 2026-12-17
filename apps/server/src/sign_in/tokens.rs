@@ -76,6 +76,9 @@ pub struct ApiToken {
     /// The person left the organization. A service token in this state
     /// needs a new owner; its token entries show as an error until then.
     pub needs_owner: bool,
+    /// An organization token made for one person: all telemetry sent with
+    /// it is `person_id`'s, whatever ids the agent sends.
+    pub pins_person: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -88,6 +91,12 @@ pub struct NewApiToken {
     pub kind: TokenKind,
     #[serde(default)]
     pub name: String,
+    /// For an organization token: the member it is for. Telemetry sent
+    /// with it is always theirs, so nobody with it can put cost on a
+    /// colleague. Left out, the token is for everyone, and each message is
+    /// the member the agent names.
+    #[serde(default)]
+    pub person_id: Option<Uuid>,
 }
 
 /// A token just created: the only time its secret is shown.
@@ -121,7 +130,7 @@ pub(super) async fn list(
     let everyone = member.role >= Role::OrgManager;
     let rows = sqlx::query!(
         r#"SELECT t.id, t.kind, t.name, t.shown_prefix, t.person_id, t.created_at, t.last_used_at,
-                  p.removed_at IS NOT NULL AS "needs_owner!"
+                  t.pins_person, p.removed_at IS NOT NULL AS "needs_owner!"
            FROM api_tokens t JOIN people p ON p.id = t.person_id
            WHERE t.organization_id = $1 AND t.revoked_at IS NULL AND ($2 OR t.person_id = $3)
            ORDER BY t.created_at"#,
@@ -151,6 +160,7 @@ pub(super) async fn list(
             shown_prefix: row.shown_prefix,
             person_id: row.person_id,
             needs_owner: row.needs_owner,
+            pins_person: row.pins_person,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
         })
@@ -161,6 +171,7 @@ pub(super) async fn list(
             shown_prefix: row.shown_prefix.unwrap_or_else(|| secret::CLI.to_owned()),
             person_id: row.person_id,
             needs_owner: false,
+            pins_person: false,
             created_at: row.created_at,
             last_used_at: Some(row.last_seen_at),
         }))
@@ -195,6 +206,31 @@ pub(super) async fn create(
     if request.kind == TokenKind::Organization {
         member.require_role(Role::OrgManager)?;
     }
+    let owner = match request.person_id {
+        None => member.person_id,
+        Some(_) if request.kind != TokenKind::Organization => {
+            return Err(ApiError::BadRequest(
+                "Only an organization token is made for one person.".to_owned(),
+            ));
+        }
+        Some(person_id) => {
+            let active = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM people
+                   WHERE id = $1 AND organization_id = $2 AND removed_at IS NULL) AS "exists!""#,
+                person_id,
+                member.organization_id
+            )
+            .fetch_one(&state.db)
+            .await?;
+            if !active {
+                return Err(ApiError::BadRequest(
+                    "The token's person must be a member of the organization.".to_owned(),
+                ));
+            }
+            person_id
+        }
+    };
+    let pins_person = request.person_id.is_some();
     let name = request.name.trim().to_owned();
     if name.chars().count() > 100 {
         return Err(ApiError::BadRequest(
@@ -204,15 +240,16 @@ pub(super) async fn create(
     let secret = secret::generate(request.kind.prefix(), &state.config.secret_key)
         .map_err(|error| ApiError::Internal(anyhow::anyhow!("no randomness: {error}")))?;
     let row = sqlx::query!(
-        r#"INSERT INTO api_tokens (organization_id, kind, name, person_id, token_hash, shown_prefix)
-           VALUES ($1, $2, $3, $4, $5, $6)
+        r#"INSERT INTO api_tokens (organization_id, kind, name, person_id, token_hash, shown_prefix, pins_person)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            RETURNING id, created_at"#,
         member.organization_id,
         request.kind.as_str(),
         name,
-        member.person_id,
+        owner,
         secret.hash,
-        secret.shown_prefix()
+        secret.shown_prefix(),
+        pins_person
     )
     .fetch_one(&state.db)
     .await?;
@@ -231,8 +268,9 @@ pub(super) async fn create(
                 kind: request.kind,
                 name,
                 shown_prefix: secret.shown_prefix(),
-                person_id: member.person_id,
+                person_id: owner,
                 needs_owner: false,
+                pins_person,
                 created_at: row.created_at,
                 last_used_at: None,
             },
