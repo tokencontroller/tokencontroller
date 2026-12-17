@@ -292,7 +292,7 @@ function runBackContract(db: Db, rule: Pick<Rule, "signal" | "pattern" | "key" |
 }
 
 function contractView(c: Db["contracts"][number]) {
-  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee) };
+  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), signed_in: c.signed_in ?? false };
 }
 
 /** On a plan, metered and no contract: the cost report's parts by contract kind. */
@@ -323,6 +323,8 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
     provider: terms?.provider.trim() ?? earlier?.provider ?? "",
     kind: (terms?.kind ?? earlier?.kind ?? "metered") as "metered" | "flat",
     fee: terms ? (terms.fee ? parseDec(terms.fee) : null) : (earlier?.fee ?? null),
+    // A name keeps a sign-in's contract its own; only a bill for it changes that.
+    ...(earlier?.signed_in ? { signed_in: true } : {}),
   };
   db.contracts = [...db.contracts.filter((c) => c.key !== key), contract];
   const value = { id: nextId(db, "val"), name: "contract", key, title: contract.title, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() };
@@ -1084,6 +1086,19 @@ export const handlers = [
     })),
   "org_manager")),
   http.get(`${API}/contracts`, member(({ db }) => HttpResponse.json(db.contracts.map(contractView)))),
+  // Mirrors contracts/mod.rs `send_sign_in`: an organization rule on organization.id; the sign-in's contract goes.
+  http.post(`${API}/contracts/:key/send`, member(async ({ db, params, request }) => {
+    const body = (await request.json()) as { to: string };
+    const from = db.contracts.find((c) => c.key === params.key && c.signed_in);
+    if (!from) return error(400, "bad_request", `${String(params.key)} is not a sign-in's own contract; set a contract on its sessions instead`);
+    const to = db.contracts.find((c) => c.key === body.to.trim() && c.provider === from.provider && !c.signed_in);
+    if (!to) return error(400, "bad_request", `contract: ${body.to} is not another contract of the same provider; add it first`);
+    const short = from.key.replace(/^anthropic-/, "");
+    const rule = { id: `rul_${short}`, name: `Claude sign-in ${short} is ${to.key}`, scope: "organization", order: 10 * (db.rules.length + 1), signal: "organization.id", pattern: `(?i)^${short}`, tag_name: "contract", key: to.key, recorded_at: now() };
+    db.rules.push(rule);
+    db.contracts = db.contracts.filter((c) => c !== from);
+    return HttpResponse.json(rule, { status: 201 });
+  }, "org_manager")),
   http.post(`${API}/contract-assignments`, member(async ({ db, me, request }) => {
     const body = (await request.json()) as { contract: string; sessions: string[] };
     if (!body.sessions.length || body.sessions.length > 1000) return error(400, "bad_request", "name 1 to 1000 sessions");

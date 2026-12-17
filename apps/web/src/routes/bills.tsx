@@ -16,6 +16,7 @@ import { refreshAll } from "@/lib/queries";
 import { today } from "@/lib/today";
 import { currencies } from "./sign-in";
 import { UploadCsvDialog } from "./bills-upload";
+import { SignInContract } from "./bills-sign-in";
 
 const providerName: Record<BillApi, string> = {
   anthropic_enterprise: "Anthropic Enterprise",
@@ -100,7 +101,7 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
           rowKey={(c) => c.key}
           empty="No contracts yet. The first bill brings one."
           columns={[
-            { key: "key", header: "Contract", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{c.title ?? c.key}</span>{c.title ? <span className="font-mono text-caption text-muted">{c.key}</span> : null}</span> },
+            { key: "key", header: "Contract", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{c.title ?? c.key}</span>{c.title ? <span className="font-mono text-caption text-muted">{c.key}</span> : null}{c.signed_in ? <SignInContract contract={c} contracts={contracts} /> : null}</span> },
             { key: "provider", header: "Provider", cell: (c) => c.provider },
             { key: "kind", header: "Kind", cell: (c) => <Badge tone={c.kind === "flat" ? "accent" : "neutral"}>{c.kind}</Badge> },
             { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
@@ -354,7 +355,9 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
   const shownCurrency = currency || organization.data?.reporting_currency || "USD";
   const ofProvider = contracts.filter((c) => c.provider === provider && c.kind === kind);
   // The provider's only contract of this kind is the default; else a new one.
-  const picked = contract === "" ? (ofProvider.length === 1 ? (ofProvider[0]?.key ?? NEW) : NEW) : contract;
+  // A Claude sign-in's own contract can be picked, but is never the default.
+  const usual = ofProvider.filter((c) => !c.signed_in);
+  const picked = contract === "" ? (usual.length === 1 ? (usual[0]?.key ?? NEW) : NEW) : contract;
   const chosen = ofProvider.find((c) => c.key === picked);
   const providerLabel = providers.find((p) => p.value === provider)?.label.replace(/ \(.*\)$/, "") ?? (otherProvider.trim() || "Provider");
   const suggested = `${providerLabel} ${kind === "flat" ? "seats" : "API"}`;

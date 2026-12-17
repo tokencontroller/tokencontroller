@@ -44,7 +44,7 @@ To see what the provisioned capacity was worth, price the provisioned model's na
 
 ### By hand {#manual}
 
-For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you; otherwise name a new one, such as Claude Team, and it is saved as `claude-team`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked in US dollars once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
+For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan or subscription_ (a flat contract) or _Pay as you go_ (metered), then the provider. The provider's only contract of that kind is picked for you (a [Claude sign-in's contract](#sign-in) is never picked for you); otherwise name a new one, such as Claude Team, and it is saved as `claude-team`. For a seat plan, give the plan fee and any extra usage; the bill is their sum. A bill in another currency is checked in US dollars once the exchange rate of its last day, or of today while that day is still ahead, is known; until then it stands under the checks as not checked yet.
 
 ![The CSV upload: what the file holds, each bill against the bill in force, before anything is saved](/screens/17-upload-csv-bill.png)
 
@@ -67,6 +67,13 @@ What no message explains is a line on the bill: usage in the provider's own chat
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 
 Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, and a flat contract's fee per month: the contract's own, else the fee of its latest bill.
+
+### A Claude sign-in's contract {#sign-in}
+
+When Claude Code runs signed in to a Claude organization, the [shipped sign-in rule](/attribute/rules#defaults) puts its messages under that sign-in's own metered contract, such as `anthropic-85249816`, and _Contracts_ marks it _Claude sign-in_. Messages sent with an API key never fall back onto it. Choose _Name or send it_ to say what it is:
+
+- **Another contract**, such as the Claude Team plan you typed in. Its messages move there, also before the cutoff, and the sign-in's contract goes. This adds an organization rule on `organization.id` under _Rules_; remove that rule to undo it.
+- **A contract of its own.** Give it a name, such as "Claude Max of the design team". A bill for it then makes it a contract like any other.
 
 ![Bills and their checks: bill, cost of messages, what no message explains, per contract](/screens/06-bills-and-reconciliation.png)
 

@@ -81,7 +81,7 @@ A message has at most one contract. It is set on the whole message, before prici
   <li><b>By hand.</b><p>Someone with assign sets it, or the sender sent a <code>contract</code> signal.</p></li>
   <li><b>By a rule.</b><p>A rule on any signal, such as how the agent was signed in. Rules resolve per tag name, so a project set by hand does not stop a contract rule. A shipped sign-in rule creates its contract the first time it matches.</p></li>
   <li><b>By a project default.</b><p>When every split of the message brings the same contract.</p></li>
-  <li><b>By the fallback.</b><p>When the message's provider has exactly one contract. The fallback never chooses between two contracts of one provider.</p></li>
+  <li><b>By the fallback.</b><p>When the message's provider has exactly one contract. The fallback never chooses between two contracts of one provider, and never gives a sign-in's own contract: one the shipped sign-in rule brought that no bill is for. So a message sent with an API key never lands on the contract of someone's Claude sign-in.</p></li>
 </ol>
 
 A message none of these reach has no contract and shows in the [review list](/attribute/review), where one answer may cover many messages. Contract assignment may run back before the cutoff, since figures as of the cutoff stay as they were.

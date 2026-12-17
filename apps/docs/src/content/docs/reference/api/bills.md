@@ -15,6 +15,7 @@ A bill is a provider's figure for one contract over a date range. The service ch
 | `GET /reconciliation` | Each bill against the cost of the messages with its contract in its range. | Org manager |
 | `GET /contracts` | Every contract of the organization, from its bills, its values of `contract` and the rules that created one. | Anyone |
 | `POST /tags/contract/values` | Add a contract with its provider, kind and fee, or change it. | Assign on it, in the web app |
+| `POST /contracts/{key}/send` | Send a Claude sign-in's own contract to another contract of the same provider. | Org manager, in the web app |
 | `GET /bill-connections`, `POST /bill-connections` | The connected bill sources; connect one with an admin key. | Org manager; connecting in the web app |
 | `DELETE /bill-connections/{id}` | Disconnect a source. Its bills stay and stop updating. | Org manager, in the web app |
 | `POST /bill-connections/{id}/pull` | Pull now instead of at the next daily pull. | Org manager, in the web app |
@@ -153,13 +154,22 @@ GET /api/v1/contracts?as_of=2026-04-05
 
 ```json
 [
-  { "key": "anthropic-api", "title": "Anthropic API", "provider": "anthropic", "kind": "metered", "fee": null },
-  { "key": "claude-team", "title": "Claude Team plan", "provider": "anthropic", "kind": "flat", "fee": "200.00" },
-  { "key": "openai-api", "title": null, "provider": "openai", "kind": "metered", "fee": null }
+  { "key": "anthropic-api", "title": "Anthropic API", "signed_in": false, "provider": "anthropic", "kind": "metered", "fee": null },
+  { "key": "claude-team", "title": "Claude Team plan", "signed_in": false, "provider": "anthropic", "kind": "flat", "fee": "200.00" },
+  { "key": "openai-api", "title": null, "signed_in": false, "provider": "openai", "kind": "metered", "fee": null }
 ]
 ```
 
-`kind` is `metered` (paid per token) or `flat` (a fee, such as a seat plan). `fee` is the fee per calendar month of a flat contract in US dollars, when known. `openai-api` came with its bill, so it has no title and nobody set it up. A shipped sign-in rule creates a contract too, such as `anthropic-6f1e2a3b`, the first time an agent reports the Anthropic organization it was signed in to.
+`kind` is `metered` (paid per token) or `flat` (a fee, such as a seat plan). `fee` is the fee per calendar month of a flat contract in US dollars, when known. `openai-api` came with its bill, so it has no title and nobody set it up. A shipped sign-in rule creates a contract too, such as `anthropic-6f1e2a3b`, the first time an agent reports the Anthropic organization it was signed in to. `signed_in` is `true` for such a sign-in's own contract while no bill is for it: the fallback never gives it, so messages sent with an API key do not land on it.
+
+### Send a sign-in's contract to another {#send-sign-in}
+
+```http
+POST /api/v1/contracts/anthropic-6f1e2a3b/send
+{ "to": "claude-team" }
+```
+
+Says that the Claude sign-in behind `anthropic-6f1e2a3b` is the contract `claude-team`: it adds an organization rule on `organization.id` matching `(?i)^6f1e2a3b` that gives `claude-team`, and answers `201` with the rule. The rule wins over the shipped one and runs back over every message, also before the cutoff, so the sign-in's contract has no message left and goes. Reverse the rule to undo it. `to` must be another contract of the same provider. Answers `400` for a contract that is not a sign-in's own. Org managers only, signed in to the web app.
 
 To add a contract by hand, or to give a flat contract its title and monthly fee, add a value of the built-in tag name `contract`:
 

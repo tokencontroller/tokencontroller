@@ -210,6 +210,7 @@ export const api = {
   contracts: () => ok(typed.GET("/api/v1/contracts")),
   /** Sets one contract by hand on whole sessions; it wins over every rule. */
   assignContract: (contract: string, sessions: string[]) => ok(typed.POST("/api/v1/contract-assignments", { body: { contract, sessions } })),
+  sendSignIn: (key: string, to: string) => ok(typed.POST("/api/v1/contracts/{key}/send", { params: { path: { key } }, body: { to } })),
   // A CSV bill file: what it holds before anything is saved, then the upload
   previewBillCsv: (file: BillCsvFile, text: string) => ok(typed.POST("/api/v1/bills/csv/preview", { ...csvBody(file, text) })),
   uploadBillCsv: (file: BillCsvFile, text: string) => ok(typed.POST("/api/v1/bills/csv", { ...csvBody(file, text) })),

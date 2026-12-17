@@ -1907,6 +1907,20 @@ fn mcp_cases() -> Vec<Case> {
     vec![case("POST", "/api/v1/mcp", asks)]
 }
 
+/// Sending a sign-in's contract: Bravo's contracts are no contracts of
+/// Alpha's.
+fn sign_in_contract_cases() -> Vec<Case> {
+    vec![case(
+        "POST",
+        "/api/v1/contracts/{key}/send",
+        vec![
+            post("/api/v1/contracts/bravo-api/send")
+                .json(json!({"to": "alpha-api"}))
+                .expect(REFUSED),
+        ],
+    )]
+}
+
 fn all_cases(alpha: &Alpha, bravo: &Bravo) -> Vec<Case> {
     let mut cases = token_cases(alpha, bravo);
     cases.extend(member_cases(bravo));
@@ -1915,6 +1929,7 @@ fn all_cases(alpha: &Alpha, bravo: &Bravo) -> Vec<Case> {
     cases.extend(tag_cases(bravo));
     cases.extend(plan_cases(alpha, bravo));
     cases.extend(message_cases(bravo));
+    cases.extend(sign_in_contract_cases());
     cases.extend(bill_cases(bravo));
     cases.extend(price_connection_cases(bravo));
     cases.extend(tag_source_cases(bravo));
@@ -2431,7 +2446,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 102, "{documented:?}");
+    assert_eq!(documented.len(), 103, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
