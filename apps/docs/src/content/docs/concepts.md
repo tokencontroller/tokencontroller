@@ -85,7 +85,7 @@ The three bills and their checks:
 
 Check, metered: 250 + 20 − 270 = 0 and 300 + 0 − 300 = 0. Check, flat: 200 + 50 − 250 = 0. Beside the checks: no Anthropic message without a contract, and the 300 of OpenAI messages that got their contract from the fallback.
 
-Reports show cost at the price table: 950 in all, of which 400 is marked "on a plan" because the seat plan's fee already paid for most of it. The bills add up to 820. They differ from 950 because the seat plan covered 350 of its 400 for a fee of 200, and the Anthropic API bill has 20 that no message explains: 950 − 350 + 200 + 20 = 820.
+Reports show cost at the price table: 950 in all, of which 400 is marked "on a plan" because the seat plan's fee already paid for most of it. The bills add up to 820. They differ from 950 because the seat plan covered 350 of its 400 for a fee of 200, and the Anthropic API bill has 20 that no message explains: 950 − 350 + 200 + 20 = 820. A report by client also divides the seat plan's fee of 200 by each client's share of the 950: 168.42 to Acme and 31.58 to no client, beside the cost; see [Seat plans and clients](/account/bills#seat-fees).
 
 Every slice of the same 950: person Mara 700, Tom 250. Feature KD-1 580, KD-2 120, Shop only 100, none 150. Label direct 700, project overhead 100, organization overhead 150. Project Shop 800, none 150. Client Acme 800. Team web 950. Department engineering 950. Contract `claude-team` 400, `openai-api` 300, `anthropic-api` 250.
 

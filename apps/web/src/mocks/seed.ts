@@ -70,6 +70,8 @@ export interface MockContract {
   kind: "metered" | "flat";
   /** Nanos of US dollars, flat contracts only. */
   fee: number | null;
+  /** Fixed shares of a flat contract's fee; left out, it follows usage. */
+  fee_shares?: { by: string; percents: Record<string, number> } | null;
 }
 
 /** A contract set by hand on a whole session. */

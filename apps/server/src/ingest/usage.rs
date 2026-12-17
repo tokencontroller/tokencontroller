@@ -73,13 +73,41 @@ pub fn provider_field_in_tokens(name: &str) -> String {
     )
 }
 
+/// What one usage object holds: the counts of the call itself, and the
+/// calls inside it that another model made and that are billed at that
+/// model's prices, such as Anthropic's advisor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageRead {
+    /// The call's counts, by kind.
+    pub tokens: TokensInput,
+    /// The calls of another model, in the order the response lists them.
+    pub other_model_calls: Vec<OtherModelCall>,
+}
+
+/// A call inside one API response that another model made, such as an
+/// Anthropic `advisor_message` iteration. It becomes a message of its own,
+/// so it is priced at its model's rates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherModelCall {
+    /// What the response calls it, such as `advisor_message`.
+    pub kind: String,
+    /// The model the response names; `None` when it names none.
+    pub model: Option<String>,
+    pub tokens: TokensInput,
+}
+
 /// Reads a provider's usage object into token kinds.
+///
+/// A field the reading below does not know is left as it came: it stays
+/// in the received record and does not count. Providers add fields often,
+/// and a call that happened must never be refused for one.
 ///
 /// # Errors
 ///
-/// An [`EntryError`] naming the field that is missing, is not a count, or
-/// belongs to the other provider's shape.
-pub fn read(format: UsageFormat, usage: &Value) -> Result<TokensInput, EntryError> {
+/// An [`EntryError`] naming the field that is missing or is not a count,
+/// or, when the object has the other provider's shape, the format that
+/// fits.
+pub fn read(format: UsageFormat, usage: &Value) -> Result<UsageRead, EntryError> {
     if !usage.is_object() {
         return Err(EntryError(
             "usage must be the provider's usage object, such as {\"input_tokens\": 1840, \"output_tokens\": 420}".to_owned(),
@@ -87,7 +115,10 @@ pub fn read(format: UsageFormat, usage: &Value) -> Result<TokensInput, EntryErro
     }
     match format {
         UsageFormat::Anthropic => anthropic(usage),
-        UsageFormat::Openai => openai(usage),
+        UsageFormat::Openai => Ok(UsageRead {
+            tokens: openai(usage)?,
+            other_model_calls: Vec::new(),
+        }),
     }
 }
 
@@ -100,13 +131,14 @@ fn at<'a>(usage: &'a Value, path: &[&str]) -> Option<&'a Value> {
     (!value.is_null()).then_some(value)
 }
 
-/// The count at `path`: `None` when left out or `null`.
-fn count(usage: &Value, path: &[&str]) -> Result<Option<u64>, EntryError> {
-    at(usage, path)
+/// The count at `path` below `object`, which the sender sees as `name`
+/// (`usage`, or `usage.iterations[1]`): `None` when left out or `null`.
+fn count_in(object: &Value, name: &str, path: &[&str]) -> Result<Option<u64>, EntryError> {
+    at(object, path)
         .map(|value| {
             value.as_u64().ok_or_else(|| {
                 EntryError(format!(
-                    "usage.{} must be a whole number of 0 or more, not {value}",
+                    "{name}.{} must be a whole number of 0 or more, not {value}",
                     path.join(".")
                 ))
             })
@@ -114,14 +146,24 @@ fn count(usage: &Value, path: &[&str]) -> Result<Option<u64>, EntryError> {
         .transpose()
 }
 
-/// The count at `path`, which the provider always sends.
-fn required(usage: &Value, path: &[&str]) -> Result<u64, EntryError> {
-    count(usage, path)?.ok_or_else(|| {
+/// The count at `path`: `None` when left out or `null`.
+fn count(usage: &Value, path: &[&str]) -> Result<Option<u64>, EntryError> {
+    count_in(usage, "usage", path)
+}
+
+/// The count at `path` below `object`, which the provider always sends.
+fn required_in(object: &Value, name: &str, path: &[&str]) -> Result<u64, EntryError> {
+    count_in(object, name, path)?.ok_or_else(|| {
         EntryError(format!(
-            "usage.{} is missing: send the usage object as the provider returned it",
+            "{name}.{} is missing: send the usage object as the provider returned it",
             path.join(".")
         ))
     })
+}
+
+/// The count at `path`, which the provider always sends.
+fn required(usage: &Value, path: &[&str]) -> Result<u64, EntryError> {
+    required_in(usage, "usage", path)
 }
 
 /// Refuses a field that only the other provider's shape has, naming the
@@ -135,35 +177,112 @@ fn refuse_other_shape(usage: &Value, fields: &[&str], fits: &str) -> Result<(), 
     }
 }
 
-fn anthropic(usage: &Value) -> Result<TokensInput, EntryError> {
-    refuse_other_shape(
-        usage,
-        &[
-            "prompt_tokens",
-            "completion_tokens",
-            "input_tokens_details",
-            "output_tokens_details",
-        ],
-        "openai",
-    )?;
+/// Adds `more` to `tokens`, kind by kind.
+fn add(tokens: &mut TokensInput, more: &TokensInput) -> Result<(), EntryError> {
+    let too_many = || EntryError("usage holds too many tokens to add up".to_owned());
+    let sum = |one: Option<u64>, two: Option<u64>| match (one, two) {
+        (None, None) => Ok(None),
+        (one, two) => one
+            .unwrap_or(0)
+            .checked_add(two.unwrap_or(0))
+            .map(Some)
+            .ok_or_else(too_many),
+    };
+    tokens.input = sum(tokens.input, more.input)?;
+    tokens.output = sum(tokens.output, more.output)?;
+    tokens.cache_read = sum(tokens.cache_read, more.cache_read)?;
+    tokens.cache_write = sum(tokens.cache_write, more.cache_write)?;
+    for (kind, count) in &more.other {
+        let entry = tokens.other.entry(kind.clone()).or_insert(0);
+        *entry = entry.checked_add(*count).ok_or_else(too_many)?;
+    }
+    Ok(())
+}
+
+fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
+    // Fields of OpenAI's shape that change what input_tokens means: with
+    // them, the object is OpenAI's and would be counted wrong here. Any
+    // other field is left as it came: Anthropic's object grows
+    // (output_tokens_details, inference_geo, service_tier, speed,
+    // iterations) and a field it adds must never turn a real call away.
+    refuse_other_shape(usage, &["prompt_tokens", "completion_tokens"], "openai")?;
+    let openai_input_details = ["cached_tokens", "cache_write_tokens"]
+        .iter()
+        .any(|name| at(usage, &["input_tokens_details", name]).is_some());
+    if openai_input_details {
+        return Err(EntryError(
+            "usage.input_tokens_details belongs to the openai usage object: set usage_format to \"openai\"".to_owned(),
+        ));
+    }
+    let mut read = UsageRead {
+        tokens: anthropic_counts(usage, "usage")?,
+        other_model_calls: Vec::new(),
+    };
+    // The top-level counts cover the iterations of type "message" only.
+    // Every other iteration, such as a compaction, is billed on top: by
+    // the same model when it names none, else by the model it names, such
+    // as an advisor.
+    let Some(iterations) = at(usage, &["iterations"]) else {
+        return Ok(read);
+    };
+    let iterations = iterations.as_array().ok_or_else(|| {
+        EntryError("usage.iterations must be a list, as Anthropic sends it".to_owned())
+    })?;
+    for (index, iteration) in iterations.iter().enumerate() {
+        let name = format!("usage.iterations[{index}]");
+        let kind = iteration
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if kind == "message" {
+            continue;
+        }
+        let tokens = anthropic_counts(iteration, &name)?;
+        match iteration.get("model").and_then(Value::as_str) {
+            Some(model) => read.other_model_calls.push(OtherModelCall {
+                kind: kind.to_owned(),
+                model: Some(model.to_owned()),
+                tokens,
+            }),
+            None => add(&mut read.tokens, &tokens)?,
+        }
+    }
+    Ok(read)
+}
+
+/// The counts of one Anthropic usage object or one of its iterations,
+/// which the sender sees as `name`.
+fn anthropic_counts(usage: &Value, name: &str) -> Result<TokensInput, EntryError> {
     let mut tokens = TokensInput {
-        input: Some(required(usage, &["input_tokens"])?),
-        output: Some(required(usage, &["output_tokens"])?),
-        cache_read: count(usage, &["cache_read_input_tokens"])?,
+        input: Some(required_in(usage, name, &["input_tokens"])?),
+        // Thinking tokens (output_tokens_details.thinking_tokens) are
+        // inside the output tokens: never counted a second time.
+        output: Some(required_in(usage, name, &["output_tokens"])?),
+        cache_read: count_in(usage, name, &["cache_read_input_tokens"])?,
         ..TokensInput::default()
     };
-    let written = count(usage, &["cache_creation_input_tokens"])?;
+    let written = count_in(usage, name, &["cache_creation_input_tokens"])?;
     if at(usage, &["cache_creation"]).is_some() {
-        let five = count(usage, &["cache_creation", "ephemeral_5m_input_tokens"])?.unwrap_or(0);
-        let hour = count(usage, &["cache_creation", "ephemeral_1h_input_tokens"])?.unwrap_or(0);
+        let five = count_in(
+            usage,
+            name,
+            &["cache_creation", "ephemeral_5m_input_tokens"],
+        )?
+        .unwrap_or(0);
+        let hour = count_in(
+            usage,
+            name,
+            &["cache_creation", "ephemeral_1h_input_tokens"],
+        )?
+        .unwrap_or(0);
         let sum = five
             .checked_add(hour)
-            .ok_or_else(|| EntryError("usage.cache_creation is too large to add up".to_owned()))?;
+            .ok_or_else(|| EntryError(format!("{name}.cache_creation is too large to add up")))?;
         if let Some(written) = written
             && written != sum
         {
             return Err(EntryError(format!(
-                "usage.cache_creation_input_tokens is {written} but usage.cache_creation adds up to {sum}; Anthropic sends them equal"
+                "{name}.cache_creation_input_tokens is {written} but {name}.cache_creation adds up to {sum}; Anthropic sends them equal"
             )));
         }
         tokens
@@ -177,7 +296,7 @@ fn anthropic(usage: &Value) -> Result<TokensInput, EntryError> {
     }
     // A web search is charged apart from the tokens. Web fetches cost
     // nothing beyond the tokens they bring in, so they are left out.
-    if let Some(searches) = count(usage, &["server_tool_use", "web_search_requests"])? {
+    if let Some(searches) = count_in(usage, name, &["server_tool_use", "web_search_requests"])? {
         tokens
             .other
             .insert(TokenKind::WEB_SEARCH.to_string(), searches);
@@ -288,8 +407,20 @@ pub struct ProviderUsageSchema {
     pub server_tool_use: Option<AnthropicServerToolUse>,
     /// `OpenAI` Responses: what the input tokens hold.
     pub input_tokens_details: Option<OpenaiInputDetails>,
-    /// `OpenAI` Responses: what the output tokens hold.
+    /// Anthropic and `OpenAI` Responses: what the output tokens hold.
     pub output_tokens_details: Option<OpenaiOutputDetails>,
+    /// Anthropic: the sampling steps of the call. The top-level counts
+    /// hold the steps of type `message`; every other step is counted on
+    /// top, as a message of its own when it names another model.
+    pub iterations: Option<Vec<AnthropicIteration>>,
+    /// Anthropic: where the call ran, such as `global` or `us`. Kept; does
+    /// not count.
+    pub inference_geo: Option<String>,
+    /// Anthropic and `OpenAI`: the service tier, such as `standard` or
+    /// `batch`. Kept; does not count.
+    pub service_tier: Option<String>,
+    /// Anthropic: `standard` or `fast`. Kept; does not count.
+    pub speed: Option<String>,
     /// `OpenAI` Chat Completions: every input token, cached ones included.
     pub prompt_tokens: Option<u64>,
     /// `OpenAI` Chat Completions: output tokens, reasoning included.
@@ -340,11 +471,29 @@ pub struct OpenaiCacheWriteDetails {
     pub ttl_12h_tokens: Option<u64>,
 }
 
-/// `OpenAI`'s `output_tokens_details` or `completion_tokens_details`.
+/// `output_tokens_details` (Anthropic and `OpenAI`) or
+/// `completion_tokens_details` (`OpenAI`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToSchema)]
 pub struct OpenaiOutputDetails {
-    /// Already inside the output tokens; not counted again.
+    /// `OpenAI`: already inside the output tokens; not counted again.
     pub reasoning_tokens: Option<u64>,
+    /// Anthropic: already inside the output tokens; not counted again.
+    pub thinking_tokens: Option<u64>,
+}
+
+/// One entry of Anthropic's `usage.iterations`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToSchema)]
+pub struct AnthropicIteration {
+    /// `message` (inside the top-level counts), `compaction`,
+    /// `advisor_message` or another step.
+    #[schema(rename = "type")]
+    pub kind: Option<String>,
+    /// The model of an advisor step.
+    pub model: Option<String>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_creation_input_tokens: Option<u64>,
+    pub cache_read_input_tokens: Option<u64>,
 }
 
 #[cfg(test)]
@@ -353,13 +502,17 @@ mod tests {
 
     use super::*;
 
+    fn tokens_read(format: UsageFormat, usage: &Value) -> Result<TokensInput, EntryError> {
+        read(format, usage).map(|read| read.tokens)
+    }
+
     fn kind(tokens: &TokensInput, name: &str) -> Option<u64> {
         tokens.other.get(name).copied()
     }
 
     #[test]
     fn an_anthropic_usage_object_is_read_as_it_came() {
-        let tokens = read(
+        let tokens = tokens_read(
             UsageFormat::Anthropic,
             &json!({
                 "input_tokens": 2048,
@@ -382,7 +535,7 @@ mod tests {
         assert_eq!(kind(&tokens, "web_fetch"), None);
 
         // Without the breakdown, the writes are of unknown length.
-        let plain = read(
+        let plain = tokens_read(
             UsageFormat::Anthropic,
             &json!({"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 7}),
         )
@@ -390,7 +543,7 @@ mod tests {
         assert_eq!(plain.cache_write, Some(7));
         assert!(plain.other.is_empty());
 
-        let uneven = read(
+        let uneven = tokens_read(
             UsageFormat::Anthropic,
             &json!({"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": 9,
                     "cache_creation": {"ephemeral_5m_input_tokens": 4}}),
@@ -404,7 +557,7 @@ mod tests {
 
     #[test]
     fn openai_cached_tokens_come_out_of_input_and_reasoning_stays_in_output() {
-        let responses = read(
+        let responses = tokens_read(
             UsageFormat::Openai,
             &json!({
                 "input_tokens": 1840,
@@ -420,7 +573,7 @@ mod tests {
         assert_eq!(responses.output, Some(420));
         assert!(responses.other.is_empty(), "{:?}", responses.other);
 
-        let chat = read(
+        let chat = tokens_read(
             UsageFormat::Openai,
             &json!({
                 "prompt_tokens": 1840,
@@ -434,7 +587,7 @@ mod tests {
         assert_eq!(chat, responses);
 
         // Null details, as some servers send, read as none.
-        let bare = read(
+        let bare = tokens_read(
             UsageFormat::Openai,
             &json!({"prompt_tokens": 10, "completion_tokens": 2, "prompt_tokens_details": null}),
         )
@@ -444,7 +597,7 @@ mod tests {
 
     #[test]
     fn openai_cache_writes_come_out_of_input_by_how_long_they_are_kept() {
-        let tokens = read(
+        let tokens = tokens_read(
             UsageFormat::Openai,
             &json!({
                 "input_tokens": 12000,
@@ -463,7 +616,7 @@ mod tests {
         assert_eq!(kind(&tokens, "cache_write_12h"), Some(4000));
         assert_eq!(tokens.cache_write, None);
 
-        let plain = read(
+        let plain = tokens_read(
             UsageFormat::Openai,
             &json!({"input_tokens": 100, "output_tokens": 1,
                     "input_tokens_details": {"cache_write_tokens": 40}}),
@@ -471,7 +624,7 @@ mod tests {
         .unwrap();
         assert_eq!((plain.input, plain.cache_write), (Some(60), Some(40)));
 
-        let uneven = read(
+        let uneven = tokens_read(
             UsageFormat::Openai,
             &json!({"input_tokens": 100, "output_tokens": 1,
                     "input_tokens_details": {"cache_write_tokens": 40,
@@ -483,7 +636,7 @@ mod tests {
 
     #[test]
     fn a_usage_object_that_does_not_fit_names_its_field() {
-        let wrong = |format, usage: Value| read(format, &usage).unwrap_err().0;
+        let wrong = |format, usage: Value| tokens_read(format, &usage).unwrap_err().0;
         assert!(
             wrong(
                 UsageFormat::Anthropic,
@@ -497,6 +650,14 @@ mod tests {
                 json!({"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 5})
             )
             .contains("set usage_format to \"anthropic\"")
+        );
+        assert!(
+            wrong(
+                UsageFormat::Anthropic,
+                json!({"input_tokens": 10, "output_tokens": 1,
+                       "input_tokens_details": {"cached_tokens": 8}})
+            )
+            .contains("usage.input_tokens_details belongs to the openai usage object")
         );
         assert!(
             wrong(UsageFormat::Anthropic, json!({"output_tokens": 1}))
@@ -532,5 +693,141 @@ mod tests {
                 .contains("must be \"anthropic\" or \"openai\"")
         );
         assert_eq!(UsageFormat::parse("openai").unwrap(), UsageFormat::Openai);
+    }
+
+    /// A real Claude Haiku call through `claude -p --output-format json`
+    /// (round-2 simulation, persona 5), as Anthropic returned its usage.
+    fn real_anthropic_usage() -> Value {
+        json!({
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 12324,
+            "cache_read_input_tokens": 14494,
+            "output_tokens": 5,
+            "output_tokens_details": {"thinking_tokens": 0},
+            "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0},
+            "service_tier": "standard",
+            "cache_creation": {"ephemeral_1h_input_tokens": 12324, "ephemeral_5m_input_tokens": 0},
+            "inference_geo": "global",
+            "iterations": [{
+                "type": "message",
+                "input_tokens": 2,
+                "output_tokens": 5,
+                "cache_read_input_tokens": 14494,
+                "cache_creation_input_tokens": 12324,
+                "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 12324}
+            }],
+            "speed": "standard"
+        })
+    }
+
+    #[test]
+    fn a_real_anthropic_usage_object_of_today_is_read() {
+        let got = read(UsageFormat::Anthropic, &real_anthropic_usage()).unwrap();
+        let tokens = &got.tokens;
+        assert_eq!(tokens.input, Some(2));
+        assert_eq!(tokens.output, Some(5));
+        assert_eq!(tokens.cache_read, Some(14494));
+        assert_eq!(kind(tokens, "cache_write_1h"), Some(12324));
+        assert_eq!(kind(tokens, "cache_write_5m"), Some(0));
+        assert_eq!(kind(tokens, "web_search"), Some(0));
+        // The one "message" iteration is the top-level counts again.
+        assert!(got.other_model_calls.is_empty());
+    }
+
+    #[test]
+    fn anthropic_thinking_tokens_stay_inside_output() {
+        let tokens = tokens_read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 10, "output_tokens": 900,
+                    "output_tokens_details": {"thinking_tokens": 700}}),
+        )
+        .unwrap();
+        assert_eq!(tokens.output, Some(900));
+        assert!(tokens.other.is_empty(), "{:?}", tokens.other);
+    }
+
+    #[test]
+    fn fields_anthropic_adds_later_are_left_as_they_came() {
+        let tokens = tokens_read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 10, "output_tokens": 5,
+                    "some_future_field": {"nested": [1, 2]}, "another": "text",
+                    "input_tokens_details": {"something_new": 3}}),
+        )
+        .unwrap();
+        assert_eq!((tokens.input, tokens.output), (Some(10), Some(5)));
+        assert!(tokens.other.is_empty(), "{:?}", tokens.other);
+    }
+
+    #[test]
+    fn a_compaction_iteration_is_counted_on_top_of_the_message() {
+        // Anthropic's own example: the top-level counts leave the
+        // compaction step out.
+        let tokens = tokens_read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 23000, "output_tokens": 1000, "iterations": [
+                {"type": "compaction", "input_tokens": 180_000, "output_tokens": 3500,
+                 "cache_read_input_tokens": 40},
+                {"type": "message", "input_tokens": 23000, "output_tokens": 1000}
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(tokens.input, Some(203_000));
+        assert_eq!(tokens.output, Some(4500));
+        assert_eq!(tokens.cache_read, Some(40));
+
+        // Compaction on demand: the top level is zero, the step is all.
+        let on_demand = tokens_read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 0, "output_tokens": 0, "iterations": [
+                {"type": "compaction", "input_tokens": 144, "output_tokens": 276}]}),
+        )
+        .unwrap();
+        assert_eq!((on_demand.input, on_demand.output), (Some(144), Some(276)));
+    }
+
+    #[test]
+    fn an_advisor_iteration_is_a_call_of_its_own_model() {
+        let got = read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 1760, "cache_read_input_tokens": 412,
+                    "cache_creation_input_tokens": 0, "output_tokens": 531, "iterations": [
+                {"type": "message", "input_tokens": 412, "cache_read_input_tokens": 0,
+                 "cache_creation_input_tokens": 0, "output_tokens": 89},
+                {"type": "advisor_message", "model": "claude-opus-5-5", "input_tokens": 823,
+                 "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 1612},
+                {"type": "message", "input_tokens": 1348, "cache_read_input_tokens": 412,
+                 "cache_creation_input_tokens": 0, "output_tokens": 442}
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(got.tokens.input, Some(1760));
+        assert_eq!(got.tokens.output, Some(531));
+        assert_eq!(got.other_model_calls.len(), 1);
+        let advisor = got.other_model_calls.first().unwrap();
+        assert_eq!(advisor.kind, "advisor_message");
+        assert_eq!(advisor.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(advisor.tokens.input, Some(823));
+        assert_eq!(advisor.tokens.output, Some(1612));
+        assert_eq!(advisor.tokens.cache_write, Some(0));
+
+        let broken = read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 1, "output_tokens": 1, "iterations": [
+                {"type": "compaction", "output_tokens": 3}]}),
+        )
+        .unwrap_err();
+        assert!(
+            broken
+                .0
+                .contains("usage.iterations[0].input_tokens is missing"),
+            "{broken}"
+        );
+        let not_a_list = read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 1, "output_tokens": 1, "iterations": {"type": "message"}}),
+        )
+        .unwrap_err();
+        assert!(not_a_list.0.contains("must be a list"), "{not_a_list}");
     }
 }

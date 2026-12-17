@@ -293,6 +293,7 @@ fn records(world: &World, with_echoes: bool) -> Outcome<Vec<Record>> {
                 provider: "anthropic".to_owned(),
                 kind: ContractKind::Flat,
                 fee: Some(usd("20")?),
+                fee_shares: None,
             }),
         }));
     }
