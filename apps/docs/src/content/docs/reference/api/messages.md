@@ -40,7 +40,7 @@ Content-Type: application/json
   "feature": "KD-1",
   "signals": {
     "branch": "KD-1-saved-addresses",
-    "repository": "github.com/kestrel/shop",
+    "repository": "kestrel/shop",
     "organization.id": "kestrel-team"
   }
 }
@@ -170,7 +170,7 @@ GET /api/v1/messages?from=2026-03-01&to=2026-03-31&session_id=S2&as_of=2026-04-0
       "signals": {
         "branch": "KD-1-payment-component",
         "working_directory": null,
-        "repository": "github.com/kestrel/shop",
+        "repository": "kestrel/shop",
         "pull_request": null,
         "pull_request_title": null,
         "subagent_type": null,

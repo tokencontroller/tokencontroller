@@ -224,22 +224,24 @@ fn split_events(
                 tags: json::tags(&split.tags)?,
             });
         }
-        splits.push(Split {
-            target: SplitTarget::Session(session.clone()),
-            parts,
-        });
+        if checked.fractions_per_message {
+            for message in &checked.messages {
+                splits.push(Split {
+                    target: message_target(session, &message.message_id)?,
+                    parts: parts.clone(),
+                });
+            }
+        } else {
+            splits.push(Split {
+                target: SplitTarget::Session(session.clone()),
+                parts,
+            });
+        }
     } else {
         for split in &checked.splits {
             let tags = json::tags(&split.tags)?;
             for id in &split.message_ids {
-                splits.push(Split::whole(
-                    SplitTarget::Message {
-                        session_id: session.clone(),
-                        message_id: MessageId::new(id)
-                            .map_err(|error| ApiError::BadRequest(error.to_string()))?,
-                    },
-                    tags.clone(),
-                ));
+                splits.push(Split::whole(message_target(session, id)?, tags.clone()));
             }
         }
     }
@@ -248,6 +250,14 @@ fn split_events(
         events.push(crate::splits::event_for(log, split, person, at)?);
     }
     Ok(events)
+}
+
+fn message_target(session: &SessionId, message_id: &str) -> Result<SplitTarget, ApiError> {
+    Ok(SplitTarget::Message {
+        session_id: session.clone(),
+        message_id: MessageId::new(message_id)
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?,
+    })
 }
 
 /// A label as the token entries answer and the docs spell it, the same
@@ -523,7 +533,10 @@ fn telemetry_record(
     received: Option<&str>,
 ) -> Result<Message, ApiError> {
     let mut signals = tokencontroller_core::Signals {
-        repository: message.repository.clone(),
+        // One spelling, owner/name, whatever the sender wrote.
+        repository: message.repository.as_deref().map(|raw| {
+            tokencontroller_core::repository::name(raw).unwrap_or_else(|| raw.to_owned())
+        }),
         resource: person.with_ids(&message.attributes, &message.person_ids),
         ..Default::default()
     };

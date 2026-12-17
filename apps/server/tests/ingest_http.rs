@@ -1684,3 +1684,65 @@ async fn the_docs_quick_start_runs_on_a_new_organization(pool: PgPool) {
         json!(["client: acme", "project: support"])
     );
 }
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn what_tc_export_writes_is_imported(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // The header `tc export --csv` writes, a message in one part and a
+    // message split in two.
+    let file = "agent_harness,model,started_at,ended_at,tokens.input,tokens.output,tokens.cache_read,tokens.cache_write,tokens.cache_write_5m,tokens.cache_write_1h,tokens.web_search,summary,feature,project,session_id,message_id,fraction,cost,currency,label,status,assigned_by,reported_cost\n\
+                claude-code,claude-sonnet-5,2026-09-18T09:12:00Z,2026-09-18T09:12:00Z,100,20,0,0,0,0,0,Cart fix,KD-214,,s-1,m-1,1,0.01,USD,assigned,open,rule,\n\
+                claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,KD-214,,s-1,m-2,0.6,0.01,USD,assigned,open,hand,\n\
+                claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,KD-215,,s-1,m-2,0.4,0.01,USD,assigned,open,hand,\n";
+    let preview = send(
+        &kestrel.app,
+        "/api/v1/token-entries/csv/preview",
+        &kestrel.session,
+        "text/csv",
+        file.as_bytes().to_vec(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.json);
+    assert_eq!(preview.json["ready"], 2, "{}", preview.json);
+    assert_eq!(preview.json["problems"], json!([]));
+    let imported = send(
+        &kestrel.app,
+        "/api/v1/token-entries/csv",
+        &kestrel.session,
+        "text/csv",
+        file.as_bytes().to_vec(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.json);
+    let entries = imported.json["token_entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries.iter().all(|entry| entry["messages"] == 1),
+        "{}",
+        imported.json
+    );
+    // m-2's parts split m-2 alone: m-1, sent whole, stays one line on KD-214.
+    let state = AppState::new(pool.clone(), config(), kestrel.forwarder.clone());
+    let log = tokencontroller_server::events::Log::load(&state, kestrel.organization_id)
+        .await
+        .unwrap();
+    let fold = log.fold(time::OffsetDateTime::now_utc()).unwrap();
+    let parts = |message: &str| -> Vec<String> {
+        fold.lines()
+            .iter()
+            .filter(|line| line.message_id.as_str() == message)
+            .map(|line| {
+                line.tags
+                    .get(&tokencontroller_core::TagName::feature())
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    assert_eq!(parts("m-1"), vec!["KD-214".to_owned()]);
+    assert_eq!(parts("m-2"), vec!["KD-214".to_owned(), "KD-215".to_owned()]);
+}
