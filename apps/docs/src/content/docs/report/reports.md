@@ -40,13 +40,17 @@ The web app shows this line under the total when some cost is on a plan or has n
 
 A cost report also shows the fees of seat plans whose bill starts in its range, divided over its rows: by each row's share of the month's agent cost, or by fixed shares set on the contract (see [Seat plans and clients](/account/bills#seat-fees)). In the worked month, by client:
 
-| Client | Cost | Seat plan fees |
-| --- | ---: | ---: |
-| Acme | 800 | 168.42 |
-| No client | 150 | 31.58 |
-| Total | 950 | 200.00 |
+| Client | Cost | Seat plan fees | No message explains |
+| --- | ---: | ---: | ---: |
+| Acme | 800 | 168.42 | 0.00 |
+| No client | 150 | 31.58 | 20.00 |
+| Total | 950 | 200.00 | 20.00 |
 
-The fees stand in a column of their own and are never in the cost. They add up to the fees on the bills, so cost plus seat plan fees is the money a row stands for. Grouped by model, day, label or agent, a fee belongs to no row, and the report shows only its total. The CSV has the column `seat_fees`.
+The fees stand in a column of their own and are never in the cost. They add up to the fees on the bills, so cost plus seat plan fees is the money a row stands for. Grouped by model, day, label or agent, a fee belongs to no row, and the report shows only its total. The CSV has the column `seat_fees`. A fee invoiced in another currency, such as a Claude Team plan in euros, is converted at the rate of its bill's last day; until that rate is known it is left out.
+
+## What bills have that no message explains {#unexplained}
+
+A pay-as-you-go bill can hold more than its messages explain: usage sent by no agent, such as the provider's own chat app or a job without telemetry. The report shows that part of each bill whose range starts in it beside the cost, like the seat plan fees: the 20 of the `anthropic-api` bill above. It carries only its contract, so it is on that contract's row when you group by contract, and on the row with no client, project or person otherwise; a filter on a client leaves it out. With the seat plan fees, a month whose only data is its bills still shows them: the money paid that no message accounts for. Each bill's own check is under [Bills](/account/bills#reconciliation). The CSV has the column `unexplained_bills`.
 
 ## Not priced yet {#not-priced}
 

@@ -109,6 +109,10 @@ function CostTab({ query }: { query: ReportQuery }) {
   const fees = Number(data.seat_fees) !== 0;
   const feeColumn = fees && data.rows.some((r) => r.seat_fees !== null && r.seat_fees !== undefined);
   const shareText = (value: string) => `${(Number(value) * 100).toFixed(1)} %`;
+  // What bills have that no message explains, such as a pay-as-you-go bill
+  // with no usage sent: beside the cost too, on its contract's row.
+  const open = Number(data.unexplained_bills) !== 0;
+  const openColumn = open && data.rows.some((r) => r.unexplained_bills !== null && r.unexplained_bills !== undefined);
   return (
     <Section title={describeFilter(data.filter)} flush>
       <div className="flex flex-wrap items-baseline gap-x-3 px-5 pb-4">
@@ -121,6 +125,13 @@ function CostTab({ query }: { query: ReportQuery }) {
           Seat plan fees, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
           <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or ChatGPT Business, goes to each row by its share of that month's agent cost, or by fixed shares set on the contract under Bills. A month with no agent use leaves it on no client.</Hint>
+        </div>
+      ) : null}
+      {open ? (
+        <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Billed, no message explains">
+          Billed, no message explains, not in the cost{" "}
+          <span className="font-medium text-ink"><Amount value={data.unexplained_bills} currency={data.currency} /></span>
+          <Hint label="About what no message explains">The part of each bill starting in this range that no message accounts for yet, such as a pay-as-you-go bill whose usage was never sent. It is on its contract and on no client. See each bill's check under Bills.</Hint>
         </div>
       ) : null}
       <MissingRate note={data.missing_rate} />
@@ -141,8 +152,8 @@ function CostTab({ query }: { query: ReportQuery }) {
         empty="No cost in this filter and range."
         totals={{
           label: "Total",
-          values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}) },
-          csv: { amount: data.total, ...(feeColumn ? { seat_fees: data.seat_fees } : {}) },
+          values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}), ...(openColumn ? { unexplained_bills: <Amount value={data.unexplained_bills} currency={data.currency} /> } : {}) },
+          csv: { amount: data.total, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}) },
         }}
         csvAfter={[
           { label: "On a plan", values: { amount: data.on_a_plan } },
@@ -157,6 +168,9 @@ function CostTab({ query }: { query: ReportQuery }) {
           { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => r.amount },
           ...(feeColumn
             ? [{ key: "seat_fees", header: "Seat plan fees", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
+            : []),
+          ...(openColumn
+            ? [{ key: "unexplained_bills", header: "No message explains", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.unexplained_bills ?? "0")}</span> : <Amount value={r.unexplained_bills ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.unexplained_bills ?? "" }]
             : []),
         ]}
       />

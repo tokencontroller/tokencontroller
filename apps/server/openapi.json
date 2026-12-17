@@ -5973,7 +5973,8 @@
           "on_a_plan",
           "metered",
           "no_contract",
-          "seat_fees"
+          "seat_fees",
+          "unexplained_bills"
         ],
         "properties": {
           "as_of": {
@@ -6057,6 +6058,11 @@
             "type": "string",
             "example": "950.00"
           },
+          "unexplained_bills": {
+            "type": "string",
+            "description": "What the bills whose range starts in the range have that no message\nexplains, by their check, in the filter: the money paid that no\nusage accounts for yet. Beside the total, never in it.",
+            "example": "20.00"
+          },
           "unpriced_kinds": {
             "type": "array",
             "items": {
@@ -6106,6 +6112,14 @@
             "type": "string",
             "description": "The row's share of the total, a decimal fraction.",
             "example": "0.736842"
+          },
+          "unexplained_bills": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The row's part of what bills have that no message explains, such as\na pay-as-you-go bill with no usage sent: beside its cost and never\nin it. It carries only its contract, so it is on the contract's row,\nelse on the row with no value. `null` when the grouping cannot hold\nit, such as model or day.",
+            "example": "20.00"
           }
         }
       },

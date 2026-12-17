@@ -49,9 +49,9 @@ Authorization: Bearer tc_read_…
   "view": "money",
   "total": "950.00",
   "rows": [
-    { "key": null, "amount": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "52.63" },
-    { "key": "KD-1", "amount": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "122.11" },
-    { "key": "KD-2", "amount": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "25.26" }
+    { "key": null, "amount": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "52.63", "unexplained_bills": "20.00" },
+    { "key": "KD-1", "amount": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "122.11", "unexplained_bills": "0.00" },
+    { "key": "KD-2", "amount": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "25.26", "unexplained_bills": "0.00" }
   ],
   "count_errors": 0,
   "not_priced_models": [],
@@ -60,7 +60,8 @@ Authorization: Bearer tc_read_…
   "on_a_plan": "400.00",
   "metered": "550.00",
   "no_contract": "0.00",
-  "seat_fees": "200.00"
+  "seat_fees": "200.00",
+  "unexplained_bills": "20.00"
 }
 ```
 
@@ -68,7 +69,9 @@ The rows of one grouping add up to `total`: 250 + 580 + 120 = 950. The row with 
 
 `on_a_plan` is the part of `total` under a flat contract, which a fee pays: S1 under the seat plan `claude-team`. `metered` is the part under metered contracts and `no_contract` the part with no contract yet; the three add up to `total`. With `view=share` they are fractions too.
 
-`seat_fees` is the fee of each seat plan whose bill starts in the range, divided over the rows by their share of that range's agent cost, or by fixed shares set on the contract: the 200 of `claude-team` goes 580 to 120 to 250, like the cost. It is beside `total`, never in it, and the rows' `seat_fees` add up to it. A row's `seat_fees` is `null` when the grouping cannot hold a fee: `label`, `agent_harness`, `agent_name`, `model` and `day`. See [Seat plans and clients](/account/bills#seat-fees).
+`seat_fees` is the fee of each seat plan whose bill starts in the range, divided over the rows by their share of that range's agent cost, or by fixed shares set on the contract: the 200 of `claude-team` goes 580 to 120 to 250, like the cost. It is beside `total`, never in it, and the rows' `seat_fees` add up to it. A row's `seat_fees` is `null` when the grouping cannot hold a fee: `label`, `agent_harness`, `agent_name`, `model` and `day`. See [Seat plans and clients](/account/bills#seat-fees). A fee invoiced in another currency is converted at the rate of its bill's last day, and left out while that rate is not known.
+
+`unexplained_bills` is what the bills whose range starts in the range have that no message explains, by their [check](/reference/api/bills#reconciliation): the 20 of the `anthropic-api` bill, 270 against 250 of messages. Each part carries only its contract, so it is on the contract's row grouped by `contract`, and on the row with `key: null` otherwise; a filter that names another tag leaves it out. Beside `total`, never in it, `null` on a row where `seat_fees` is.
 
 `count_errors` are messages in the range with no counts. `not_priced_yet` counts the messages whose price is not certain yet, with their tokens added up by kind, such as `{"messages": 3, "tokens": {"input": 41200, "output": 6100}}`, and `not_priced_models` names their models; they are not in `total`, and show as their own line, never as zero. `unpriced_kinds` are token kinds with tokens and no price row, such as `cache_write_12h` before the table has a row for it: they are left out, and the rest of each message is priced. A kind that is already inside another, such as OpenAI's reasoning tokens inside output, should not be sent at all; see [Usage objects](/reference/token-entry#usage). See [Not priced yet](/reference/pricing-tables#unknown).
 
