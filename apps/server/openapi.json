@@ -8288,6 +8288,49 @@
         },
         "additionalProperties": false
       },
+      "NoIdSpend": {
+        "type": "object",
+        "description": "Spend on _no person_ whose agent sent no id at all, such as Codex or\nGemini CLI on an API key, or Copilot CLI without identity capture: one\ngroup per agent and machine. No id can claim it; a token for one person\nor an email set for the agent names the person from then on.",
+        "required": [
+          "agent",
+          "messages",
+          "sessions",
+          "cost",
+          "last_at"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The agent harness, such as `codex-cli`."
+          },
+          "cost": {
+            "type": "string",
+            "description": "Their cost, in `currency`; messages not priced yet add nothing."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine, where the agent named one."
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions those messages belong to.",
+            "minimum": 0
+          }
+        }
+      },
       "NotPricedYet": {
         "type": "object",
         "description": "The messages of a report that are not priced yet, never a silent zero.",
@@ -10262,12 +10305,13 @@
       },
       "TelemetryPeople": {
         "type": "object",
-        "description": "Telemetry's people: the ids that came with spend on _no person_, and\nthe unchecked ids that named members.",
+        "description": "Telemetry's people: the ids that came with spend on _no person_, the\nspend that came with none, and the unchecked ids that named members.",
         "required": [
           "currency",
           "no_person_messages",
           "no_person_cost",
           "no_person",
+          "no_id",
           "claimed"
         ],
         "properties": {
@@ -10280,6 +10324,13 @@
           },
           "currency": {
             "type": "string"
+          },
+          "no_id": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoIdSpend"
+            },
+            "description": "Messages on _no person_ that carry no id, by agent and machine, most\nmessages first."
           },
           "no_person": {
             "type": "array",

@@ -459,11 +459,14 @@ export function createDb(): Db {
     tokens: [{ id: "tok_bot", name: "review bot", kind: "service", person_id: ids.tom, shown_prefix: "tc_svc_9f2c", created_at: SETUP, last_used_at: "2026-04-09T02:00:00Z", needs_owner: false, pins_person: false }],
     telemetryPeople: {
       currency: "USD",
-      no_person_messages: 3,
-      no_person_cost: "4.20",
+      no_person_messages: 5,
+      no_person_cost: "5.10",
       no_person: [
         { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", hosts: ["tom-mbp"], last_at: "2026-04-08T15:10:00Z" },
         { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", hosts: ["mara-mbp"], last_at: "2026-04-07T09:30:00Z" },
+      ],
+      no_id: [
+        { agent: "codex-cli", host: "build-01", messages: 2, sessions: 1, cost: "0.90", last_at: "2026-04-09T11:20:00Z" },
       ],
       claimed: [
         { person: emails.mara, attribute: "user.email", id: emails.mara, messages: 12, hosts: ["mara-mbp"] },

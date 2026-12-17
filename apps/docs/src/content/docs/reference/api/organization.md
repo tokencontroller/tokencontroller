@@ -15,7 +15,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
 | `POST /members/import` | Invite people and set their attributes and other ids from a CSV file. | Org manager, in the web app |
-| `GET /telemetry-people` | Spend on no person with the ids it carried, and the ids that named members. | Org manager |
+| `GET /telemetry-people` | Spend on no person with the ids it carried, the spend that carried none, and the ids that named members. | Org manager |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
 | `GET /cutoff`, `POST /cutoff` | The cutoff; move it. | Anyone; org manager, in the web app |
 | `GET /submissions`, `POST /submissions` | Submissions you may see; submit your messages since your last submit. | Anyone, for themselves |
@@ -90,13 +90,16 @@ The person gets the link by mail; `tc connect` takes it too. `409` when the addr
   "no_person": [
     { "attribute": "user.email", "id": "mei.lin@fernhill-old.example", "messages": 9, "cost": "8.20", "hosts": ["mei-mbp"], "last_at": "2026-12-03T10:12:00Z" }
   ],
+  "no_id": [
+    { "agent": "codex-cli", "host": "build-01", "messages": 3, "sessions": 2, "cost": "3.25", "last_at": "2026-12-03T09:40:00Z" }
+  ],
   "claimed": [
     { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
   ]
 }
 ```
 
-`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
+`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
 
 ### Import from a CSV file {#import}
 
