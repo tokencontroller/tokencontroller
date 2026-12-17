@@ -59,8 +59,28 @@ pub struct ClaimedId {
     pub hosts: Vec<String>,
 }
 
-/// Telemetry's people: the ids that came with spend on _no person_, and
-/// the unchecked ids that named members.
+/// Spend on _no person_ whose agent sent no id at all, such as Codex or
+/// Gemini CLI on an API key, or Copilot CLI without identity capture: one
+/// group per agent and machine. No id can claim it; a token for one person
+/// or an email set for the agent names the person from then on.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NoIdSpend {
+    /// The agent harness, such as `codex-cli`.
+    pub agent: String,
+    /// The machine, where the agent named one.
+    pub host: Option<String>,
+    pub messages: u64,
+    /// Sessions those messages belong to.
+    pub sessions: u64,
+    /// Their cost, in `currency`; messages not priced yet add nothing.
+    pub cost: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub last_at: OffsetDateTime,
+}
+
+/// Telemetry's people: the ids that came with spend on _no person_, the
+/// spend that came with none, and the unchecked ids that named members.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TelemetryPeople {
     pub currency: String,
@@ -71,6 +91,9 @@ pub struct TelemetryPeople {
     /// Each id those messages carry, most messages first. A message with
     /// several ids shows under each.
     pub no_person: Vec<UnmatchedId>,
+    /// Messages on _no person_ that carry no id, by agent and machine, most
+    /// messages first.
+    pub no_id: Vec<NoIdSpend>,
     /// Ids that named a member, by member. Messages sent with an
     /// organization token for one person are not here: the token, not the
     /// agent, named them.
@@ -124,6 +147,7 @@ pub(super) async fn telemetry_people(
     let mut total_cost = Money::zero(currency);
     let mut unmatched: BTreeMap<(String, String), (UnmatchedId, Money)> = BTreeMap::new();
     let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
+    let mut no_id = NoIdGroups::default();
     for recorded in fold.messages() {
         let message = &recorded.value;
         let resource = &message.signals.resource;
@@ -135,7 +159,11 @@ pub(super) async fn telemetry_people(
                 .unwrap_or_else(|| Money::zero(currency));
             total_messages = total_messages.saturating_add(1);
             total_cost = total_cost.checked_add(cost).map_err(money_error)?;
-            for id in ids_of(resource) {
+            let ids = ids_of(resource);
+            if ids.is_empty() {
+                no_id.add(message, host, cost).map_err(money_error)?;
+            }
+            for id in ids {
                 let (entry, entry_cost) = unmatched
                     .entry((id.attribute.clone(), id.value.clone()))
                     .or_insert_with(|| {
@@ -195,8 +223,74 @@ pub(super) async fn telemetry_people(
         no_person_messages: total_messages,
         no_person_cost: json::money(total_cost),
         no_person,
+        no_id: no_id.finish(),
         claimed,
     }))
+}
+
+/// Spend with no id, grouped by agent and machine, with its cost and the
+/// sessions it came from.
+#[derive(Default)]
+struct NoIdGroups(BTreeMap<NoIdKey, NoIdGroup>);
+
+/// An agent and the machine it named, if any.
+type NoIdKey = (String, Option<String>);
+
+/// A group so far: its figures, its cost and its sessions.
+type NoIdGroup = (NoIdSpend, Option<Money>, BTreeSet<String>);
+
+impl NoIdGroups {
+    fn add(
+        &mut self,
+        message: &tokencontroller_core::Message,
+        host: Option<&String>,
+        cost: Money,
+    ) -> Result<(), tokencontroller_core::MoneyError> {
+        let (entry, entry_cost, sessions) = self
+            .0
+            .entry((message.agent_harness.clone(), host.cloned()))
+            .or_insert_with(|| {
+                (
+                    NoIdSpend {
+                        agent: message.agent_harness.clone(),
+                        host: host.cloned(),
+                        messages: 0,
+                        sessions: 0,
+                        cost: String::new(),
+                        last_at: message.at,
+                    },
+                    None,
+                    BTreeSet::new(),
+                )
+            });
+        entry.messages = entry.messages.saturating_add(1);
+        *entry_cost = Some(match entry_cost {
+            Some(sum) => sum.checked_add(cost)?,
+            None => cost,
+        });
+        entry.last_at = entry.last_at.max(message.at);
+        sessions.insert(message.session_id.to_string());
+        Ok(())
+    }
+
+    /// The groups, most messages first.
+    fn finish(self) -> Vec<NoIdSpend> {
+        let mut groups: Vec<NoIdSpend> = self
+            .0
+            .into_values()
+            .map(|(mut spend, cost, sessions)| {
+                spend.cost = cost.map(json::money).unwrap_or_default();
+                spend.sessions = u64::try_from(sessions.len()).unwrap_or(u64::MAX);
+                spend
+            })
+            .collect();
+        groups.sort_by(|a, b| {
+            b.messages
+                .cmp(&a.messages)
+                .then_with(|| a.agent.cmp(&b.agent))
+        });
+        groups
+    }
 }
 
 /// Adds a machine to a list once.

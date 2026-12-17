@@ -201,6 +201,25 @@ pub fn regional_names(model: &str, region: Option<&str>) -> Vec<String> {
     }
 }
 
+/// What a long prompt's rows have in front of the model's names: a model
+/// that costs more for a prompt over 100,000 tokens has its higher prices
+/// under `above_100k/<name>` (ADR 0037).
+pub const LONG_PROMPT_PREFIX: &str = "above_";
+
+/// The prompt size and the name under it of a long prompt's row name:
+/// `above_100k/batch/claude-haiku-5-5` is `(100_000,
+/// "batch/claude-haiku-5-5")`. `None` for any other name.
+#[must_use]
+pub fn long_prompt_name(name: &str) -> Option<(u64, &str)> {
+    let (threshold, model) = name.strip_prefix(LONG_PROMPT_PREFIX)?.split_once('/')?;
+    let thousands = threshold.strip_suffix('k')?;
+    if model.is_empty() || !thousands.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let tokens = thousands.parse::<u64>().ok()?.checked_mul(1_000)?;
+    Some((tokens, model))
+}
+
 /// Why a message has no cost figure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -266,6 +285,10 @@ pub struct PriceTable {
     /// The positions in `rows` of each model's rows.
     #[serde(skip)]
     by_model: BTreeMap<String, Vec<usize>>,
+    /// The long prompt names of each name the table has them for: under
+    /// `claude-haiku-5-5`, the threshold 100,000 and `above_100k/`.
+    #[serde(skip)]
+    long_prompts: BTreeMap<String, BTreeMap<Reverse<u64>, String>>,
 }
 
 /// A table as it is written down: the index is built again on reading.
@@ -277,15 +300,12 @@ struct TableRows {
 
 impl From<TableRows> for PriceTable {
     fn from(table: TableRows) -> Self {
-        let mut by_model: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut read = Self::new(table.currency);
         for (index, row) in table.rows.iter().enumerate() {
-            by_model.entry(row.model.clone()).or_default().push(index);
+            read.index(&row.model, index);
         }
-        Self {
-            currency: table.currency,
-            rows: table.rows,
-            by_model,
-        }
+        read.rows = table.rows;
+        read
     }
 }
 
@@ -297,6 +317,23 @@ impl PriceTable {
             currency,
             rows: Vec::new(),
             by_model: BTreeMap::new(),
+            long_prompts: BTreeMap::new(),
+        }
+    }
+
+    /// Finds the row at `index` by its model name from now on.
+    fn index(&mut self, model: &str, index: usize) {
+        self.by_model
+            .entry(model.to_owned())
+            .or_default()
+            .push(index);
+        if let Some((threshold, under)) = long_prompt_name(model)
+            && let Some(prefix) = model.strip_suffix(under)
+        {
+            self.long_prompts
+                .entry(under.to_owned())
+                .or_default()
+                .insert(Reverse(threshold), prefix.to_owned());
         }
     }
 
@@ -318,10 +355,7 @@ impl PriceTable {
                 right: row.per_million.currency(),
             });
         }
-        self.by_model
-            .entry(row.model.clone())
-            .or_default()
-            .push(self.rows.len());
+        self.index(&row.model, self.rows.len());
         self.rows.push(row);
         Ok(())
     }
@@ -367,6 +401,27 @@ impl PriceTable {
             })
             .map(|row| row.provider.as_str())
             .collect()
+    }
+
+    /// The names a call's rows go by when its prompt has `prompt` tokens:
+    /// for every threshold under it that the table has rows for, the names
+    /// with the threshold in front (`above_100k/batch/<model>`), highest
+    /// threshold first, then `names` themselves. A kind a long prompt's
+    /// rows leave out takes the price of the names under it.
+    fn by_prompt(&self, names: Vec<String>, prompt: u64) -> Vec<String> {
+        let prefixes: BTreeMap<&Reverse<u64>, &str> = names
+            .iter()
+            .filter_map(|name| self.long_prompts.get(name))
+            .flatten()
+            .filter(|(Reverse(threshold), _)| *threshold < prompt)
+            .map(|(threshold, prefix)| (threshold, prefix.as_str()))
+            .collect();
+        let mut long_first: Vec<String> = prefixes
+            .values()
+            .flat_map(|prefix| names.iter().map(move |name| format!("{prefix}{name}")))
+            .collect();
+        long_first.extend(names);
+        long_first
     }
 
     /// `p(c, provider, model, kind, as of date)`: among the rows valid on
@@ -531,7 +586,10 @@ impl PriceTable {
             return Ok(MessageCost::without(CostLabel::CountError));
         };
         let on = date_of(at);
-        let regional = priced_names(model.model, model.region, model.tier);
+        let regional = self.by_prompt(
+            priced_names(model.model, model.region, model.tier),
+            tokens.prompt(),
+        );
         let names: Vec<&str> = regional.iter().map(String::as_str).collect();
         let providers: Vec<&str> = match model.provider {
             Some(provider) if names.iter().any(|name| self.knows(provider, name, on)) => {
@@ -968,6 +1026,177 @@ mod tests {
         .unwrap();
         assert_eq!(cached.amount, Some(usd("9")));
         assert!(cached.unpriced_kinds.contains(&TokenKind::CACHE_READ));
+    }
+
+    #[test]
+    fn a_long_prompt_name_says_its_threshold_and_the_name_under_it() {
+        assert_eq!(
+            long_prompt_name("above_100k/claude-haiku-5-5"),
+            Some((100_000, "claude-haiku-5-5"))
+        );
+        assert_eq!(
+            long_prompt_name("above_272k/batch/us/gpt-6"),
+            Some((272_000, "batch/us/gpt-6"))
+        );
+        assert_eq!(long_prompt_name("above_0k/m"), Some((0, "m")));
+        for not_long in [
+            "claude-haiku-5-5",
+            "batch/above_100k/m",
+            "above_100k",
+            "above_100k/",
+            "above_k/m",
+            "above_100/m",
+            "above_+100k/m",
+            "above_1x0k/m",
+            "above_99999999999999999999k/m",
+            "below_100k/m",
+        ] {
+            assert_eq!(long_prompt_name(not_long), None, "{not_long}");
+        }
+    }
+
+    const HAIKU: &str = "claude-haiku-5-5";
+
+    /// Haiku 5.5 as Anthropic prices it: 0.10 and 0.50 per million, and
+    /// 0.50 and 2.50 for a prompt over 100,000 tokens; the Batch API half
+    /// of each; no long prompt row for cache writes.
+    fn haiku_table() -> PriceTable {
+        let mut table = PriceTable::new(Currency::USD);
+        for (model, kind, price) in [
+            (HAIKU, TokenKind::INPUT, "0.10"),
+            (HAIKU, TokenKind::OUTPUT, "0.50"),
+            (HAIKU, TokenKind::CACHE_READ, "0.01"),
+            (HAIKU, TokenKind::CACHE_WRITE, "0.125"),
+            ("above_100k/claude-haiku-5-5", TokenKind::INPUT, "0.50"),
+            ("above_100k/claude-haiku-5-5", TokenKind::OUTPUT, "2.50"),
+            ("above_100k/claude-haiku-5-5", TokenKind::CACHE_READ, "0.05"),
+            ("batch/claude-haiku-5-5", TokenKind::INPUT, "0.05"),
+            ("batch/claude-haiku-5-5", TokenKind::OUTPUT, "0.25"),
+            (
+                "above_100k/batch/claude-haiku-5-5",
+                TokenKind::INPUT,
+                "0.25",
+            ),
+            (
+                "above_100k/batch/claude-haiku-5-5",
+                TokenKind::OUTPUT,
+                "1.25",
+            ),
+            ("above_100k/other-model", TokenKind::INPUT, "9"),
+            ("above_50k/other-model", TokenKind::INPUT, "9"),
+        ] {
+            table
+                .insert(named(model, kind, price, PriceSource::Managed))
+                .unwrap();
+        }
+        table
+    }
+
+    fn haiku(table: &PriceTable, tier: Option<&str>, tokens: &TokenCounts) -> Option<Money> {
+        table
+            .cost_for(
+                Some(tokens),
+                Priced::model(Some("anthropic"), HAIKU).in_tier(tier),
+                MARCH,
+                None,
+                &Tags::new(),
+            )
+            .unwrap()
+            .amount
+    }
+
+    #[test]
+    fn a_prompt_over_a_threshold_is_priced_at_the_long_prompt_rows() {
+        let table = haiku_table();
+        let cost = |tokens: TokenCounts| haiku(&table, None, &tokens);
+        // 200k in and 20k out: 0.10 + 0.05, not 0.02 + 0.01.
+        assert_eq!(
+            cost(input(200_000).with(TokenKind::OUTPUT, 20_000)),
+            Some(usd("0.15"))
+        );
+        // Cache reads count toward the threshold and pay the higher price.
+        assert_eq!(
+            cost(
+                input(20_000)
+                    .with(TokenKind::CACHE_READ, 100_000)
+                    .with(TokenKind::OUTPUT, 10_000)
+            ),
+            Some(usd("0.04"))
+        );
+        // Exactly at the threshold is not over it.
+        assert_eq!(cost(input(100_000)), Some(usd("0.01")));
+        assert_eq!(cost(input(100_001)), Some(usd("0.0500005")));
+        assert_eq!(
+            cost(input(99_999).with(TokenKind::CACHE_WRITE, 1)),
+            Some(usd("0.010000025"))
+        );
+        // Output does not count toward the threshold.
+        assert_eq!(
+            cost(input(1_000).with(TokenKind::OUTPUT, 200_000)),
+            Some(usd("0.1001"))
+        );
+        // A kind without a long prompt row takes the model's own price.
+        assert_eq!(
+            cost(input(100_000).with(TokenKind::CACHE_WRITE, 100_000)),
+            Some(usd("0.0625"))
+        );
+        // A tier's long prompt rows go under the tier's name.
+        assert_eq!(
+            haiku(
+                &table,
+                Some("batch"),
+                &input(200_000).with(TokenKind::OUTPUT, 20_000)
+            ),
+            Some(usd("0.075"))
+        );
+        assert_eq!(
+            haiku(&table, Some("batch"), &input(100_000)),
+            Some(usd("0.005"))
+        );
+    }
+
+    #[test]
+    fn the_highest_threshold_under_the_prompt_wins() {
+        let mut haikus = haiku_table();
+        haikus
+            .insert(named(
+                "above_200k/claude-haiku-5-5",
+                TokenKind::INPUT,
+                "1",
+                PriceSource::Managed,
+            ))
+            .unwrap();
+        assert_eq!(haiku(&haikus, None, &input(250_000)), Some(usd("0.25")));
+        assert_eq!(haiku(&haikus, None, &input(200_000)), Some(usd("0.1")));
+        // Output has no 200k row and takes the 100k one.
+        assert_eq!(
+            haiku(
+                &haikus,
+                None,
+                &input(250_000).with(TokenKind::OUTPUT, 100_000)
+            ),
+            Some(usd("0.5"))
+        );
+        // A model with no long prompt rows is priced as before.
+        let mut plain = table();
+        plain
+            .insert(named(
+                "above_100k/claude-haiku-5-5",
+                TokenKind::INPUT,
+                "9",
+                PriceSource::Managed,
+            ))
+            .unwrap();
+        let sonnet = plain
+            .cost_of(
+                Some(&input(1_000_000)),
+                Some("anthropic"),
+                SONNET,
+                MARCH,
+                None,
+            )
+            .unwrap();
+        assert_eq!(sonnet.amount, Some(usd("3")));
     }
 
     #[test]

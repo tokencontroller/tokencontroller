@@ -33,8 +33,9 @@ test("an org manager reads the checks and adds a bill by hand", async ({ page })
 });
 
 // Docs: Bills, by hand. A seat plan typed in, in euros, under a new contract
-// named in plain words: its check shows at once, in US dollars, and the
-// contract shows the fee of its bill.
+// named in plain words: its check shows at once, in the organization's
+// reporting currency (US dollars here) with the bill as invoiced beside it,
+// and the contract shows the fee of its bill.
 test("a seat plan typed in shows under the checks with its fee", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "Bills");
@@ -53,6 +54,10 @@ test("a seat plan typed in shows under the checks with its fee", async ({ page }
   const check = page.getByRole("group", { name: /^chatgpt-business/ });
   // 180 euros at the mock's 1.25 dollars per euro.
   await expect(check.getByText("$225.00").first()).toBeVisible();
+  await expect(check.getByText("Invoiced")).toContainText("€180.00");
+  // No message yet: nothing is covered, so no green badge.
+  await expect(check.getByText("no usage yet")).toBeVisible();
+  await expect(check.getByText("covered", { exact: true })).toHaveCount(0);
   const contracts = page.getByRole("table", { name: "Contracts" });
   await expect(contracts.locator("tr").filter({ hasText: "chatgpt-business" }).getByText("€180.00").filter({ visible: true })).toBeVisible();
 });

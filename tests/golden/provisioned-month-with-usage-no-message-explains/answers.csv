@@ -1,0 +1,28 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2027-01-05T00:00:00Z,check,,,,bn,contract,,aws_bedrock metered
+2027-01-05T00:00:00Z,check,,,,bn,bill,103.00,
+2027-01-05T00:00:00Z,check,,,,bn,messages,0.00,
+2027-01-05T00:00:00Z,check,,,,bn,unexplained,3.00,
+2027-01-05T00:00:00Z,check,,,,bn,fee,100.00,
+2027-01-05T00:00:00Z,check,,,,bn,extra usage,3.00,
+2027-01-05T00:00:00Z,check,,,,bn,covered by the plan,0.00,
+2027-01-05T00:00:00Z,check,,,,bn,same provider no contract,0.00,
+2027-01-05T00:00:00Z,check,,,,bn,contract from fallback,0.00,
+2027-01-05T00:00:00Z,check,,,,b1,contract,,aws_bedrock metered
+2027-01-05T00:00:00Z,check,,,,b1,bill,102.00,
+2027-01-05T00:00:00Z,check,,,,b1,messages,4.95,
+2027-01-05T00:00:00Z,check,,,,b1,unexplained,0.00,
+2027-01-05T00:00:00Z,check,,,,b1,fee,100.00,
+2027-01-05T00:00:00Z,check,,,,b1,extra usage,2.00,
+2027-01-05T00:00:00Z,check,,,,b1,covered by the plan,2.95,
+2027-01-05T00:00:00Z,check,,,,b1,same provider no contract,0.00,
+2027-01-05T00:00:00Z,check,,,,b1,contract from fallback,4.95,
+2027-01-05T00:00:00Z,check,,,,b2,contract,,aws_bedrock metered
+2027-01-05T00:00:00Z,check,,,,b2,bill,109.00,
+2027-01-05T00:00:00Z,check,,,,b2,messages,4.95,
+2027-01-05T00:00:00Z,check,,,,b2,unexplained,4.05,
+2027-01-05T00:00:00Z,check,,,,b2,fee,100.00,
+2027-01-05T00:00:00Z,check,,,,b2,extra usage,9.00,
+2027-01-05T00:00:00Z,check,,,,b2,covered by the plan,0.00,
+2027-01-05T00:00:00Z,check,,,,b2,same provider no contract,0.00,
+2027-01-05T00:00:00Z,check,,,,b2,contract from fallback,4.95,

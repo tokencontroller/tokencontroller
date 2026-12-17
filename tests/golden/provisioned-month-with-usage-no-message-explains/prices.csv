@@ -1,0 +1,3 @@
+id,recorded_at,provider,model,kind,per_million,valid_from,source,contract
+p1,2026-01-01T00:00:00Z,aws_bedrock,eu.anthropic.claude-sonnet-4-5-20250929-v1:0,input,3.3,2025-01-01,managed,
+p2,2026-01-01T00:00:00Z,aws_bedrock,eu.anthropic.claude-sonnet-4-5-20250929-v1:0,output,16.5,2025-01-01,managed,

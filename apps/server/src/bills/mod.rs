@@ -147,17 +147,28 @@ impl From<BillError> for ApiError {
 }
 
 /// One bill next to the cost of the messages with its contract in its
-/// range, in the core's currency (USD), with what a check could otherwise
-/// hide beside it.
+/// range, in the organization's reporting currency, with what a check
+/// could otherwise hide beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ReconciliationView {
-    #[schema(example = "USD")]
+    /// The currency of every figure of the check: the organization's
+    /// reporting currency, or US dollars while the rate for the bill's last
+    /// day is not known.
+    #[schema(example = "EUR")]
     pub currency: String,
+    /// The bill as the provider invoiced it, in `invoiced_currency`.
+    #[schema(example = "360.00")]
+    pub invoiced: String,
+    /// The currency the provider invoiced in.
+    #[schema(example = "EUR")]
+    pub invoiced_currency: String,
     /// The contract the bill is checked under.
     #[schema(example = "anthropic-api")]
     pub contract: String,
-    /// `metered`: the bill should equal its messages. `flat`: the bill is a
-    /// fee plus extra usage.
+    /// `metered`: the bill should equal its messages, or, when the bill
+    /// gives a fixed fee such as provisioned throughput, the fee plus its
+    /// on-demand usage. `flat`: the bill is a fee plus extra usage. The
+    /// contract's own kind, the same on every screen.
     #[schema(example = "metered")]
     pub contract_kind: String,
     /// The bill, converted at its exchange rate when it is in another
@@ -168,17 +179,21 @@ pub struct ReconciliationView {
     #[schema(example = "950.00")]
     pub messages: String,
     /// Metered: what the bill has that no message explains; negative means
-    /// a message is wrong. Flat: what the bill has besides its fee and
-    /// extra usage, zero when the parts add up.
+    /// a message is wrong. With a fixed fee, the on-demand usage beyond
+    /// every message. Flat: what the bill has besides its fee and extra
+    /// usage, zero when the parts add up.
     #[schema(example = "50.00")]
     pub unexplained: String,
     /// Flat: the fee, from the bill, or from the contract for a whole
-    /// month.
+    /// month. Metered: the bill's fixed fee, such as provisioned
+    /// throughput, when it gives one.
     pub fee: Option<String>,
-    /// Flat: the extra usage, from the bill or as the bill less the fee.
+    /// The extra (on-demand) usage, from the bill or as the bill less the
+    /// fee.
     pub extra_usage: Option<String>,
-    /// Flat: the cost of its messages less the extra usage, what the plan
-    /// was worth. `null` while the fee is not known.
+    /// The cost of its messages less the extra usage, what the plan or the
+    /// provisioned capacity was worth; never below zero on a metered bill.
+    /// `null` while the fee is not known.
     pub covered: Option<String>,
     /// Messages of the bill's provider in its range that have no contract.
     #[schema(example = "12.40")]
@@ -205,7 +220,7 @@ pub struct BillView {
     /// goes to.
     #[schema(example = "anthropic-api")]
     pub contract: String,
-    /// The kind of contract the bill named, when it named one.
+    /// The kind of that contract, `metered` or `flat`.
     pub contract_kind: Option<String>,
     /// The fee part of a flat contract's bill, in `currency`.
     pub fee: Option<String>,
@@ -241,8 +256,8 @@ pub struct BillView {
     /// The reversal that replaced this bill, when a later bill restated
     /// it.
     pub reversed_by: Option<String>,
-    /// The bill against its messages; `null` for a reversed bill, or when
-    /// no rate to USD is known.
+    /// The bill against its messages, in the reporting currency; `null`
+    /// for a reversed bill, or when no rate to USD is known.
     pub reconciliation: Option<ReconciliationView>,
 }
 
@@ -574,17 +589,30 @@ async fn all_details(
         .collect())
 }
 
-/// The bill's reconciliation in the core's currency, or `None` when the
-/// bill's currency cannot be converted.
+/// The bill's reconciliation in the reporting currency, at the rate of the
+/// bill's last day, or `None` when the bill's currency cannot be converted
+/// to the core's. The check itself runs in the core's currency (USD).
 async fn reconcile(
     state: &AppState,
     fold: &tokencontroller_core::State,
     bill: &Bill,
+    reporting: Currency,
 ) -> Result<Option<ReconciliationView>, ApiError> {
     let core = fold.currency();
     let rate = rates::between(&state.db, bill.amount.currency(), core, bill.range.to).await?;
     let Ok(rate) = rate else {
         return Ok(None);
+    };
+    // Shown in the reporting currency; in the core's while that rate is
+    // missing, which `currency` then says.
+    let shown = rates::between(&state.db, core, reporting, bill.range.to)
+        .await?
+        .unwrap_or_else(|_| tokencontroller_core::ExchangeRate::identity(core));
+    let out = |money: Money| {
+        shown
+            .convert(money)
+            .map(events::json::money)
+            .map_err(|error| ApiError::Internal(error.into()))
     };
     let convert = |money: Money| {
         rate.convert(money)
@@ -606,17 +634,19 @@ async fn reconcile(
         .reconcile(&in_core)
         .map_err(|error| ApiError::Internal(error.into()))?;
     Ok(Some(ReconciliationView {
-        currency: core.code(),
+        currency: shown.to().code(),
+        invoiced: format_amount(bill.amount),
+        invoiced_currency: bill.amount.currency().code(),
         contract: reconciliation.contract.as_str().to_owned(),
         contract_kind: reconciliation.kind.as_str().to_owned(),
-        bill: events::json::money(reconciliation.bill),
-        messages: events::json::money(reconciliation.messages),
-        unexplained: events::json::money(reconciliation.unexplained),
-        fee: reconciliation.fee.map(events::json::money),
-        extra_usage: reconciliation.extra_usage.map(events::json::money),
-        covered: reconciliation.covered.map(events::json::money),
-        same_provider_no_contract: events::json::money(reconciliation.same_provider_no_contract),
-        contract_from_fallback: events::json::money(reconciliation.contract_from_fallback),
+        bill: out(reconciliation.bill)?,
+        messages: out(reconciliation.messages)?,
+        unexplained: out(reconciliation.unexplained)?,
+        fee: reconciliation.fee.map(out).transpose()?,
+        extra_usage: reconciliation.extra_usage.map(out).transpose()?,
+        covered: reconciliation.covered.map(out).transpose()?,
+        same_provider_no_contract: out(reconciliation.same_provider_no_contract)?,
+        contract_from_fallback: out(reconciliation.contract_from_fallback)?,
         a_message_is_wrong: reconciliation.a_message_is_wrong(),
         count_errors: messages.count_errors.len(),
         not_priced_models: messages
@@ -644,7 +674,7 @@ fn reversed_by(log: &Log, id: &str, as_of: OffsetDateTime) -> Option<String> {
 fn view(
     event: &Event,
     bill: &Bill,
-    contract: String,
+    contract: (String, Option<ContractKind>),
     details: Option<&Details>,
     reversed_by: Option<String>,
     reconciliation: Option<ReconciliationView>,
@@ -652,8 +682,11 @@ fn view(
     BillView {
         id: event.id.as_str().to_owned(),
         provider: bill.provider.clone(),
-        contract,
-        contract_kind: bill.contract_kind.map(|kind| kind.as_str().to_owned()),
+        contract: contract.0,
+        contract_kind: contract
+            .1
+            .or(bill.contract_kind)
+            .map(|kind| kind.as_str().to_owned()),
         fee: bill.fee.map(format_amount),
         extra_usage: bill.extra_usage.map(format_amount),
         from: bill.range.from,
@@ -694,6 +727,7 @@ pub async fn bills(
     let log = Log::load(state, organization_id).await?;
     let fold = log.fold(as_of)?;
     let details = all_details(state, organization_id).await?;
+    let reporting = crate::organizations::reporting_currency(&state.db, organization_id).await?;
     let mut views = Vec::new();
     for event in log.events.iter().filter(|event| event.recorded_at <= as_of) {
         let Record::Bill(bill) = &event.record else {
@@ -706,12 +740,14 @@ pub async fn bills(
         let reconciliation = if reversed.is_some() {
             None
         } else {
-            reconcile(state, &fold, bill).await?
+            reconcile(state, &fold, bill, reporting).await?
         };
+        let contract = fold.contract_of_bill(bill);
+        let kind = fold.contracts().get(&contract).map(|terms| terms.kind);
         views.push(view(
             event,
             bill,
-            fold.contract_of_bill(bill).as_str().to_owned(),
+            (contract.as_str().to_owned(), kind),
             details.get(event.id.as_str()),
             reversed,
             reconciliation,
