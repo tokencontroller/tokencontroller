@@ -164,6 +164,7 @@ Only a request that is not a token entry at all gets an error, as JSON with a co
 | `400` | Broken JSON. | `the body is not valid JSON: EOF while parsing a value at line 1 column 10` |
 | `400` | A field is missing, has the wrong type or is not in the schema. In a list, the entry is named too. | `token entry 1: tokens.output must be a whole number of tokens, 0 or more` |
 | `400` | A provider's usage object in `tokens`, or `usage` without `usage_format`. | `usage_format is missing: say whose usage object usage is, "anthropic", "openai" or "litellm"` |
+| `400` | A token kind Token Controller does not read and your price table has no row for, such as a typo. | `tokens.outptu is not a token kind Token Controller prices: use input, output, cache_read, …, or add a row for outptu to your price table first` |
 | `400` | A tag name the organization does not have. | `purpose is not a tag or attribute name of the organization; an org manager adds names` |
 
 ## Tags {#placing}

@@ -10365,7 +10365,7 @@
         "additionalProperties": {
           "type": "integer",
           "format": "int64",
-          "description": "Any other kind, by its name: small letters, digits and `_`.",
+          "description": "Any other kind, by its name: `cache_write_5m`, `cache_write_1h`,\n`cache_write_30m`, `cache_write_12h`, `web_search`, or a kind the\norganization's price table has a row for. Any other name gets `400`.",
           "minimum": 0
         }
       },
