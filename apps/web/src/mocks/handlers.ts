@@ -770,7 +770,7 @@ export const handlers = [
   }, "people_manager")),
 
   // Tags
-  http.get(`${API}/tags`, member(({ db }) => HttpResponse.json(db.tagNames.map((n) => ({ ...n, values: db.tagValues.filter((v) => v.name === n.name).map(valueView) }))))),
+  http.get(`${API}/tags`, member(({ db }) => HttpResponse.json(withContractName(db.tagNames).map((n) => ({ ...n, values: db.tagValues.filter((v) => v.name === n.name).map(valueView) }))))),
   http.post(`${API}/tags`, member(async ({ db, request }) => {
     const { name } = (await request.json()) as { name: string };
     if (!/^[a-z][a-z0-9_-]*$/.test(name)) return error(400, "bad_request", "A tag name is lowercase letters, digits, - and _.");
@@ -1394,4 +1394,13 @@ function notPricedYet(messages: { message_id: string; tokens: object | null }[])
   const tokens: Record<string, number> = {};
   for (const m of seen.values()) for (const [kind, count] of Object.entries(m.tokens ?? {}) as [string, number][]) if (count) tokens[kind] = (tokens[kind] ?? 0) + count;
   return { messages: seen.size, tokens };
+}
+
+// `contract` is always a tag name, last among the built-in ones, as the
+// service lists it.
+function withContractName(names: { name: string; built_in: boolean }[]): { name: string; built_in: boolean }[] {
+  if (names.some((n) => n.name === "contract")) return names;
+  const at = names.findIndex((n) => !n.built_in);
+  const cut = at < 0 ? names.length : at;
+  return [...names.slice(0, cut), { name: "contract", built_in: true }, ...names.slice(cut)];
 }

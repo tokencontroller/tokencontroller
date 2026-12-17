@@ -21,6 +21,12 @@ and rows worked out from LiteLLM's regional multipliers: `regional/<model>`
 for a Vertex model whose regional endpoints cost more than the global one,
 `eu/<model>` and `us/<model>` for an OpenAI model with data residency.
 
+Long prompt prices keep the threshold in front of every other name (ADR
+0037): LiteLLM's `input_cost_per_token_above_100k_tokens` becomes the row
+`above_100k/<model>` (and `above_100k/batch/<model>`, `above_100k/us/<model>`
+for its tiers and regions), which the price table uses for a call whose
+prompt (input, cache reads and cache writes) is over 100,000 tokens.
+
 Standard library only. Prints what changed.
 """
 
@@ -203,6 +209,11 @@ def regional(provider: str, model: str, entry: dict, rows: dict[str, str]) -> li
     return found
 
 
+# LiteLLM's fields for prices of prompts over a number of tokens, such as
+# `input_cost_per_token_above_200k_tokens`; a tier's suffix may follow.
+ABOVE = re.compile(r"_above_([0-9]+)k_tokens")
+
+
 def token_prices(entry: dict, suffix: str = "") -> dict[str, str]:
     """A LiteLLM entry's token prices by our kind, for one tier's suffix."""
     rows = {}
@@ -216,15 +227,16 @@ def token_prices(entry: dict, suffix: str = "") -> dict[str, str]:
     return rows
 
 
-def tiered(provider: str, model: str, entry: dict, rows: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
+def tiered(provider: str, model: str, entry: dict, rows: dict[str, str], above: str = "") -> list[tuple[str, dict[str, str]]]:
     """The tier names and token prices of a model: `batch/<model>` and the
     like, from LiteLLM's tier prices or its tier multipliers, each with its
-    regional names in front of the model."""
+    regional names in front of the model. With `above` (such as
+    `_above_200k_tokens`), the tier prices of a long prompt."""
     if "/" in model:
         return []
     tiers: list[tuple[str, dict[str, str]]] = []
     for suffix, tier in TIERS.items():
-        own = token_prices(entry, suffix)
+        own = token_prices(entry, above + suffix)
         if "input" not in own or "output" not in own:
             continue
         discount = TIER_DISCOUNTS.get((provider, tier))
@@ -247,6 +259,27 @@ def tiered(provider: str, model: str, entry: dict, rows: dict[str, str]) -> list
     for tier, own in tiers:
         found.append((f"{tier}/{model}", own))
         found.extend((f"{tier}/{name}", scaled) for name, scaled in regional(provider, model, entry, own))
+    return found
+
+
+def long_prompts(provider: str, model: str, entry: dict) -> list[tuple[str, dict[str, str]]]:
+    """The names and token prices of a model's long prompts: for each
+    threshold LiteLLM lists, `above_<n>k/<name>` for the model and each of
+    its tier and regional names. A kind with no price of its own over the
+    threshold is left out: the price table then takes the price under it."""
+    found = []
+    thresholds = sorted({int(match.group(1)) for key in entry for match in [ABOVE.search(key)] if match})
+    for threshold in thresholds:
+        above = f"_above_{threshold}k_tokens"
+        own = token_prices(entry, above)
+        if not own:
+            continue
+        # A provider that lists no cache write price charges cache writes as
+        # input, also over the threshold.
+        if KINDS["cache_write"] not in entry and "input" in own:
+            own.setdefault("cache_write", own["input"])
+        names = [(model, own), *regional(provider, model, entry, own), *tiered(provider, model, entry, own, above)]
+        found.extend((f"above_{threshold}k/{name}", prices) for name, prices in names)
     return found
 
 
@@ -284,7 +317,7 @@ def convert(listing: dict) -> tuple[dict[tuple[str, str, str], str], list[str]]:
                 # is a fee per search, not a token price.
                 for named in [model, *(name for name, _ in derived)]:
                     searches.setdefault((provider, named), set()).add(price)
-        for named, named_rows in [(model, rows), *derived]:
+        for named, named_rows in [(model, rows), *derived, *long_prompts(provider, model, entry)]:
             name = (provider, named)
             if name in dropped:
                 continue
