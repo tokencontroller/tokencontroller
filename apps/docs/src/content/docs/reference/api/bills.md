@@ -66,6 +66,8 @@ Authorization: Bearer tc_svc_…
   "reversed_by": null,
   "reconciliation": {
     "currency": "USD",
+    "invoiced": "250.00",
+    "invoiced_currency": "USD",
     "contract": "claude-team",
     "contract_kind": "flat",
     "bill": "250.00",
@@ -83,7 +85,7 @@ Authorization: Bearer tc_svc_…
 }
 ```
 
-`contract` is the contract the bill is for: the one it named, else the one it went to. `contract_kind`, `fee` and `extra_usage` are what the bill named, or `null`. `source` is `api`, `csv`, `manual` or `pulled`. `exchange_rate` is to the organization's reporting currency at the bill's last day: given with the bill, else filled in from the reference rates, and `null` when the bill is already in the reporting currency or no rate for that day is known yet. `final` says whether the provider will no longer change the figures: a bill sent, uploaded or typed in is final; a pulled bill can come in before it is. `reconciliation` is the check described [below](#reconciliation), or `null` while the bill's currency cannot be converted.
+`contract` is the contract the bill is for: the one it named, else the one it went to. `contract_kind` is the kind of that contract, `metered` or `flat`; `fee` and `extra_usage` are what the bill named, or `null`. `source` is `api`, `csv`, `manual` or `pulled`. `exchange_rate` is to the organization's reporting currency at the bill's last day: given with the bill, else filled in from the reference rates, and `null` when the bill is already in the reporting currency or no rate for that day is known yet. `final` says whether the provider will no longer change the figures: a bill sent, uploaded or typed in is final; a pulled bill can come in before it is. `reconciliation` is the check described [below](#reconciliation), or `null` while the bill's currency cannot be converted.
 
 ## Read bills {#read}
 
@@ -110,13 +112,13 @@ The preview shows the bills the file holds, with `lines`, how many lines of a cl
 GET /api/v1/reconciliation?as_of=2026-04-05
 ```
 
-One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` and `final`, and the check in US dollars. The worked month's three bills:
+One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` and `final`, and the check in the organization's reporting currency, `currency`, at the rate of the bill's last day (US dollars while that rate is not known yet). `invoiced` and `invoiced_currency` are the bill as the provider charged it. The worked month's three bills:
 
 ```json
 [
   {
     "bill_id": "bil_4a71…", "provider": "anthropic", "from": "2026-03-01", "to": "2026-03-31", "final": true,
-    "currency": "USD", "contract": "anthropic-api", "contract_kind": "metered",
+    "currency": "USD", "invoiced": "270.00", "invoiced_currency": "USD", "contract": "anthropic-api", "contract_kind": "metered",
     "bill": "270.00", "messages": "250.00", "unexplained": "20.00",
     "fee": null, "extra_usage": null, "covered": null,
     "same_provider_no_contract": "0.00", "contract_from_fallback": "0.00",
@@ -124,7 +126,7 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
   },
   {
     "bill_id": "bil_b20c…", "provider": "openai", "from": "2026-03-01", "to": "2026-03-31", "final": true,
-    "currency": "USD", "contract": "openai-api", "contract_kind": "metered",
+    "currency": "USD", "invoiced": "300.00", "invoiced_currency": "USD", "contract": "openai-api", "contract_kind": "metered",
     "bill": "300.00", "messages": "300.00", "unexplained": "0.00",
     "fee": null, "extra_usage": null, "covered": null,
     "same_provider_no_contract": "0.00", "contract_from_fallback": "300.00",
@@ -132,7 +134,7 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
   },
   {
     "bill_id": "bil_9d2f…", "provider": "anthropic", "from": "2026-03-01", "to": "2026-03-31", "final": true,
-    "currency": "USD", "contract": "claude-team", "contract_kind": "flat",
+    "currency": "USD", "invoiced": "250.00", "invoiced_currency": "USD", "contract": "claude-team", "contract_kind": "flat",
     "bill": "250.00", "messages": "400.00", "unexplained": "0.00",
     "fee": "200.00", "extra_usage": "50.00", "covered": "350.00",
     "same_provider_no_contract": "0.00", "contract_from_fallback": "0.00",
@@ -141,7 +143,7 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
 ]
 ```
 
-For a metered contract, `bill` = `messages` + `unexplained`: 270 = 250 + 20. A negative `unexplained` sets `a_message_is_wrong`: a wrong count, a wrong model, a price row too high, or a message under the wrong contract. For a flat contract, `bill` = `fee` + `extra_usage` + `unexplained`, and `covered` = `messages` − `extra_usage` is what the plan was worth: 400 − 50 = 350. `fee` comes from the bill, or from the contract for a whole month; `extra_usage` from the bill, or as the bill less the fee; `covered` is `null` while the fee is not known. A flat check says a message is wrong when `covered` is below zero. A metered contract's bill that gives a `fee`, such as a cloud's [provisioned throughput](/account/bills#provisioned), is checked the same way, with `contract_kind` `flat`.
+For a metered contract, `bill` = `messages` + `unexplained`: 270 = 250 + 20. A negative `unexplained` sets `a_message_is_wrong`: a wrong count, a wrong model, a price row too high, or a message under the wrong contract. For a flat contract, `bill` = `fee` + `extra_usage` + `unexplained`, and `covered` = `messages` − `extra_usage` is what the plan was worth: 400 − 50 = 350. `fee` comes from the bill, or from the contract for a whole month; `extra_usage` from the bill, or as the bill less the fee; `covered` is `null` while the fee is not known. A flat check says a message is wrong when `covered` is below zero. A metered contract's bill that gives a `fee`, such as a cloud's [provisioned throughput](/account/bills#provisioned), is checked as `fee` plus on-demand usage in `extra_usage` and keeps `contract_kind` `metered`: `covered` is `messages` − `extra_usage` and never below zero, and on-demand usage beyond every message is `unexplained`, not a wrong message.
 
 Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
 

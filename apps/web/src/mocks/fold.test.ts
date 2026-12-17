@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { costOf, dec, feeParts, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
+import { costOf, dec, decFull, feeParts, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
 import { createDb, emails } from "./seed";
 
 // The mocks answer the worked month of the docs (How it works, A worked
@@ -78,5 +78,15 @@ describe("token kinds in the mocks", () => {
     const both = messageCost(db, message({ cache_write: 2_000_000, cache_write_5m: 1_000_000, cache_write_1h: 1_000_000 }));
     expect(dec(both.nanos ?? 0)).toBe("12.50");
     expect(both.unpriced_kinds).toEqual(["cache_write_1h"]);
+  });
+});
+
+describe("exact amounts in the mocks", () => {
+  test("keep every digit and at least two decimals, as the service writes them", () => {
+    expect(decFull(5_100_000)).toBe("0.0051");
+    expect(decFull(3_000_000_000)).toBe("3.00");
+    expect(decFull(12_500_000_000)).toBe("12.50");
+    expect(decFull(-105_000_000)).toBe("-0.105");
+    expect(decFull(0)).toBe("0.00");
   });
 });

@@ -234,6 +234,67 @@ fn add(tokens: &mut TokensInput, more: &TokensInput) -> Result<(), EntryError> {
     Ok(())
 }
 
+/// `OpenRouter`'s totals of a multi-turn run, `(prompt, completion)`, from
+/// `deferred_tools_details`, which uses `prompt_tokens` and
+/// `completion_tokens` in every API's shape. `None` when the object has
+/// none.
+fn run_totals(usage: &Value) -> Result<Option<(u64, u64)>, EntryError> {
+    const RUN: &str = "deferred_tools_details";
+    if at(usage, &[RUN]).is_none() {
+        return Ok(None);
+    }
+    let either = |names: [&str; 2]| -> Result<u64, EntryError> {
+        let [own, other] = names;
+        match count(usage, &[RUN, own])? {
+            Some(found) => Ok(found),
+            None => count(usage, &[RUN, other])?.ok_or_else(|| {
+                EntryError(format!(
+                    "usage.{RUN}.{own} is missing: send the usage object as OpenRouter returned it"
+                ))
+            }),
+        }
+    };
+    let prompt = either(["prompt_tokens", "input_tokens"])?;
+    let completion = either(["completion_tokens", "output_tokens"])?;
+    Ok(Some((prompt, completion)))
+}
+
+/// The counts of an Anthropic-shaped object from an `OpenRouter` run: the
+/// native fields hold the last turn, `deferred_tools_details` the whole
+/// run's prompt and completion. The last turn keeps its cache counts; the
+/// prompt tokens of the turns before it count as input, and the output is
+/// the run's.
+fn anthropic_run(usage: &Value, mut last: TokensInput) -> Result<TokensInput, EntryError> {
+    let Some((prompt, completion)) = run_totals(usage)? else {
+        return Ok(last);
+    };
+    let too_many = || EntryError("usage holds too many tokens to add up".to_owned());
+    let last_prompt = [last.input, last.cache_read, last.cache_write]
+        .into_iter()
+        .flatten()
+        .chain(
+            last.other
+                .iter()
+                .filter(|(kind, _)| kind.starts_with("cache_write"))
+                .map(|(_, count)| *count),
+        )
+        .try_fold(0_u64, u64::checked_add)
+        .ok_or_else(too_many)?;
+    let earlier = prompt.checked_sub(last_prompt).ok_or_else(|| {
+        EntryError(format!(
+            "usage.deferred_tools_details.prompt_tokens ({prompt}) is less than the last turn's input, cache reads and cache writes ({last_prompt}); OpenRouter counts the whole run there"
+        ))
+    })?;
+    last.input = Some(
+        last.input
+            .unwrap_or(0)
+            .checked_add(earlier)
+            .ok_or_else(too_many)?,
+    );
+    last.output = Some(completion);
+    Ok(last)
+}
+
 fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
     // Fields of OpenAI's shape that change what input_tokens means: with
     // them, the object is OpenAI's and would be counted wrong here. Any
@@ -250,8 +311,9 @@ fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
         ));
     }
     let mut read = UsageRead {
-        tokens: anthropic_counts(usage, "usage")?,
+        tokens: anthropic_run(usage, anthropic_counts(usage, "usage")?)?,
         signals: anthropic_signals(usage),
+        reported_cost: reported_cost(usage),
         ..UsageRead::default()
     };
     // The top-level counts cover the iterations of type "message" only.
@@ -514,17 +576,15 @@ fn openai(usage: &Value) -> Result<TokensInput, EntryError> {
     };
     // OpenRouter's multi-turn runs count the last turn in the native
     // fields and the whole run in deferred_tools_details: the whole run is
-    // what was billed.
-    let run = at(usage, &["deferred_tools_details"]).is_some();
-    let input = if run {
-        required(usage, &["deferred_tools_details", input_field])?
-    } else {
-        required(usage, &[input_field])?
-    };
-    let output = if run {
-        required(usage, &["deferred_tools_details", output_field])?
-    } else {
-        required(usage, &[output_field])?
+    // what was billed. The last turn's cache counts stay as they are; the
+    // other turns' prompts count as input, as nothing tells their cache
+    // reads apart.
+    let (input, output) = match run_totals(usage)? {
+        Some(run) => run,
+        None => (
+            required(usage, &[input_field])?,
+            required(usage, &[output_field])?,
+        ),
     };
     let cached = count(usage, &[details, "cached_tokens"])?.unwrap_or(0);
     let written = count(usage, &[details, "cache_write_tokens"])?.unwrap_or(0);
@@ -1146,5 +1206,95 @@ mod tests {
             (run.input, run.cache_read, run.output),
             (Some(700), Some(200), Some(70))
         );
+    }
+
+    #[test]
+    fn openrouters_responses_run_is_read_from_its_documented_object() {
+        // OpenRouter's usage accounting page, "Deferred-Tools Usage", as it
+        // stands: prompt_tokens and completion_tokens on every API.
+        let got = read(
+            UsageFormat::Openai,
+            &json!({"input_tokens": 1300,
+                    "input_tokens_details": {"cached_tokens": 900, "cache_write_tokens": 300},
+                    "output_tokens": 60, "output_tokens_details": {"reasoning_tokens": 0},
+                    "total_tokens": 1360, "cost": 0.012, "is_byok": false,
+                    "deferred_tools_details": {"turns": 2, "prompt_tokens": 2300,
+                        "completion_tokens": 100, "total_tokens": 2400}}),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                got.tokens.input,
+                got.tokens.cache_read,
+                got.tokens.cache_write,
+                got.tokens.output
+            ),
+            (Some(1100), Some(900), Some(300), Some(100))
+        );
+        assert_eq!(got.reported_cost.unwrap().as_f64(), Some(0.012));
+        // The names of the Responses shape inside it are read too.
+        let own_names = tokens_read(
+            UsageFormat::Openai,
+            &json!({"input_tokens": 10, "output_tokens": 1,
+                    "deferred_tools_details": {"input_tokens": 30, "output_tokens": 4}}),
+        )
+        .unwrap();
+        assert_eq!((own_names.input, own_names.output), (Some(30), Some(4)));
+        let missing = read(
+            UsageFormat::Openai,
+            &json!({"input_tokens": 10, "output_tokens": 1,
+                    "deferred_tools_details": {"turns": 2, "completion_tokens": 4}}),
+        )
+        .unwrap_err();
+        assert!(
+            missing
+                .0
+                .contains("deferred_tools_details.prompt_tokens is missing"),
+            "{}",
+            missing.0
+        );
+    }
+
+    #[test]
+    fn openrouters_anthropic_run_counts_every_turn() {
+        // The last turn: 100 fresh input, 900 read, 300 written, 60 out.
+        // The run: 2,300 prompt tokens and 100 completion tokens.
+        let got = read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 100, "cache_read_input_tokens": 900,
+                    "cache_creation_input_tokens": 300, "output_tokens": 60,
+                    "cost": 0.0041,
+                    "deferred_tools_details": {"turns": 2, "prompt_tokens": 2300,
+                        "completion_tokens": 100, "total_tokens": 2400}}),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                got.tokens.input,
+                got.tokens.cache_read,
+                got.tokens.cache_write,
+                got.tokens.output
+            ),
+            (Some(1100), Some(900), Some(300), Some(100))
+        );
+        assert_eq!(got.reported_cost.unwrap().as_f64(), Some(0.0041));
+        // Cache writes told by length count toward the last turn too.
+        let by_length = tokens_read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 100, "cache_creation_input_tokens": 300,
+                    "cache_creation": {"ephemeral_5m_input_tokens": 100,
+                                       "ephemeral_1h_input_tokens": 200},
+                    "output_tokens": 60,
+                    "deferred_tools_details": {"prompt_tokens": 400, "completion_tokens": 60}}),
+        )
+        .unwrap();
+        assert_eq!((by_length.input, by_length.output), (Some(100), Some(60)));
+        let less = read(
+            UsageFormat::Anthropic,
+            &json!({"input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 60,
+                    "deferred_tools_details": {"prompt_tokens": 999, "completion_tokens": 60}}),
+        )
+        .unwrap_err();
+        assert!(less.0.contains("(999) is less than"), "{}", less.0);
     }
 }

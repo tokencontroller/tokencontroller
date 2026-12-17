@@ -1131,6 +1131,62 @@ async fn people_by_session(
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // Gemini on an API key names nobody: once from a named machine, once not.
+    for body in [
+        export_with("s-vm", &[("host.name", "vm")]),
+        export_with("s-plain", &[]),
+    ] {
+        let sent = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            serde_json::to_vec(&body).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent.status, StatusCode::OK);
+    }
+    let (status, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{people}");
+    assert_eq!(people["no_person_messages"], 2);
+    assert_eq!(people["no_person"], json!([]));
+    let groups: Vec<(&str, Value, u64, u64)> = people["no_id"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| {
+            (
+                group["agent"].as_str().unwrap(),
+                group["host"].clone(),
+                group["messages"].as_u64().unwrap(),
+                group["sessions"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("gemini-cli", Value::Null, 1, 1),
+            ("gemini-cli", json!("vm"), 1, 1)
+        ]
+    );
+    assert!(people["no_id"][0]["cost"].is_string());
+    assert!(people["no_id"][0]["last_at"].is_string());
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn no_person_telemetry_moves_to_the_member_an_id_is_added_to(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     let post = |body: Value| {
@@ -1529,7 +1585,7 @@ async fn a_real_anthropic_usage_object_of_today_is_taken_as_it_came(pool: PgPool
     // claude-haiku-5-5 per million: input 0.1, 1-hour write 0.2, cache
     // read 0.01, output 0.5. 2 × 0.1 + 12,324 × 0.2 + 14,494 × 0.01 +
     // 5 × 0.5 = $0.00261244, Claude Code's own total_cost_usd.
-    assert_eq!(answer.json["cost"], "0.0026", "{}", answer.json);
+    assert_eq!(answer.json["cost"], "0.00261244", "{}", answer.json);
     assert_eq!(answer.json["messages"], 1, "{}", answer.json);
 }
 
@@ -1599,7 +1655,7 @@ async fn anthropic_batch_and_us_only_calls_are_priced_at_their_own_rates(pool: P
     both["usage"]["inference_geo"] = json!("us");
     let answer = post_json(&kestrel, &both).await.unwrap();
     // 0.55 × 4.10 + 0.03, rounded to the cent.
-    assert_eq!(answer.json["cost"], "2.29", "{}", answer.json);
+    assert_eq!(answer.json["cost"], "2.285", "{}", answer.json);
 
     // Priority Tier is billed at standard prices.
     let mut priority = anthropic_call();
@@ -1642,7 +1698,7 @@ async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
-    assert_eq!(answer.json["cost"], "0.23", "{}", answer.json);
+    assert_eq!(answer.json["cost"], "0.228", "{}", answer.json);
     assert_eq!(answer.json["unpriced_kinds"], json!([]), "{}", answer.json);
     assert_eq!(answer.json["not_priced_yet"], 0, "{}", answer.json);
 
@@ -1653,7 +1709,7 @@ async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert_eq!(answer.json["cost"], "0.46", "{}", answer.json);
+    assert_eq!(answer.json["cost"], "0.456", "{}", answer.json);
 
     // The Batch API: half.
     let answer = post_json(
@@ -1662,7 +1718,7 @@ async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert_eq!(answer.json["cost"], "0.11", "{}", answer.json);
+    assert_eq!(answer.json["cost"], "0.114", "{}", answer.json);
 
     // gpt-6.2-sol has no Flex processing: not priced yet, never zero and
     // never the standard price.
@@ -1989,7 +2045,7 @@ async fn the_docs_quick_start_runs_on_a_new_organization(pool: PgPool) {
     assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
     assert_eq!(answer.json["session_id"], "support-desk:1182");
     // 4,120 × 2 + 610 × 10 + 18,200 × 0.2 per million.
-    assert_eq!(answer.json["cost"], "0.02");
+    assert_eq!(answer.json["cost"], "0.01798");
     // A project without a feature, written as the docs write labels.
     assert_eq!(answer.json["label"], "project_overhead");
     assert_eq!(
@@ -2129,4 +2185,44 @@ async fn a_token_kind_nothing_prices_is_refused_and_named(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{row}");
     let answer = post_json(&kestrel, &inside).await.unwrap();
     assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+
+async fn answers_and_report_rows_add_up_to_the_exact_total(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // Five calls of 0.102 each (1,000 × 2 + 10,000 × 10 per million), one
+    // per client: each answer says 0.102, not 0.10.
+    for client in ["c1", "c2", "c3", "c4", "c5"] {
+        let body = json!({
+            "agent_harness": "support-desk",
+            "provider": "anthropic",
+            "model": "claude-sonnet-5",
+            "session_id": format!("support-desk:{client}"),
+            "started_at": "2026-03-18T09:12:00Z",
+            "ended_at": "2026-03-18T09:12:09Z",
+            "tokens": { "input": 1000, "output": 10000 },
+            "tags": { "client": client }
+        });
+        let answer = post_json(&kestrel, &body).await.unwrap();
+        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+        assert_eq!(answer.json["cost"], "0.102", "{}", answer.json);
+    }
+    let (status, report) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/reports/cost?from=2026-03-01&to=2026-03-31&by=client",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{report}");
+    // Rounded to the cent on its own, each row reads 0.10 and the total
+    // 0.51; the exact figures add up.
+    assert_eq!(report["total"], "0.51");
+    assert_eq!(report["total_exact"], "0.51");
+    let rows = report["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for row in rows {
+        assert_eq!(row["amount"], "0.10", "{row}");
+        assert_eq!(row["amount_exact"], "0.102", "{row}");
+    }
 }

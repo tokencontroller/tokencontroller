@@ -32,8 +32,12 @@ pub struct StoredEntry {
     pub session_id: String,
     /// How many messages the entry stands for.
     pub messages: usize,
-    /// `C(e)` summed over the entry's messages, as of now, in US dollars.
-    /// `null` when none of them is priced yet: not priced is never zero.
+    /// `C(e)` summed over the entry's messages, as of now, in US dollars,
+    /// with every digit it has (at least two decimals), such as `0.0051`:
+    /// answers added up give the session's cost, not a sum of rounded
+    /// cents. `null` when none of them is priced yet: not priced is never
+    /// zero.
+    #[schema(example = "0.0051")]
     pub cost: Option<String>,
     pub currency: &'static str,
     /// The label of the entry's largest part: `direct`, `project_overhead`
@@ -307,7 +311,7 @@ fn answer(fold: &Fold, session: &SessionId, messages: usize, tags: &Tags) -> Sto
     StoredEntry {
         session_id: session.to_string(),
         messages,
-        cost: priced.then(|| json::money(cost)),
+        cost: priced.then(|| json::money_full(cost)),
         not_priced_yet,
         unpriced_kinds: unpriced_kinds.into_iter().collect(),
         currency: "USD",

@@ -38,6 +38,7 @@ export type PeopleImported = Schemas["PeopleImported"];
 export type ImportRow = Schemas["ImportRow"];
 export type TelemetryPeople = Schemas["TelemetryPeople"];
 export type UnmatchedId = Schemas["UnmatchedId"];
+export type NoIdSpend = Schemas["NoIdSpend"];
 export type ClaimedId = Schemas["ClaimedId"];
 export type Organization = Schemas["Organization"];
 export type OrganizationChange = Schemas["OrganizationChange"];

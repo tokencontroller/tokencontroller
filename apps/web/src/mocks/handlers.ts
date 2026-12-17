@@ -31,6 +31,7 @@ import {
   costOf,
   days,
   dec,
+  decFull,
   feeParts,
   filterKey,
   fullTags,
@@ -396,9 +397,10 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
   const b = { ...original, amount: convert(original.amount), fee: original.fee === null ? null : convert(original.fee), extra_usage: original.extra_usage === null ? null : convert(original.extra_usage) };
   const terms = db.contracts.find((c) => c.key === b.contract);
   const provider = terms?.provider ?? b.provider;
+  const kind = terms?.kind ?? b.kind;
   // A metered bill with a fee of its own, such as a cloud's provisioned
-  // throughput, is checked as fee plus extra usage.
-  const kind = (terms?.kind ?? b.kind) === "metered" && b.fee !== null ? "flat" : (terms?.kind ?? b.kind);
+  // throughput, is fee plus on-demand usage and stays metered.
+  const provisioned = kind === "metered" && b.fee !== null;
   const ls = lines(db).filter((l) => l.day >= b.from && l.day <= b.to);
   const own = ls.filter((l) => l.contract?.key === b.contract);
   const messages = costOf(own);
@@ -419,22 +421,34 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     extra = b.extra_usage ?? (fee !== null ? b.amount - fee : null);
     unexplained = fee !== null && extra !== null ? b.amount - fee - extra : 0;
     covered = extra !== null ? messages - extra : null;
+  } else if (provisioned && b.fee !== null) {
+    fee = b.fee;
+    extra = b.extra_usage ?? b.amount - fee;
+    const beyond = messages - extra;
+    covered = Math.max(beyond, 0);
+    unexplained = b.amount - fee - extra + Math.max(-beyond, 0);
   }
+  // Shown in the reporting currency at the same rates (bills/mod.rs `reconcile`).
+  const reporting = db.organization.reporting_currency;
+  const shownRate = usdPer[reporting] ?? 1;
+  const out = (nanos: number) => dec(Math.round(nanos / shownRate));
   return {
     contract: b.contract,
     contract_kind: kind,
-    bill: dec(b.amount),
-    messages: dec(messages),
-    unexplained: dec(unexplained),
-    fee: fee === null ? null : dec(fee),
-    extra_usage: extra === null ? null : dec(extra),
-    covered: covered === null ? null : dec(covered),
-    same_provider_no_contract: dec(noContract),
-    contract_from_fallback: dec(fallback),
+    bill: out(b.amount),
+    messages: out(messages),
+    unexplained: out(unexplained),
+    fee: fee === null ? null : out(fee),
+    extra_usage: extra === null ? null : out(extra),
+    covered: covered === null ? null : out(covered),
+    same_provider_no_contract: out(noContract),
+    contract_from_fallback: out(fallback),
     a_message_is_wrong: kind === "flat" ? covered !== null && covered < 0 : unexplained < 0,
     count_errors: ids.size,
     not_priced_models: [...unknown],
-    currency: "USD",
+    currency: usdPer[reporting] === undefined ? "USD" : reporting,
+    invoiced: dec(original.amount),
+    invoiced_currency: original.currency,
   };
 }
 
@@ -1216,7 +1230,7 @@ export const handlers = [
       const share = total ? (amount / total).toFixed(6) : "0";
       const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
       const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
-      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
+      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1227,6 +1241,7 @@ export const handlers = [
       currency: "USD",
       view: q.share ? "share" : "money",
       total: dec(total),
+      total_exact: decFull(total),
       rows,
       count_errors: new Set(ls.filter((l) => l.costLabel === "count_error").map((l) => l.message.message_id)).size,
       not_priced_models: [...new Set(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => `${l.message.provider}/${l.message.model}`))],

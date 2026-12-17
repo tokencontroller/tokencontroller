@@ -75,6 +75,20 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
   const claims = page.getByRole("table", { name: "Ids that named someone" });
   await expect(claims.locator("tr").filter({ hasText: "tom-lindqvist" }).getByText("unverified").filter({ visible: true })).toBeVisible();
+
+});
+
+// Docs: People, spend on no person. Messages that came with no id at all
+// show by agent and machine, so the spend is never hidden.
+test("spend with no id shows by agent and machine", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await expect(page.getByText("$5.10")).toBeVisible();
+  const noId = page.getByRole("table", { name: "Messages with no id" });
+  const row = noId.locator("tr").filter({ hasText: "codex-cli" });
+  await expect(row.getByText("build-01").filter({ visible: true })).toBeVisible();
+  await expect(row.getByText("$0.90").filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("Every message names a member.")).toHaveCount(0);
 });
 
 // Docs: Telemetry push, a token for one person. Everything sent with it is

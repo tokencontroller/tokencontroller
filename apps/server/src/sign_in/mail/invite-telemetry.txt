@@ -1,0 +1,13 @@
+Join {{organization}}
+
+{{inviter}} invited you to {{organization}} on Token Controller as {{email}}, with the role {{role}}. Token Controller shows what your AI agents cost and which work they were for.
+
+Accept the invite:
+
+{{invite_url}}
+
+Nothing to install: {{organization}} sends your agents' usage to Token Controller for you, so your cost shows up without any setup on your machine. Accept the invite to see it and to check what your sessions were for. More: https://docs.tokencontroller.com/#engineers
+
+If you did not expect this invite, ignore this email.
+
+Token Controller · {{host}}

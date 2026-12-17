@@ -172,6 +172,52 @@ impl Reconciliation {
         })
     }
 
+    /// Metered with a fixed fee of its own, such as a cloud's provisioned
+    /// throughput: the bill is the fee plus on-demand usage. The messages
+    /// beyond the on-demand usage ran on the provisioned capacity and are
+    /// what the fee covered. When the messages come to less than the
+    /// on-demand usage, the rest is what no message explains, as on any
+    /// metered bill, and nothing was covered: usage with no message behind
+    /// it, such as a batch job or another app on the same account, is never
+    /// "a message is wrong". Which messages ran on the capacity is not
+    /// known, so the two are netted.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::CurrencyMismatch`] or [`MoneyError::Overflow`].
+    pub fn provisioned(
+        contract: TagValue,
+        bill: Money,
+        messages: Money,
+        parts: (Money, Option<Money>),
+        beside: (Money, Money),
+    ) -> Result<Self, MoneyError> {
+        let (fee, extra) = parts;
+        let extra = match extra {
+            Some(extra) => extra,
+            None => bill.checked_sub(fee)?,
+        };
+        let off = bill.checked_sub(fee)?.checked_sub(extra)?;
+        let beyond = messages.checked_sub(extra)?;
+        let (covered, short) = if beyond.nanos().is_negative() {
+            (Money::zero(bill.currency()), beyond.checked_neg()?)
+        } else {
+            (beyond, Money::zero(bill.currency()))
+        };
+        Ok(Self {
+            contract,
+            kind: ContractKind::Metered,
+            bill,
+            messages,
+            unexplained: off.checked_add(short)?,
+            fee: Some(fee),
+            extra_usage: Some(extra),
+            covered: Some(covered),
+            same_provider_no_contract: beside.0,
+            contract_from_fallback: beside.1,
+        })
+    }
+
     /// Whether a message is wrong. Metered: `U < 0`, the messages come to
     /// more than the bill. Flat: the extra usage comes to more than every
     /// message under the plan, so a message is missing or wrong.
@@ -303,6 +349,62 @@ mod tests {
         )
         .unwrap();
         assert!(!even.a_message_is_wrong());
+    }
+
+    #[test]
+    fn provisioned_throughput_keeps_what_no_message_explains() {
+        let beside = (usd("1"), usd("2"));
+        let fee = usd("100");
+        // Messages beyond the on-demand usage ran on the capacity.
+        let ran = Reconciliation::provisioned(
+            key(),
+            usd("110"),
+            usd("25"),
+            (fee, Some(usd("10"))),
+            beside,
+        )
+        .unwrap();
+        assert_eq!(ran.kind, ContractKind::Metered);
+        assert_eq!(ran.covered, Some(usd("15")));
+        assert_eq!(ran.unexplained, usd("0"));
+        assert_eq!(ran.fee, Some(fee));
+        assert_eq!(ran.extra_usage, Some(usd("10")));
+        assert_eq!(ran.same_provider_no_contract, usd("1"));
+        assert_eq!(ran.contract_from_fallback, usd("2"));
+        assert!(!ran.a_message_is_wrong());
+        // Exactly the on-demand usage: nothing covered, nothing left.
+        let even =
+            Reconciliation::provisioned(key(), usd("110"), usd("10"), (fee, None), beside).unwrap();
+        assert_eq!(even.extra_usage, Some(usd("10")));
+        assert_eq!(even.covered, Some(usd("0")));
+        assert_eq!(even.unexplained, usd("0"));
+        // No message at all: the on-demand usage is unexplained, not wrong.
+        let none =
+            Reconciliation::provisioned(key(), usd("110"), usd("0"), (fee, None), beside).unwrap();
+        assert_eq!(none.covered, Some(usd("0")));
+        assert_eq!(none.unexplained, usd("10"));
+        assert!(!none.a_message_is_wrong());
+        // Parts that do not add up to the bill add to what is unexplained.
+        let off = Reconciliation::provisioned(
+            key(),
+            usd("112"),
+            usd("4"),
+            (fee, Some(usd("10"))),
+            beside,
+        )
+        .unwrap();
+        assert_eq!(off.unexplained, usd("8"));
+        let over = Reconciliation::provisioned(
+            key(),
+            usd("105"),
+            usd("40"),
+            (fee, Some(usd("10"))),
+            beside,
+        )
+        .unwrap();
+        assert_eq!(over.unexplained, usd("-5"));
+        assert_eq!(over.covered, Some(usd("30")));
+        assert!(over.a_message_is_wrong());
     }
 
     #[test]

@@ -1431,6 +1431,30 @@ async fn a_seat_plan_typed_in_for_this_month_in_euros_shows_under_the_checks(poo
         assert_eq!(text(check, "currency"), "USD");
         assert_eq!(text(check, "bill"), "450.00", "360 euros at 1.25");
         assert_eq!(text(check, "fee"), "450.00");
+        assert_eq!(text(check, "invoiced"), "360.00");
+        assert_eq!(text(check, "invoiced_currency"), "EUR");
+        // An organization that reports in euros sees the check in euros:
+        // the bill as invoiced, never the dollars it was checked in.
+        sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
+            .bind(ids::ORGANIZATION)
+            .execute(&pool)
+            .await?;
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        let check = check_of(&rows, "claude-seats")?;
+        assert_eq!(text(check, "currency"), "EUR");
+        assert_eq!(text(check, "bill"), "360.00");
+        assert_eq!(text(check, "fee"), "360.00");
+        assert_eq!(text(check, "covered"), "0.00");
+        let bills = k.get(&k.nadia, "/bills").await?.ok(StatusCode::OK)?;
+        let bill = bills
+            .as_array()
+            .and_then(|all| all.iter().find(|b| b["contract"] == "claude-seats"))
+            .ok_or("no bill")?;
+        assert_eq!(bill["reconciliation"]["currency"], "EUR");
+        assert_eq!(bill["contract_kind"], "flat");
         Ok(())
     }
     .await;

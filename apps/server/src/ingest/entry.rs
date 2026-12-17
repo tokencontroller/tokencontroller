@@ -275,8 +275,10 @@ pub struct NewTokenEntry {
     #[serde(default)]
     #[schema(value_type = Option<super::usage::ProviderUsageSchema>)]
     pub usage: Option<serde_json::Value>,
-    /// Whose usage object `usage` is: `anthropic` (Messages API), `openai`
-    /// (Responses or Chat Completions API, and `OpenRouter`) or `litellm`.
+    /// Whose usage object `usage` is: `anthropic` (Messages API, also
+    /// through `OpenRouter`), `openai` (Responses or Chat Completions API,
+    /// also through `OpenRouter`) or `litellm`. An `OpenRouter` run's
+    /// `deferred_tools_details` counts the whole run in every shape.
     /// Required with `usage`.
     #[serde(default)]
     #[schema(value_type = Option<super::usage::UsageFormat>)]
