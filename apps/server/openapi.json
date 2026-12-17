@@ -1812,6 +1812,56 @@
         }
       }
     },
+    "/api/v1/members/import": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Import people from a CSV file: invite the new ones and set the\nattributes and other ids of everyone in it. Org managers only. With\n`preview`, nothing is written.",
+        "operationId": "import_people",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeopleImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The file cannot be read, or a row has an error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The new people would pass the member limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/members/{id}": {
       "delete": {
         "tags": [
@@ -6624,6 +6674,68 @@
           }
         }
       },
+      "ImportOutcome": {
+        "type": "string",
+        "description": "What happens to one row.",
+        "enum": [
+          "invite",
+          "update",
+          "unchanged",
+          "error"
+        ]
+      },
+      "ImportRow": {
+        "type": "object",
+        "description": "One row of the file, as the import reads it.",
+        "required": [
+          "line",
+          "email",
+          "name",
+          "role",
+          "attributes",
+          "other_ids",
+          "outcome",
+          "error"
+        ],
+        "properties": {
+          "attributes": {
+            "$ref": "#/components/schemas/Tags",
+            "description": "The row's attributes, such as `{\"team\": \"web\"}`."
+          },
+          "email": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the row cannot be imported."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The line in the file, counting the header as line 1.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "other_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role a new person gets. Members on record keep theirs."
+          }
+        }
+      },
       "InviteView": {
         "type": "object",
         "description": "What an invite link shows before sign-in.",
@@ -8249,6 +8361,73 @@
           "to": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "PeopleImport": {
+        "type": "object",
+        "description": "A CSV file of people to import.",
+        "required": [
+          "csv"
+        ],
+        "properties": {
+          "csv": {
+            "type": "string",
+            "description": "The file's text. A header row names the columns: `email` (needed),\n`name`, `role` (`agent manager` or `org manager`), `other_ids`\n(separated by spaces or semicolons), and any attribute name of the\norganization, such as `team` or `department`."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Only check the file and answer what an import would do."
+          },
+          "send_invites": {
+            "type": "boolean",
+            "description": "Email an invite to each new person. Default: yes."
+          }
+        }
+      },
+      "PeopleImported": {
+        "type": "object",
+        "description": "What an import did, or would do in a preview.",
+        "required": [
+          "rows",
+          "invited",
+          "updated",
+          "new_values",
+          "errors",
+          "imported"
+        ],
+        "properties": {
+          "errors": {
+            "type": "integer",
+            "description": "Rows with an error. An import with any is refused.",
+            "minimum": 0
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Whether anything was written: false for a preview."
+          },
+          "invited": {
+            "type": "integer",
+            "description": "New people invited.",
+            "minimum": 0
+          },
+          "new_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Attribute values added because a row named them, such as `team: data`."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          },
+          "updated": {
+            "type": "integer",
+            "description": "Members on record changed.",
+            "minimum": 0
           }
         }
       },

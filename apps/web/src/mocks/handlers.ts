@@ -7,6 +7,7 @@ import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 
 import { addedMocks } from "@/additions/mocks";
 import type {
   CostReport,
+  ImportRow,
   PriceConnection,
   DeviationReport,
   ForecastReport,
@@ -569,6 +570,68 @@ export const handlers = [
       return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}` }, { status: 201 });
     }, "people_manager"),
   ),
+  // Mirrors POST /members/import: a header row with email and any of name,
+  // role, other_ids and attribute names; nothing is written while a row has
+  // an error.
+  http.post(`${API}/members/import`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { csv: string; preview?: boolean };
+    const lines = body.csv.replace(/^\uFEFF/, "").split(/\r?\n/);
+    const separator = (lines[0] ?? "").split(";").length > (lines[0] ?? "").split(",").length ? ";" : ",";
+    const headers = (lines[0] ?? "").split(separator).map((h) => h.trim().toLowerCase());
+    if (!headers.includes("email")) return error(400, "bad_request", "The file needs an email column, such as: email,name,team");
+    const columns = headers.filter((h) => h && !["email", "name", "role", "other_ids", "other ids"].includes(h));
+    const unknown = columns.find((c) => !db.attributeNames.some((n) => n.name === c));
+    if (unknown) return error(400, "bad_request", `The column "${unknown}" is no attribute name of the organization. Add it under Attributes, or leave the column out.`);
+    const newValues = new Set<string>();
+    const seen = new Set<string>();
+    const rows = lines.slice(1).map((line, i) => ({ line: i + 2, cells: Object.fromEntries(headers.map((h, j) => [h, (line.split(separator)[j] ?? "").trim()])) })).filter((r) => Object.values(r.cells).some((v) => v)).map(({ line, cells }) => {
+      const email = (cells.email ?? "").toLowerCase();
+      const found = db.people.find((p) => p.email === email && p.status !== "removed");
+      const attributes = Object.fromEntries(columns.filter((c) => cells[c]).map((c) => [c, cells[c] ?? ""]));
+      for (const [name, key] of Object.entries(attributes)) if (!db.attributeValues.some((v) => v.name === name && v.key === key)) newValues.add(`${name}: ${key}`);
+      const otherIds = [...new Set([...(found?.other_ids ?? []), ...(cells.other_ids ?? cells["other ids"] ?? "").split(/[\s,;]+/).map((id) => id.toLowerCase()).filter((id) => id && id !== email)])].sort();
+      const role = (cells.role ?? "").toLowerCase().replace(/[_-]/g, " ");
+      let problem: string | null = null;
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) problem = email ? `"${email}" is no email address.` : "The email is missing.";
+      else if (seen.has(email)) problem = `${email} is in the file twice.`;
+      else if (role && role !== "agent manager" && role !== "org manager") problem = role === "people manager" ? "A people manager needs filters: import them as agent manager, then change the role under Grants and roles." : `"${role}" is no role: agent manager or org manager.`;
+      const taken = otherIds.find((id) => db.people.some((p) => p.email !== email && (p.email === id || p.other_ids.includes(id))));
+      if (!problem && taken) problem = `${taken} already names another member.`;
+      seen.add(email);
+      const name = cells.name || found?.name || "";
+      const changes = found ? found.name !== name || found.other_ids.join() !== otherIds.join() || Object.entries(attributes).some(([n, k]) => found.attributes[n] !== k) : true;
+      return {
+        line,
+        email,
+        name,
+        role: found?.role ?? (role === "org manager" ? "org_manager" : "agent_manager"),
+        attributes,
+        other_ids: otherIds,
+        outcome: problem ? "error" : !found ? "invite" : changes ? "update" : "unchanged",
+        error: problem,
+      } satisfies ImportRow;
+    });
+    if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
+    const answer = { rows, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, new_values: [...newValues].sort(), imported: false };
+    if (body.preview) return HttpResponse.json(answer);
+    const first = rows.find((r) => r.error);
+    if (first) return error(400, "bad_request", `Line ${String(first.line)}: ${first.error ?? ""} Nothing was imported; fix the file and try again.`);
+    for (const v of newValues) {
+      const [name = "", key = ""] = v.split(": ");
+      db.attributeValues.push({ id: nextId(db, "val"), name, key, title: null, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() });
+    }
+    for (const r of rows) {
+      const found = db.people.find((p) => p.email === r.email && p.status !== "removed");
+      if (found) {
+        Object.assign(found, { name: r.name, other_ids: r.other_ids, attributes: { ...found.attributes, ...r.attributes } });
+      } else {
+        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), joined_at: null };
+        db.people.push(person);
+        db.invites.push({ code: `${db.organization.slug}-${String(db.nextId++).slice(-4)}`, person: person.id });
+      }
+    }
+    return HttpResponse.json({ ...answer, imported: true });
+  }, "org_manager")),
   http.patch(
     `${API}/members/:id`,
     member(async ({ db, params, request }) => {

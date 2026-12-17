@@ -14,6 +14,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `PATCH /members/{id}`, `DELETE /members/{id}` | Change a member's name, email, role, filters or other ids; remove a member. | Org manager, in the web app |
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
+| `POST /members/import` | Invite people and set their attributes and other ids from a CSV file. | Org manager, in the web app |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
 | `GET /cutoff`, `POST /cutoff` | The cutoff; move it. | Anyone; org manager, in the web app |
 | `GET /submissions`, `POST /submissions` | Submissions you may see; submit your messages since your last submit. | Anyone, for themselves |
@@ -75,6 +76,40 @@ POST /api/v1/members
 ```
 
 The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+
+### Import from a CSV file {#import}
+
+```http
+POST /api/v1/members/import
+
+{ "csv": "email,name,team,other_ids\nmei@fernhill.example,Mei Lin,data,mei-gh\n", "preview": true }
+```
+
+`csv` is the file's text, with the columns on [People](/account/people#import). `preview` (default `false`) only checks the file. `send_invites` (default `true`) emails each new person their invite. `200`:
+
+```json
+{
+  "rows": [
+    {
+      "line": 2,
+      "email": "mei@fernhill.example",
+      "name": "Mei Lin",
+      "role": "agent_manager",
+      "attributes": { "team": "data" },
+      "other_ids": ["mei-gh"],
+      "outcome": "invite",
+      "error": null
+    }
+  ],
+  "invited": 1,
+  "updated": 0,
+  "new_values": ["team: data"],
+  "errors": 0,
+  "imported": false
+}
+```
+
+`outcome` is `invite`, `update`, `unchanged` or `error`, with the reason in `error`; `line` counts the header as line 1. `new_values` are the attribute values the import adds. Without `preview`, a file with any error is refused with `400`, which names the first line, and nothing is written. `400` also for a column that is no attribute name of the organization, a file without an `email` column, or more than 1,000 rows; `409` when the new people would pass the member limit.
 
 ## Grants {#grants}
 
