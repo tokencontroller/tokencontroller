@@ -2,7 +2,7 @@
 //! Account > People, Collect > Telemetry push). A message whose agent named
 //! no member waits on [`NO_PERSON`] with the ids it carried; once a member
 //! has one of those ids, as their email or an other id, [`claim`] moves it
-//! to them with a new message event that supersedes the old one (ADR 0034).
+//! to them with a new message event that supersedes the old one (ADR 0035).
 //! The log keeps both, and who moved it.
 
 use std::collections::{BTreeMap, BTreeSet};

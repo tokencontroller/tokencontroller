@@ -152,28 +152,20 @@ pub fn token_entry(session: &SessionView) -> TokenEntry {
         .as_ref()
         .filter(|split| split.parts.len() > 1)
         .map(|split| {
-            let sum = split
-                .parts
-                .iter()
-                .fold(0_u64, |sum, part| sum.saturating_add(part.weight))
-                .max(1);
+            let weights: Vec<u64> = split.parts.iter().map(|part| part.weight).collect();
             split
                 .parts
                 .iter()
-                .map(|part| EntrySplit {
-                    fraction: crate::log::fraction_text(
-                        part.weight
-                            .saturating_mul(10_000)
-                            .checked_div(sum)
-                            .unwrap_or(0),
-                    ),
+                .zip(crate::log::part_fractions(&weights))
+                .map(|(part, fraction)| EntrySplit {
+                    fraction,
                     tags: plain(&part.tags),
                 })
                 .collect()
         })
         .unwrap_or_default();
     TokenEntry {
-        local_id: session.local_id.clone(),
+        local_id: crate::app::entry_id(session),
         session_id: session.session_id.clone(),
         agent_harness: session.harness.name().to_owned(),
         agent_name: None,
@@ -259,7 +251,8 @@ pub fn run(app: &mut App<'_>, tags: &[String], signals: &[String]) -> Result<()>
     app.prepare()?;
     let state = app.fold()?;
     let currency = state.currency();
-    let open: Vec<SessionView> = crate::log::sessions(&state, &app.store.sessions()?)?
+    let open: Vec<SessionView> = app
+        .sessions_of(&state)?
         .into_iter()
         .filter(|session| session.status != Status::Submitted)
         .collect();
@@ -273,37 +266,38 @@ pub fn run(app: &mut App<'_>, tags: &[String], signals: &[String]) -> Result<()>
         ));
     };
     let client = crate::api::Client::new(&connection.service, Some(connection.token.clone()));
-    let entries: Vec<TokenEntry> = open.iter().map(token_entry).collect();
-    let saved = client.post_token_entries(&entries)?;
-    for (entry, answer) in entries.iter().zip(&saved) {
-        if !answer.unknown_tags.is_empty() {
-            eprintln!(
-                "tc: {}: no tag value yet for {}; someone with assign can add it",
-                entry.local_id,
-                answer.unknown_tags.join(", ")
-            );
+    // In parts, well below what one call may carry. Each part the service
+    // accepts is noted at once, so a failure later sends only the rest.
+    for part in open.chunks(ENTRIES_PER_CALL) {
+        let entries: Vec<TokenEntry> = part.iter().map(token_entry).collect();
+        let saved = client.post_token_entries(&entries)?;
+        for (entry, answer) in entries.iter().zip(&saved) {
+            if !answer.unknown_tags.is_empty() {
+                eprintln!(
+                    "tc: {}: no tag value yet for {}; someone with assign can add it",
+                    entry.session_id,
+                    answer.unknown_tags.join(", ")
+                );
+            }
+        }
+        for session in part {
+            app.mark_sent(session)?;
         }
     }
-    let window = window_of(&open, app.today())?;
-    let submission_id = if connection.is_service_token() {
-        None
+    if connection.is_service_token() {
+        // A service token reports and never submits: what it sent is done.
+        let window = window_of(&open, app.today())?;
+        app.record(
+            Record::Submit(Submit {
+                person: TagValue::new(PERSON)?,
+                window,
+            }),
+            None,
+        )?;
     } else {
-        let answer = client.post_submission(&window.from.to_string(), &window.to.to_string())?;
-        app.context_is_stale()?;
-        answer.id
-    };
-    let mut recorded = app.record(
-        Record::Submit(Submit {
-            person: TagValue::new(PERSON)?,
-            window,
-        }),
-        None,
-    )?;
-    if let Some(id) = submission_id {
-        // The service's id, so later context reads name the same submit.
-        recorded.id =
-            tokencontroller_core::EventId::new(&format!("submission-{id}")).unwrap_or(recorded.id);
+        submit_window(app, &client)?;
     }
+    let window = window_of(&open, app.today())?;
 
     let mut total = Money::zero(currency);
     let mut on_features = Money::zero(currency);
@@ -342,6 +336,48 @@ pub fn run(app: &mut App<'_>, tags: &[String], signals: &[String]) -> Result<()>
     Ok(())
 }
 
+/// Submits up to today. The service picks the window: from the last
+/// submit, or, when today is already submitted and something arrived or
+/// changed since, that window again. When nothing did, everything sent is
+/// inside a submission already. The submission is recorded on this machine
+/// only once the service has it.
+fn submit_window(app: &mut App<'_>, client: &crate::api::Client) -> Result<()> {
+    let today = app.today();
+    match client.post_submission(&today.to_string()) {
+        Ok(answer) => {
+            let window = match (
+                answer.from.as_deref().and_then(output::parse_date),
+                answer.to.as_deref().and_then(output::parse_date),
+            ) {
+                (Some(from), Some(to)) => DateRange::new(from, to).ok(),
+                _ => None,
+            }
+            .unwrap_or_else(|| DateRange::day(today));
+            let mut recorded = app.record(
+                Record::Submit(Submit {
+                    person: TagValue::new(PERSON)?,
+                    window,
+                }),
+                None,
+            )?;
+            if let Some(id) = answer.id {
+                // The service's id, so later context reads name the same
+                // submit.
+                recorded.id = tokencontroller_core::EventId::new(&format!("submission-{id}"))
+                    .unwrap_or(recorded.id);
+            }
+        }
+        Err(Error::Service { status: 409, .. }) => {}
+        Err(error) => return Err(error),
+    }
+    app.context_is_stale()?;
+    // The service's submissions as they are now: they say what is covered.
+    app.refresh_context(true)
+}
+
+/// How many sessions go in one call to the token entries endpoint.
+const ENTRIES_PER_CALL: usize = 100;
+
 /// The window a submit covers: from the first day of the open sessions to
 /// today.
 fn window_of(open: &[SessionView], today: time::Date) -> Result<DateRange> {
@@ -364,9 +400,7 @@ fn nothing_to_submit(
     let connection = connection.filter(|connection| !connection.is_service_token());
     if let Some(connection) = connection {
         let client = crate::api::Client::new(&connection.service, Some(connection.token.clone()));
-        let today = app.today().to_string();
-        client.post_submission(&today, &today)?;
-        app.context_is_stale()?;
+        submit_window(app, &client)?;
     }
     if app.json {
         return output::json(
