@@ -106,8 +106,8 @@ pub use money::{Currency, ExchangeRate, Money, MoneyError};
 pub use pattern::{PatternError, TextPattern};
 pub use plan::{Share, ShareSum};
 pub use price::{
-    CostLabel, MessageCost, PriceAttribute, PriceRow, PriceSource, PriceTable, Priced,
-    STANDARD_TIERS, date_of, priced_names, regional_names, tier_name,
+    CostLabel, LONG_PROMPT_PREFIX, MessageCost, PriceAttribute, PriceRow, PriceSource, PriceTable,
+    Priced, STANDARD_TIERS, date_of, long_prompt_name, priced_names, regional_names, tier_name,
 };
 pub use rules::{Rule, Scope, Signal, Then};
 pub use split::{AssignedBy, Label, Split, SplitError, SplitPart, SplitTarget};

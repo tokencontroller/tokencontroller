@@ -51,7 +51,7 @@ test("sums a cloud's export into one month's bill", () => {
   expect(read.problem).toBeNull();
   expect(read.bills).toEqual([{ provider: "aws_bedrock", from: "2026-03-01", to: "2026-03-31", amount: 500e9, currency: "USD", exchange_rate: null, lines: 2, contract: null, contract_kind: null, fee: null, extra_usage: null }]);
   expect(parseCloudExport("bedrock", report, "2026-05").problem?.message).toMatch(/^No row of this export is Amazon Bedrock cost in 2026-05/);
-  expect(parseCloudExport("vertex", report, "2026-03").problem?.message).toMatch(/^This is not a Google Cloud billing export for Vertex AI/);
+  expect(parseCloudExport("vertex", report, "2026-03").problem?.message).toMatch(/^This is not a Google Cloud billing export for Agent Platform \(Vertex AI\)/);
   expect(readBillCsv(report, "bedrock", null).problem?.message).toBe("Give the month the export is the bill for, such as 2026-03.");
 });
 

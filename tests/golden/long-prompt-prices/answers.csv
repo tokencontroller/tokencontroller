@@ -1,0 +1,6 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2026-04-05T00:00:00Z,messages,,,,,S1/1,0.15,priced
+2026-04-05T00:00:00Z,messages,,,,,S1/2,0.04,priced
+2026-04-05T00:00:00Z,messages,,,,,S1/3,0.02,priced
+2026-04-05T00:00:00Z,messages,,,,,S2/1,0.1001,priced
+2026-04-05T00:00:00Z,cost,,2026-03-01,2026-03-31,,,0.3101,

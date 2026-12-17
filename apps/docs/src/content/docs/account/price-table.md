@@ -29,12 +29,12 @@ Under _Price table_, an org manager chooses _Add a row_ for a model the built-in
 
 ## Regions {#regions}
 
-On Vertex and Azure, where a model runs changes its price: a Vertex regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global one, and so does an Azure Data Zone deployment. The built-in table has those prices, with the region in front of the model, such as `regional/claude-sonnet-4-5@20250929` or `eu/gpt-5.1`. A message is priced at them when it says where it ran, in the signal `cloud.region`; without it, it gets the global price and your check shows the difference as what no message explains.
+On Google Cloud's Agent Platform (formerly Vertex AI) and Azure, where a model runs changes its price: an Agent Platform regional or multi-region endpoint, such as `europe-west1` or `eu`, costs 10 percent more than the global one, and so does an Azure Data Zone deployment. The built-in table has those prices, with the region in front of the model, such as `regional/claude-sonnet-4-5@20250929` or `eu/gpt-5.1`. A message is priced at them when it says where it ran, in the signal `cloud.region`; without it, it gets the global price and your check shows the difference as what no message explains.
 
 | Where your calls run | Send |
 | --- | --- |
-| Vertex, a regional or multi-region endpoint | `cloud.region` = the region Claude Code uses, such as `europe-west1` or `eu` (the value of `CLOUD_ML_REGION`) |
-| Vertex, the global endpoint | Nothing, or `cloud.region=global` |
+| Agent Platform, a regional or multi-region endpoint | `cloud.region` = the region Claude Code uses, such as `europe-west1` or `eu` (the value of `CLOUD_ML_REGION`) |
+| Agent Platform, the global endpoint | Nothing, or `cloud.region=global` |
 | Azure, a Data Zone deployment | `cloud.region=eu` or `cloud.region=us` |
 | Azure, a Global deployment | Nothing |
 | Bedrock | Nothing: a cross-region profile such as `eu.anthropic.…` has its own price. An in-region model can send its AWS region, such as `eu-central-1`. |
@@ -42,6 +42,8 @@ On Vertex and Azure, where a model runs changes its price: a Vertex regional or 
 With telemetry, add it to `OTEL_RESOURCE_ATTRIBUTES` in the same managed settings; see [Telemetry](/collect/telemetry#regions). With the token entries endpoint, send it as a signal. A region the table has no row for gets the global price. Anthropic's US-only inference (`inference_geo: "us"`, 10 percent more) is read from its usage object.
 
 The Batch API, OpenAI's Flex processing and fast mode have prices of their own too, with the tier in front of the model, such as `batch/claude-sonnet-5`. A message says its tier with the signal `service_tier`; see [Service tiers](/reference/pricing-tables#tiers).
+
+Some models cost more when one call's prompt is long, such as Claude Haiku 5.5 over 100,000 tokens. Those prices have the threshold in front, such as `above_100k/claude-haiku-5-5`, and each message whose input, cache reads and cache writes add up to more is priced at them; see [Long prompts](/reference/pricing-tables#long-prompts).
 
 ## Names a cloud gives a model {#names}
 

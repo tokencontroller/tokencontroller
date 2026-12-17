@@ -12,7 +12,7 @@ When you use AI agents, you may get bills from more than one provider, or two bi
 | [Anthropic, Enterprise plan](#anthropic-enterprise), usage at API rates | Enterprise Analytics API key | The cost report at list price | About 30 days after the month ends |
 | [Anthropic Console](#anthropic-console) or API keys | Console Admin API key | The Usage and Cost report, per workspace and day | When the month ends |
 | [OpenAI](#openai) API | OpenAI Admin key | The Costs API, per day, project and API key | When the month ends |
-| Bedrock, Vertex, Foundry | The cloud's export as [CSV](#csv), or a connector on an Enterprise plan contract | The cloud's export | On upload |
+| Bedrock, Agent Platform, Foundry | The cloud's export as [CSV](#csv), or a connector on an Enterprise plan contract | The cloud's export | On upload |
 | Anything else | [CSV](#csv), typed in by hand, or the [bills endpoint](/reference/api/bills#send) | That bill | On upload |
 | Seat plans and chat, such as Claude Team, ChatGPT Business, Copilot Business, Cursor seats, Max or Pro | [Typed in](#manual) under a flat contract, with the fee and any extra usage | The plan's invoice | On entry |
 
@@ -34,11 +34,11 @@ For organizations that pay OpenAI for API usage. An organization owner creates a
 
 ### CSV {#csv}
 
-Any bill can be uploaded as CSV, and this is the way for Bedrock, Vertex and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the cloud's own cost export. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and whether it is new, restates the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
+Any bill can be uploaded as CSV, and this is the way for Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the cloud's own cost export. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and whether it is new, restates the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
 
 #### Provisioned throughput {#provisioned}
 
-A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throughput, Vertex AI Provisioned Throughput (GSUs) or Azure OpenAI provisioned deployments (PTUs). It is a fixed fee for capacity, not usage by the token, so no message could explain it. Token Controller finds those lines by the word "provisioned" in the usage type, SKU or meter, and makes their sum the bill's `fee`; the rest of the bill is its `extra_usage`. Credits and discounts come off the extra usage first. The bill stays on the provider's metered contract and is [checked](#reconciliation) as fee plus extra usage, like a plan: the cost of its messages minus the extra usage is what the provisioned throughput covered. A month without provisioned throughput is checked as metered, as before.
+A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throughput, Agent Platform Provisioned Throughput (GSUs) or Azure OpenAI provisioned deployments (PTUs). It is a fixed fee for capacity, not usage by the token, so no message could explain it. Token Controller finds those lines by the word "provisioned" in the usage type, SKU or meter, and makes their sum the bill's `fee`; the rest of the bill is its `extra_usage`. Credits and discounts come off the extra usage first. The bill stays on the provider's metered contract and is [checked](#reconciliation) as fee plus extra usage, like a plan: the cost of its messages minus the extra usage is what the provisioned throughput covered. A month without provisioned throughput is checked as metered, as before.
 
 To see what the provisioned capacity was worth, price the provisioned model's name as the model it serves; see [Names a cloud gives a model](/account/price-table#names).
 

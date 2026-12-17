@@ -395,7 +395,7 @@ const providers: { value: string; label: string }[] = [
   { value: "github", label: "GitHub (Copilot)" },
   { value: "cursor", label: "Cursor" },
   { value: "aws_bedrock", label: "Amazon Bedrock" },
-  { value: "gcp_vertex", label: "Google Cloud Vertex AI" },
+  { value: "gcp_vertex", label: "Google Cloud's Agent Platform (Vertex AI)" },
   { value: "azure_foundry", label: "Microsoft Foundry" },
 ];
 
