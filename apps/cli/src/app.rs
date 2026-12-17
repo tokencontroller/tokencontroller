@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::folders::{self, Scope};
 use crate::home::{Config, Home};
 use crate::keys::KeyPattern;
-use crate::log::{self, Recorded, Run, SessionView};
+use crate::log::{self, Recorded, Run, SessionView, Status};
 use crate::store::Store;
 use crate::sync::{Reading, Sources, sync};
 
@@ -28,6 +28,29 @@ const FIRST_RUN_DAYS: i64 = 31;
 
 /// What `tc record` was told is kept in `meta` under this prefix.
 pub const RECORD: &str = "record:";
+
+/// What the service accepted of each session is kept in `meta` under this
+/// prefix: the session's [`fingerprint`] as last sent.
+const SENT: &str = "sent:";
+
+/// A session as the service has it once sent: how many messages it had
+/// and its split by hand. A session whose fingerprint differs from the one
+/// sent has something the service does not have yet.
+pub fn fingerprint(session: &SessionView) -> String {
+    let split = session
+        .hand_split
+        .as_ref()
+        .and_then(|split| serde_json::to_string(split).ok())
+        .unwrap_or_default();
+    format!("{}|{split}", session.messages.len())
+}
+
+/// The id a session's token entry carries: the session and how many
+/// messages it had, so a session that grew since is read again and one
+/// sent again unchanged adds nothing.
+pub fn entry_id(session: &SessionView) -> String {
+    format!("{}#{}", session.local_id, session.messages.len())
+}
 
 pub struct App<'a> {
     pub home: Home,
@@ -310,7 +333,55 @@ impl<'a> App<'a> {
     /// Every session that counts, as the review list shows them.
     pub fn sessions(&self) -> Result<Vec<SessionView>> {
         let state = self.fold()?;
-        log::sessions(&state, &self.store.sessions()?)
+        self.sessions_of(&state)
+    }
+
+    /// The sessions of a fold with where each stands. A session is
+    /// submitted only when the service accepted it as it is now and a
+    /// submission covers it; one that arrived or changed since is open,
+    /// whatever window it falls in.
+    pub fn sessions_of(&self, state: &State) -> Result<Vec<SessionView>> {
+        let mut sessions = log::sessions(state, &self.store.sessions()?)?;
+        let sent = self.sent()?;
+        for session in &mut sessions {
+            if session.status == Status::Submitted
+                && sent.get(&session.local_id) != Some(&fingerprint(session))
+            {
+                session.status = Status::Open;
+            }
+        }
+        Ok(sessions)
+    }
+
+    /// The fingerprint each session had when the service accepted it, by
+    /// local id.
+    pub fn sent(&self) -> Result<BTreeMap<String, String>> {
+        Ok(self
+            .store
+            .meta_with_prefix(SENT)?
+            .into_iter()
+            .filter_map(|(key, value)| {
+                key.strip_prefix(SENT)
+                    .map(|local| (local.to_owned(), value))
+            })
+            .collect())
+    }
+
+    /// Whether the service has the session at all, so a split on it can go
+    /// there now.
+    pub fn service_has(&self, session: &SessionView) -> Result<bool> {
+        Ok(self
+            .store
+            .meta(&format!("{SENT}{}", session.local_id))?
+            .is_some())
+    }
+
+    /// Notes that the service accepted the session as it is now.
+    pub fn mark_sent(&self, session: &SessionView) -> Result<()> {
+        self.store.set_meta(
+            &format!("{SENT}{}", session.local_id),
+            &fingerprint(session),
+        )
     }
 
     /// One session by its number.

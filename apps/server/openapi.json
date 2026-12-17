@@ -1661,7 +1661,7 @@
         "tags": [
           "sign-in"
         ],
-        "summary": "What the CLI needs to split sessions like the service does: the\norganization's rules, the tag names and the values you may see, your\nown rules and attributes, and the price table.",
+        "summary": "What the CLI needs to split sessions like the service does: the\norganization's rules, the tag names and the values you may see, your\nown rules and attributes, the price table, your submissions and the\nopen request to submit. `tc` reads exactly this answer; its tests run\nagainst the real service so the two cannot drift.",
         "operationId": "context",
         "responses": {
           "200": {
@@ -4129,7 +4129,7 @@
         "tags": [
           "submissions"
         ],
-        "summary": "Submit your messages since your last submit, up to today. An empty\nsubmit says there was nothing to add.",
+        "summary": "Submit your messages since your last submit, up to today. An empty\nsubmit says there was nothing to add. When today is inside a window you\nalready submitted, and messages arrived or a split changed there since,\nthat window is submitted again and its approval starts over; when\nnothing did, the answer is 409.",
         "operationId": "submit",
         "requestBody": {
           "content": {
@@ -4152,6 +4152,16 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You already submitted up to today, and nothing arrived or changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -5727,12 +5737,24 @@
           "attribute_values",
           "attributes",
           "price_table",
+          "submissions",
           "as_of"
         ],
         "properties": {
           "as_of": {
             "type": "string",
             "format": "date-time"
+          },
+          "asked_to_submit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubmitRequestView",
+                "description": "The earliest open request to submit that you have not met yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "attribute_values": {
             "type": "array",
@@ -5781,12 +5803,19 @@
             },
             "description": "The organization's rules and your own, in the order they run."
           },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmissionView"
+            },
+            "description": "Your own submissions, the latest window first."
+          },
           "tag_values": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TagValueView"
             },
-            "description": "The tag values you may view."
+            "description": "The tag values you may view, and the contracts your rules set with\ntheir provider and kind only, so a local tool prices them as the\nservice does."
           }
         }
       },
