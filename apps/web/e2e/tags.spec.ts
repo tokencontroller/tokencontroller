@@ -8,6 +8,9 @@ test("an org manager adds a feature with its project and maps Jira", async ({ pa
   await openFromMenu(page, "Tags");
   const features = page.getByRole("table", { name: "Values of feature" });
   await expect(features.getByText("Checkout redesign").filter({ visible: true })).toBeVisible();
+  // Contracts that bills brought are values of contract too.
+  const contracts = page.getByRole("table", { name: "Values of contract" });
+  await expect(contracts.getByText("Claude Team plan").filter({ visible: true })).toBeVisible();
   await page.getByRole("button", { name: "Add a feature value" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a feature value" });
   await dialog.getByLabel("Key").fill("KD-3");

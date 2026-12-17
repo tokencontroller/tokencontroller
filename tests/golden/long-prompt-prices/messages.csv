@@ -1,0 +1,5 @@
+id,recorded_at,session,message,person,provider,model,at,input,output,cache_write,cache_read,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys
+m1,2026-03-02T11:00:00Z,S1,1,mara,anthropic,claude-haiku-5-5,2026-03-02T10:00:00Z,200000,20000,,,summarizer,,,,,
+m2,2026-03-02T11:00:00Z,S1,2,mara,anthropic,claude-haiku-5-5,2026-03-02T10:05:00Z,20000,10000,,100000,summarizer,,,,,
+m3,2026-03-02T11:00:00Z,S1,3,mara,anthropic,claude-haiku-5-5,2026-03-02T10:10:00Z,100000,20000,,,summarizer,,,,,
+m4,2026-03-03T11:00:00Z,S2,1,tom,anthropic,claude-haiku-5-5,2026-03-03T10:00:00Z,1000,200000,,,summarizer,,,,,

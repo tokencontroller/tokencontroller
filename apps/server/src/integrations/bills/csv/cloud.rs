@@ -1,7 +1,7 @@
 //! The cost exports of the clouds that resell models: the AWS Cost and
 //! Usage Report (legacy or Data Exports) for Bedrock, the Google Cloud
 //! billing export (the cost table download or a `BigQuery` export saved as
-//! CSV) for Vertex AI, and the Azure Cost Management export for Foundry.
+//! CSV) for Google Cloud's Agent Platform, formerly Vertex AI, and the Azure Cost Management export for Foundry.
 //! Each cloud's columns and words for charges live here and nowhere else.
 
 use std::collections::BTreeMap;
@@ -29,7 +29,8 @@ const UNNAMED_ACCOUNT: &str = "default";
 pub enum Cloud {
     /// Amazon Bedrock, from the AWS Cost and Usage Report.
     Bedrock,
-    /// Vertex AI, from the Google Cloud billing export.
+    /// Google Cloud's Agent Platform, formerly Vertex AI, from the Google
+    /// Cloud billing export.
     Vertex,
     /// Foundry and Azure `OpenAI`, from the Azure Cost Management export.
     Foundry,
@@ -57,7 +58,7 @@ impl Cloud {
     const fn service(self) -> &'static str {
         match self {
             Self::Bedrock => "Amazon Bedrock",
-            Self::Vertex => "Vertex AI",
+            Self::Vertex => "Agent Platform (Vertex AI)",
             Self::Foundry => "Foundry",
         }
     }
@@ -463,6 +464,7 @@ impl Row<'_> {
             Cloud::Vertex => {
                 let service = lower(Role::ServiceDescription);
                 service == "vertex ai"
+                    || service.contains("agent platform")
                     || service.contains("claude")
                     || service.contains("anthropic")
                     || lower(Role::Seller).contains("anthropic")
@@ -808,6 +810,34 @@ mod tests {
     }
 
     #[test]
+    fn the_last_hour_of_october_stays_in_october() {
+        let header = "service.description,usage_start_time,usage_end_time,cost,currency";
+        let row = "Vertex AI,2026-10-31 23:00:00 UTC,2026-11-01 00:00:00 UTC,3.04,USD";
+        let inside = "Vertex AI,2026-11-02 10:00:00 UTC,2026-11-02 11:00:00 UTC,1.00,USD";
+        let november = BillMonth::parse("2026-11").unwrap();
+        let by_start = format!("{header}\n{row}\n{inside}\n");
+        let bill = parse(Cloud::Vertex, &by_start, november).unwrap();
+        assert_eq!(bill.gross().nanos(), 1_000_000_000);
+        let on_invoice = |month: &str| {
+            let text = format!("{header},invoice.month\n{row},{month}\n{inside},202611\n");
+            parse(Cloud::Vertex, &text, november)
+                .unwrap()
+                .gross()
+                .nanos()
+        };
+        assert_eq!(on_invoice("202610"), 1_000_000_000);
+        assert_eq!(on_invoice("202611"), 4_040_000_000);
+    }
+
+    #[test]
+    fn the_new_name_agent_platform_is_read_too() {
+        let text = "service.description,usage_start_time,cost,currency\n\
+                    Agent Platform,2026-09-05 10:00:00 UTC,2.00,USD\n";
+        let bill = parse(Cloud::Vertex, text, september()).unwrap();
+        assert_eq!(bill.gross().nanos(), 2_000_000_000);
+    }
+
+    #[test]
     fn vertex_credits_may_be_one_number() {
         let text = "service.description,usage_start_time,cost,currency,credits\n\
                     Vertex AI,2026-09-05 10:00:00 UTC,4.00,USD,-0.25\n\
@@ -870,7 +900,7 @@ mod tests {
         );
         assert_eq!(
             error(Cloud::Vertex, BEDROCK),
-            "This is not a Google Cloud billing export for Vertex AI: no row names the \
+            "This is not a Google Cloud billing export for Agent Platform (Vertex AI): no row names the \
              columns it needs (unrounded_cost, service_description, and one of \
              usage_start_date, invoice_month)."
         );
