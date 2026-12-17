@@ -101,6 +101,19 @@ Thinking tokens are inside `output_tokens` too, and are not counted again. A fie
 
 `usage_format` says whose shape the object has, not who charges: an Anthropic model on Amazon Bedrock returns the Anthropic shape, so send `"usage_format": "anthropic"` with `"provider": "aws_bedrock"`. A field of the other shape that changes how the counts read, such as `prompt_tokens` or OpenAI's `cached_tokens` with `"usage_format": "anthropic"`, gets `400` naming it, and a provider's field put into `tokens`, such as `input_tokens`, gets `400` pointing to `usage`.
 
+## Service tiers and regions {#tiers}
+
+The same tokens cost less on a provider's Batch API and more in fast mode or with US-only inference. Token Controller prices each message at the tier and region it says, with the signals `service_tier` and `cloud.region`:
+
+| The call | What to send |
+| --- | --- |
+| Anthropic Batch API, fast mode, US-only inference | Nothing more: the usage object's `service_tier: "batch"`, `speed: "fast"` and `inference_geo: "us"` are read. |
+| OpenAI Batch API | `"signals": { "service_tier": "batch" }`: the batch output does not say it. |
+| OpenAI Flex, Fast or Ultrafast | `"signals": { "service_tier": "flex" }`, `"fast"` or `"ultrafast"`: copy the response's own `service_tier`. Its old name `priority` reads as `fast`. |
+| OpenAI data residency | `"signals": { "cloud.region": "us" }` or `"eu"`. |
+
+A standard tier (`standard`, `default`, `auto`) needs nothing. A tier the price table has no row for, such as Flex on a model without Flex processing, is not priced yet, never priced as standard. See [Service tiers](/reference/pricing-tables#tiers).
+
 ## Sending again {#retries}
 
 A call that timed out may have arrived. Send it again as it was: with a `response_id`, it is the same message, counted once, with or without a `session_id`. Without a `session_id`, the provider's response id is also the session id the answer names. Several calls of one session, each sent on its own with the same `session_id` and its own `response_id`, add up in that session. A token entry with neither a `session_id`, a `local_id` nor a `response_id` gets a new session each time it is sent, so a retry would count twice.
@@ -120,11 +133,13 @@ The endpoint stores the body it received as a received record before it reads it
   "cost": "0.02",
   "currency": "USD",
   "label": "project_overhead",
-  "unknown_tags": []
+  "unknown_tags": [],
+  "not_priced_yet": 0,
+  "unpriced_kinds": []
 }
 ```
 
-`cost` is the session's cost from the price table as of now. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports. Token Controller accepts every token entry and fits the pieces together afterwards:
+`cost` is the session's cost from the price table as of now. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports; `not_priced_yet` counts those messages, and `cost` is `null` when none of the session's messages is priced, never `"0.00"`. `unpriced_kinds` names token kinds the table has no price for, such as a new cache write; the rest of the message is priced. Token Controller accepts every token entry and fits the pieces together afterwards:
 
 - A tag the entry names counts under that value at once, even a new one. A value not on record yet is listed in `unknown_tags` until someone with assign records it or reverses the tag.
 - A token entry for a message Token Controller already has, by session id and message id, or by `response_id`, is the same record, counted once.

@@ -626,38 +626,11 @@ fn take_repository(fields: &mut Fields<'_>) -> Option<String> {
     })
 }
 
-/// A repository as `host/owner/name`, lowercased: from an HTTPS or SSH URL,
-/// an `scp`-style `git@host:owner/name` or a bare path, without scheme,
-/// credentials, port, query, trailing slash or `.git`. `None` unless there is
-/// a host and at least two path segments.
+/// A repository as every route spells it, `owner/name`
+/// (`tokencontroller_core::repository::name`). `None` without two path
+/// parts, so a bare name such as `vcs.repository.name` is skipped.
 fn normalize_repository(raw: &str) -> Option<String> {
-    let text = raw.trim().to_lowercase();
-    let without_scheme = text
-        .split_once("://")
-        .map_or(text.as_str(), |(_, rest)| rest);
-    let without_query = without_scheme.split(['?', '#']).next().unwrap_or_default();
-    let (authority, path) = without_query.split_once('/').unwrap_or((without_query, ""));
-    let host_and_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    // `host:port` keeps the host; `host:owner` (scp style) starts the path.
-    let is_port = |after: &str| after.chars().all(|c| c.is_ascii_digit());
-    let (host, path) = match host_and_port.split_once(':') {
-        Some((host, after)) if is_port(after) => (host, path.to_owned()),
-        Some((host, after)) => (host, format!("{after}/{path}")),
-        None => (host_and_port, path.to_owned()),
-    };
-    let mut segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    if let Some(last) = segments.pop() {
-        let last = last.strip_suffix(".git").unwrap_or(last);
-        if !last.is_empty() {
-            segments.push(last);
-        }
-    }
-    if host.is_empty() || segments.len() < 2 {
-        return None;
-    }
-    Some(format!("{host}/{}", segments.join("/")))
+    tokencontroller_core::repository::name(raw)
 }
 
 #[cfg(test)]
@@ -667,34 +640,22 @@ mod tests {
     #[test]
     fn repositories_read_from_every_common_form() {
         for (raw, expected) in [
-            (
-                "https://github.com/Acme/Storefront",
-                "github.com/acme/storefront",
-            ),
-            (
-                "https://github.com/acme/storefront.git",
-                "github.com/acme/storefront",
-            ),
-            (
-                "https://github.com/acme/storefront/",
-                "github.com/acme/storefront",
-            ),
+            ("https://github.com/Acme/Storefront", "acme/storefront"),
+            ("https://github.com/acme/storefront.git", "acme/storefront"),
+            ("https://github.com/acme/storefront/", "acme/storefront"),
             (
                 "https://token:x@github.com/acme/storefront.git?ref=main#readme",
-                "github.com/acme/storefront",
+                "acme/storefront",
             ),
-            (
-                "git@github.com:acme/storefront.git",
-                "github.com/acme/storefront",
-            ),
+            ("git@github.com:acme/storefront.git", "acme/storefront"),
             (
                 "ssh://git@gitlab.example.com:2222/platform/web/api.git",
-                "gitlab.example.com/platform/web/api",
+                "web/api",
             ),
-            ("github.com/acme/storefront", "github.com/acme/storefront"),
+            ("acme/storefront", "acme/storefront"),
             (
                 "https://dev.azure.com/acme/shop/_git/storefront",
-                "dev.azure.com/acme/shop/_git/storefront",
+                "shop/storefront",
             ),
         ] {
             assert_eq!(
@@ -706,7 +667,6 @@ mod tests {
         for raw in [
             "",
             "storefront",
-            "acme/storefront",
             "https://github.com/acme",
             "https://github.com/acme/.git",
         ] {

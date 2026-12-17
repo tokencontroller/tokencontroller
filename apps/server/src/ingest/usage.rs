@@ -16,6 +16,8 @@
 //!   `output_tokens` (Chat: `completion_tokens`) holds the reasoning tokens,
 //!   which are never counted a second time.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use serde_json::Value;
 use tokencontroller_core::TokenKind;
@@ -82,6 +84,10 @@ pub struct UsageRead {
     pub tokens: TokensInput,
     /// The calls of another model, in the order the response lists them.
     pub other_model_calls: Vec<OtherModelCall>,
+    /// What the object says about how the call is priced, as signals:
+    /// `service_tier` (such as `batch` or `fast`) and `cloud.region` (such
+    /// as `us`). A signal the sender set wins.
+    pub signals: BTreeMap<String, String>,
 }
 
 /// A call inside one API response that another model made, such as an
@@ -117,7 +123,7 @@ pub fn read(format: UsageFormat, usage: &Value) -> Result<UsageRead, EntryError>
         UsageFormat::Anthropic => anthropic(usage),
         UsageFormat::Openai => Ok(UsageRead {
             tokens: openai(usage)?,
-            other_model_calls: Vec::new(),
+            ..UsageRead::default()
         }),
     }
 }
@@ -217,6 +223,7 @@ fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
     let mut read = UsageRead {
         tokens: anthropic_counts(usage, "usage")?,
         other_model_calls: Vec::new(),
+        signals: anthropic_signals(usage),
     };
     // The top-level counts cover the iterations of type "message" only.
     // Every other iteration, such as a compaction, is billed on top: by
@@ -248,6 +255,37 @@ fn anthropic(usage: &Value) -> Result<UsageRead, EntryError> {
         }
     }
     Ok(read)
+}
+
+/// How Anthropic says the call is priced: fast mode (`speed: "fast"`) and
+/// the Batch API (`service_tier: "batch"`) as the signal `service_tier`,
+/// US-only inference (`inference_geo: "us"`) as `cloud.region`. Standard
+/// and Priority Tier calls are billed at the standard prices, and global
+/// inference is the default, so they set nothing.
+fn anthropic_signals(usage: &Value) -> BTreeMap<String, String> {
+    let text = |name: &str| {
+        at(usage, &[name])
+            .and_then(Value::as_str)
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+    };
+    let mut signals = BTreeMap::new();
+    let tier = match (text("speed").as_deref(), text("service_tier")) {
+        (Some("fast"), _) => Some("fast".to_owned()),
+        (_, Some(tier))
+            if tier != "priority" && tokencontroller_core::tier_name(Some(&tier)).is_some() =>
+        {
+            Some(tier)
+        }
+        _ => None,
+    };
+    if let Some(tier) = tier {
+        signals.insert(tokencontroller_core::SERVICE_TIER_SIGNAL.to_owned(), tier);
+    }
+    if let Some(geo) = text("inference_geo").filter(|geo| geo != "global") {
+        signals.insert(tokencontroller_core::REGION_SIGNAL.to_owned(), geo);
+    }
+    signals
 }
 
 /// The counts of one Anthropic usage object or one of its iterations,
@@ -413,13 +451,15 @@ pub struct ProviderUsageSchema {
     /// hold the steps of type `message`; every other step is counted on
     /// top, as a message of its own when it names another model.
     pub iterations: Option<Vec<AnthropicIteration>>,
-    /// Anthropic: where the call ran, such as `global` or `us`. Kept; does
-    /// not count.
+    /// Anthropic: where the call ran, such as `global` or `us`. Anything
+    /// but `global` becomes the signal `cloud.region`, so `us` is priced
+    /// at the US-only prices.
     pub inference_geo: Option<String>,
-    /// Anthropic and `OpenAI`: the service tier, such as `standard` or
-    /// `batch`. Kept; does not count.
+    /// Anthropic: the service tier, such as `standard` or `batch`. `batch`
+    /// becomes the signal `service_tier`, priced at the Batch API prices.
     pub service_tier: Option<String>,
-    /// Anthropic: `standard` or `fast`. Kept; does not count.
+    /// Anthropic: `standard` or `fast`. `fast` becomes the signal
+    /// `service_tier: fast`, priced at the fast mode prices.
     pub speed: Option<String>,
     /// `OpenAI` Chat Completions: every input token, cached ones included.
     pub prompt_tokens: Option<u64>,

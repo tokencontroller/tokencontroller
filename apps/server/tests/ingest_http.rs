@@ -202,7 +202,9 @@ async fn a_service_token_reports_token_entries_and_a_local_id_counts_once(pool: 
     assert_eq!(answer.json["messages"], 1);
     assert_eq!(answer.json["currency"], "USD");
     assert_eq!(answer.json["label"], "direct");
-    assert!(answer.json["cost"].is_string(), "{}", answer.json);
+    // The open edition ships without prices: not priced yet, never zero.
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    assert_eq!(answer.json["not_priced_yet"], 1, "{}", answer.json);
     // No values on record yet, so both tags come back as unknown.
     assert_eq!(
         answer.json["unknown_tags"],
@@ -1571,6 +1573,109 @@ async fn anthropic_compaction_and_advisor_steps_are_counted(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn anthropic_batch_and_us_only_calls_are_priced_at_their_own_rates(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // The standard call is 4.13: 4.10 of tokens and 0.03 of searches.
+    let mut batch = anthropic_call();
+    batch["response_id"] = json!("msg_01KestrelBatch");
+    batch["usage"]["service_tier"] = json!("batch");
+    let answer = post_json(&kestrel, &batch).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // Batch API: every token price halved; a search is a fee, not halved.
+    assert_eq!(answer.json["cost"], "2.08", "{}", answer.json);
+
+    let mut us = anthropic_call();
+    us["response_id"] = json!("msg_01KestrelUs");
+    us["usage"]["inference_geo"] = json!("us");
+    let answer = post_json(&kestrel, &us).await.unwrap();
+    // US-only inference: 1.1 × 4.10 + 0.03.
+    assert_eq!(answer.json["cost"], "4.54", "{}", answer.json);
+
+    let mut both = anthropic_call();
+    both["response_id"] = json!("msg_01KestrelBatchUs");
+    both["usage"]["service_tier"] = json!("batch");
+    both["usage"]["inference_geo"] = json!("us");
+    let answer = post_json(&kestrel, &both).await.unwrap();
+    // 0.55 × 4.10 + 0.03, rounded to the cent.
+    assert_eq!(answer.json["cost"], "2.29", "{}", answer.json);
+
+    // Priority Tier is billed at standard prices.
+    let mut priority = anthropic_call();
+    priority["response_id"] = json!("msg_01KestrelPriority");
+    priority["usage"]["service_tier"] = json!("priority");
+    let answer = post_json(&kestrel, &priority).await.unwrap();
+    assert_eq!(answer.json["cost"], "4.13", "{}", answer.json);
+}
+
+/// A gpt-6.2-sol call with 40,000 tokens written to the cache for 12 hours.
+fn openai_cache_write_call(response_id: &str, tier: Option<&str>) -> Value {
+    let signals = tier.map_or_else(|| json!({}), |tier| json!({ "service_tier": tier }));
+    json!({
+        "agent_harness": "support-desk",
+        "provider": "openai",
+        "model": "gpt-6.2-sol",
+        "started_at": "2026-12-17T10:00:00Z",
+        "ended_at": "2026-12-17T10:00:12Z",
+        "response_id": response_id,
+        "usage_format": "openai",
+        "usage": {
+            "input_tokens": 50_000,
+            "input_tokens_details": {
+                "cached_tokens": 0,
+                "cache_write_tokens": 40_000,
+                "cache_write_tokens_details": { "ttl_30m_tokens": 0, "ttl_12h_tokens": 40_000 }
+            },
+            "output_tokens": 800,
+            "total_tokens": 50_800
+        },
+        "signals": signals
+    })
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // 10,000 × 2 + 40,000 × 5 (12-hour write) + 800 × 10 = 0.228.
+    let answer = post_json(&kestrel, &openai_cache_write_call("resp_kestrel12h", None))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], "0.23", "{}", answer.json);
+    assert_eq!(answer.json["unpriced_kinds"], json!([]), "{}", answer.json);
+    assert_eq!(answer.json["not_priced_yet"], 0, "{}", answer.json);
+
+    // Fast mode, which OpenAI's answer still calls "priority": twice.
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrelfast", Some("priority")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.json["cost"], "0.46", "{}", answer.json);
+
+    // The Batch API: half.
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrelbatch", Some("batch")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.json["cost"], "0.11", "{}", answer.json);
+
+    // gpt-6.2-sol has no Flex processing: not priced yet, never zero and
+    // never the standard price.
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrelflex", Some("flex")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    assert_eq!(answer.json["not_priced_yet"], 1, "{}", answer.json);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_openai_responses_usage_object_is_priced_as_the_price_table_says(pool: PgPool) {
     let kestrel = priced(&pool).await.unwrap();
     let answer = post_json(&kestrel, &openai_call("resp_0kestrel1", false))
@@ -1826,4 +1931,66 @@ async fn the_docs_quick_start_runs_on_a_new_organization(pool: PgPool) {
         answer.json["unknown_tags"],
         json!(["client: acme", "project: support"])
     );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn what_tc_export_writes_is_imported(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // The header `tc export --csv` writes, a message in one part and a
+    // message split in two.
+    let file = "agent_harness,model,started_at,ended_at,tokens.input,tokens.output,tokens.cache_read,tokens.cache_write,tokens.cache_write_5m,tokens.cache_write_1h,tokens.web_search,summary,feature,project,session_id,message_id,fraction,cost,currency,label,status,assigned_by,reported_cost\n\
+                claude-code,claude-sonnet-5,2026-09-18T09:12:00Z,2026-09-18T09:12:00Z,100,20,0,0,0,0,0,Cart fix,KD-214,,s-1,m-1,1,0.01,USD,assigned,open,rule,\n\
+                claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,KD-214,,s-1,m-2,0.6,0.01,USD,assigned,open,hand,\n\
+                claude-code,claude-sonnet-5,2026-09-18T09:20:00Z,2026-09-18T09:20:00Z,90,10,5,0,0,0,0,Cart fix,KD-215,,s-1,m-2,0.4,0.01,USD,assigned,open,hand,\n";
+    let preview = send(
+        &kestrel.app,
+        "/api/v1/token-entries/csv/preview",
+        &kestrel.session,
+        "text/csv",
+        file.as_bytes().to_vec(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.json);
+    assert_eq!(preview.json["ready"], 2, "{}", preview.json);
+    assert_eq!(preview.json["problems"], json!([]));
+    let imported = send(
+        &kestrel.app,
+        "/api/v1/token-entries/csv",
+        &kestrel.session,
+        "text/csv",
+        file.as_bytes().to_vec(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.json);
+    let entries = imported.json["token_entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries.iter().all(|entry| entry["messages"] == 1),
+        "{}",
+        imported.json
+    );
+    // m-2's parts split m-2 alone: m-1, sent whole, stays one line on KD-214.
+    let state = AppState::new(pool.clone(), config(), kestrel.forwarder.clone());
+    let log = tokencontroller_server::events::Log::load(&state, kestrel.organization_id)
+        .await
+        .unwrap();
+    let fold = log.fold(time::OffsetDateTime::now_utc()).unwrap();
+    let parts = |message: &str| -> Vec<String> {
+        fold.lines()
+            .iter()
+            .filter(|line| line.message_id.as_str() == message)
+            .map(|line| {
+                line.tags
+                    .get(&tokencontroller_core::TagName::feature())
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    assert_eq!(parts("m-1"), vec!["KD-214".to_owned()]);
+    assert_eq!(parts("m-2"), vec!["KD-214".to_owned(), "KD-215".to_owned()]);
 }

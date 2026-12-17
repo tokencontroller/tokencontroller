@@ -334,7 +334,7 @@ async fn a_split_divides_the_session_by_fraction(pool: PgPool) {
     }))
     .unwrap();
     let stored = submit(&kestrel, vec![sent]).await.unwrap();
-    assert_eq!(stored[0].cost, "10.00");
+    assert_eq!(stored[0].cost.as_deref(), Some("10.00"));
     let fold = fold(&kestrel).await.unwrap();
     let mut parts: Vec<(String, Money)> = fold
         .lines()
@@ -469,7 +469,7 @@ async fn telemetry_keeps_the_tags_on_the_tag_list_and_the_members_email(pool: Pg
     assert!(messages[0].tags.get(&TagName::new("os").unwrap()).is_none());
     assert_eq!(
         messages[0].signals.repository.as_deref(),
-        Some("github.com/kestrel/storefront")
+        Some("kestrel/storefront")
     );
     assert_eq!(
         messages[0]
@@ -647,7 +647,9 @@ async fn a_new_price_row_prices_messages_whose_model_was_unknown(pool: PgPool) {
     }))
     .unwrap();
     let stored = submit(&kestrel, vec![sent]).await.unwrap();
-    assert_eq!(stored[0].cost, "0.00");
+    // Not priced yet is never zero: the answer has no cost and says so.
+    assert_eq!(stored[0].cost, None);
+    assert_eq!(stored[0].not_priced_yet, 1);
     let before = fold(&kestrel).await.unwrap();
     let cost = before.cost(&Filter(Tags::new()), OCTOBER).unwrap();
     assert_eq!(cost.amount, usd("0.00"));
