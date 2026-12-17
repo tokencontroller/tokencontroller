@@ -218,6 +218,7 @@ pub(super) async fn import_people(
         &new_values,
     )
     .await?;
+    crate::ingest::no_person::claim(&state, organization_id, &caller).await?;
     super::record_audit_event(
         &state,
         organization_id,

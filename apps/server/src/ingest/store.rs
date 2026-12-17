@@ -578,51 +578,87 @@ fn telemetry_activity(
 /// so no member can have it.
 pub const NO_PERSON: &str = "no person";
 
+/// The name of the signal that says how a telemetry message found its
+/// person: [`BY_TOKEN`], or the attribute whose id named the member, such
+/// as `user.email`. An id the agent sent is a claim nobody checked; a
+/// token for one person is not (docs: Collect > Telemetry push).
+pub const PERSON_BY: &str = "person_by";
+
+/// [`PERSON_BY`] for a message sent with an organization token for one
+/// person.
+pub const BY_TOKEN: &str = "token";
+
 /// The member a record's agent names: the first of its person ids, in the
 /// order of `otlp::PERSON_ATTRIBUTES`, that is a member's email or one of
 /// their other ids, ignoring case. Returns the member's email.
 #[must_use]
 pub fn person_named<'p>(people: &'p BTreeMap<String, String>, ids: &[PersonId]) -> Option<&'p str> {
-    ids.iter()
-        .find_map(|id| people.get(&id.value.to_lowercase()))
-        .map(String::as_str)
+    person_and_attribute(people, ids).map(|(email, _)| email)
 }
 
-/// Who a telemetry record belongs to, and whether a member was found.
+/// [`person_named`], with the attribute that named them.
+#[must_use]
+pub fn person_and_attribute<'p, 'i>(
+    people: &'p BTreeMap<String, String>,
+    ids: &'i [PersonId],
+) -> Option<(&'p str, &'i str)> {
+    ids.iter().find_map(|id| {
+        people
+            .get(&id.value.to_lowercase())
+            .map(|email| (email.as_str(), id.attribute.as_str()))
+    })
+}
+
+/// Who a telemetry record belongs to, and how they were found.
 struct Person {
     value: TagValue,
-    found: bool,
+    /// [`BY_TOKEN`] or the attribute that named the member; `None` for
+    /// [`NO_PERSON`].
+    by: Option<String>,
 }
 
 impl Person {
-    fn of(people: &BTreeMap<String, String>, ids: &[PersonId]) -> Result<Self, ApiError> {
-        Ok(match person_named(people, ids) {
-            Some(email) => Self {
+    /// The member the token is for, when it is for one; otherwise the
+    /// member the agent names, else [`NO_PERSON`].
+    fn of(
+        people: &BTreeMap<String, String>,
+        ids: &[PersonId],
+        pinned: Option<&str>,
+    ) -> Result<Self, ApiError> {
+        if let Some(email) = pinned {
+            return Ok(Self {
                 value: events::person(email)?,
-                found: true,
+                by: Some(BY_TOKEN.to_owned()),
+            });
+        }
+        Ok(match person_and_attribute(people, ids) {
+            Some((email, attribute)) => Self {
+                value: events::person(email)?,
+                by: Some(attribute.to_owned()),
             },
             None => Self {
                 value: events::person(NO_PERSON)?,
-                found: false,
+                by: None,
             },
         })
     }
 
-    /// The record's signals. A record that named no member keeps the ids
-    /// its agent sent as signals, so an org manager can see whom to add
-    /// them to; a member's record does not repeat them.
+    /// The record's signals: its attributes, the ids its agent sent, so an
+    /// org manager can see whom to add an id to or whom an agent claimed,
+    /// and how the person was found.
     fn with_ids(
         &self,
         attributes: &BTreeMap<String, String>,
         ids: &[PersonId],
     ) -> BTreeMap<String, String> {
         let mut signals = attributes.clone();
-        if !self.found {
-            for id in ids {
-                signals
-                    .entry(id.attribute.clone())
-                    .or_insert_with(|| id.value.clone());
-            }
+        for id in ids {
+            signals
+                .entry(id.attribute.clone())
+                .or_insert_with(|| id.value.clone());
+        }
+        if let Some(by) = &self.by {
+            signals.insert(PERSON_BY.to_owned(), by.clone());
         }
         signals
     }
@@ -647,6 +683,9 @@ pub struct Telemetry {
     /// Read again from a stored record by a newer reader: what it adds does
     /// not count against the daily limit.
     pub reread: bool,
+    /// The email of the member the organization token was made for. Every
+    /// record is theirs, whatever ids the agent sends.
+    pub pinned: Option<String>,
 }
 
 /// Stores the model calls of a telemetry batch as message events. A call
@@ -693,7 +732,9 @@ pub async fn store_received_telemetry(
         activities,
         received,
         reread,
+        pinned,
     } = telemetry;
+    let pinned = pinned.as_deref();
     let received = received.as_deref();
     let limit = quota::limit_unless(state, organization_id, reread).await?;
     quota::check(state, organization_id, limit.as_ref(), 0).await?;
@@ -719,7 +760,7 @@ pub async fn store_received_telemetry(
             outcome.known_messages = outcome.known_messages.saturating_add(1);
             continue;
         }
-        let person = Person::of(&people, &message.person_ids)?;
+        let person = Person::of(&people, &message.person_ids, pinned)?;
         let tags = telemetry_tags(&state.db, organization_id, &message).await?;
         let record = telemetry_record(&message, &person, tags, received)?;
         let event = Event::new(
@@ -740,7 +781,7 @@ pub async fn store_received_telemetry(
     }
     let mut activity_ids = BTreeSet::new();
     for activity in &activities {
-        let person = Person::of(&people, &activity.person_ids)?;
+        let person = Person::of(&people, &activity.person_ids, pinned)?;
         let (id, record) = telemetry_activity(activity, &person, received)?;
         if log.find(&id).is_some() || !activity_ids.insert(id.clone()) {
             continue;
@@ -790,7 +831,7 @@ async fn append_telemetry(
 }
 
 /// Remembers which event holds each model call, by session and message id.
-async fn remember_message_events(
+pub(crate) async fn remember_message_events(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     organization_id: Uuid,
     rows: &[(String, String, EventId)],

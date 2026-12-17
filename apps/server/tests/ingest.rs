@@ -491,7 +491,18 @@ async fn telemetry_keeps_the_tags_on_the_tag_list_and_the_members_email(pool: Pg
             .map(String::as_str),
         Some("nobody@elsewhere.example")
     );
-    assert!(!messages[0].signals.resource.contains_key("user.email"));
+    // A member's message keeps the id that named them, and says by which
+    // attribute: the agent's claim, which nobody checked.
+    assert_eq!(
+        messages[0]
+            .signals
+            .resource
+            .get(store::PERSON_BY)
+            .map(String::as_str),
+        Some("user.email")
+    );
+    assert!(messages[0].signals.resource.contains_key("user.email"));
+    assert!(!messages[1].signals.resource.contains_key(store::PERSON_BY));
 }
 
 /// Adds Tom to Kestrel with his other ids.

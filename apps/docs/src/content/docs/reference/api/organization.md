@@ -15,6 +15,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
 | `POST /members/import` | Invite people and set their attributes and other ids from a CSV file. | Org manager, in the web app |
+| `GET /telemetry-people` | Spend on no person with the ids it carried, and the ids that named members. | Org manager |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
 | `GET /cutoff`, `POST /cutoff` | The cutoff; move it. | Anyone; org manager, in the web app |
 | `GET /submissions`, `POST /submissions` | Submissions you may see; submit your messages since your last submit. | Anyone, for themselves |
@@ -76,6 +77,26 @@ POST /api/v1/members
 ```
 
 The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+
+### Telemetry's people {#telemetry-people}
+
+`GET /telemetry-people` answers what telemetry said about people:
+
+```json
+{
+  "currency": "USD",
+  "no_person_messages": 12,
+  "no_person_cost": "11.45",
+  "no_person": [
+    { "attribute": "user.email", "id": "mei.lin@fernhill-old.example", "messages": 9, "cost": "8.20", "hosts": ["mei-mbp"], "last_at": "2026-12-03T10:12:00Z" }
+  ],
+  "claimed": [
+    { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
+  ]
+}
+```
+
+`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
 
 ### Import from a CSV file {#import}
 
@@ -187,7 +208,7 @@ POST /api/v1/api-tokens
 { "kind": "service", "name": "review bot" }
 ```
 
-`kind` is `service`, `read` or `organization`; anyone creates service and read tokens for themselves, only an org manager the organization token. `201`, the only time the secret is shown:
+`kind` is `service`, `read` or `organization`; anyone creates service and read tokens for themselves, only an org manager the organization token. An organization token may take `person_id`, a member: it is then for that person (`pins_person: true`, and `person_id` is theirs), and all telemetry sent with it is theirs, whatever ids the agent sends ([a token for one person](/collect/telemetry#claims)). `400` for `person_id` on another kind or someone who is not a member. `201`, the only time the secret is shown:
 
 ```json
 {
@@ -197,6 +218,7 @@ POST /api/v1/api-tokens
   "shown_prefix": "tc_svc_3f9a",
   "person_id": "9b4d…",
   "needs_owner": false,
+  "pins_person": false,
   "created_at": "2026-02-10T11:00:00Z",
   "last_used_at": null,
   "token": "tc_svc_3f9a…"

@@ -27,7 +27,8 @@ use crate::ingest::model::{
 /// through `OTEL_RESOURCE_ATTRIBUTES`; `enduser.id`, which Anthropic asks
 /// cloud routes to set; Cursor's email; then the account and install ids
 /// agents send, which match a member only through an address an org
-/// manager added for them.
+/// manager added for them; last the user name Copilot CLI sends when its
+/// identity capture is on, the GitHub login.
 pub const PERSON_ATTRIBUTES: &[&str] = &[
     "user.email",
     "enduser.id",
@@ -37,6 +38,7 @@ pub const PERSON_ATTRIBUTES: &[&str] = &[
     "cursor.user.account_id",
     "enduser.pseudo.id",
     "user.id",
+    "user.name",
 ];
 
 /// Where the repository is named, in order: the OpenTelemetry VCS

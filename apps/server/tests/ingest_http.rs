@@ -1093,6 +1093,254 @@ async fn telemetry_lands_on_the_member_an_other_id_names_and_never_on_a_team_it_
     );
 }
 
+/// A Gemini export in its own session, with the resource attributes given.
+fn export_with(session: &str, resource: &[(&str, &str)]) -> Value {
+    let text = |key: &str, value: &str| json!({ "key": key, "value": { "stringValue": value } });
+    let mut export = gemini_export();
+    let mut attributes = vec![text("service.name", "gemini-cli")];
+    attributes.extend(resource.iter().map(|(key, value)| text(key, value)));
+    if let Some(slot) = export.pointer_mut("/resourceLogs/0/resource/attributes") {
+        *slot = json!(attributes);
+    }
+    if let Some(slot) = export.pointer_mut("/resourceLogs/0/scopeLogs/0/logRecords/0/attributes/1")
+    {
+        *slot = text("session.id", session);
+    }
+    export
+}
+
+/// The person of each message in force, by session.
+async fn people_by_session(
+    pool: &PgPool,
+    organization_id: Uuid,
+) -> TestResult<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT payload->'message'->>'session_id', payload->'message'->>'person'
+         FROM events e
+         WHERE organization_id = $1 AND kind = 'message'
+           AND NOT EXISTS (SELECT 1 FROM events later WHERE later.organization_id = e.organization_id AND later.supersedes = e.id)
+         ORDER BY 1",
+    )
+    .bind(organization_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn no_person_telemetry_moves_to_the_member_an_id_is_added_to(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let post = |body: Value| {
+        send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            serde_json::to_vec(&body).unwrap(),
+            false,
+        )
+    };
+    // Rollout week: an old address, and Copilot's GitHub login.
+    for body in [
+        export_with(
+            "s-old",
+            &[
+                ("user.email", "ana@old.example"),
+                ("host.name", "ana-laptop"),
+            ],
+        ),
+        export_with("s-login", &[("user.name", "ana-gh")]),
+    ] {
+        assert_eq!(post(body).await.unwrap().status, StatusCode::OK);
+    }
+    let (status, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{people}");
+    assert_eq!(people["no_person_messages"], 2);
+    let ids: Vec<(&str, &str)> = people["no_person"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            (
+                id["attribute"].as_str().unwrap(),
+                id["id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [("user.name", "ana-gh"), ("user.email", "ana@old.example")]
+    );
+    assert_eq!(people["no_person"][1]["hosts"], json!(["ana-laptop"]));
+
+    // "This is Ana": adding the ids moves the earlier messages to her.
+    let ana: Uuid = sqlx::query_scalar("SELECT id FROM people WHERE organization_id = $1")
+        .bind(kestrel.organization_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, member) = call(
+        &kestrel.app,
+        Method::PATCH,
+        &format!("/api/v1/members/{ana}"),
+        &kestrel.session,
+        Some(json!({"other_ids": ["ana@old.example", "ana-gh"]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{member}");
+    assert_eq!(
+        people_by_session(&pool, kestrel.organization_id)
+            .await
+            .unwrap(),
+        [
+            ("s-login".to_owned(), "ana.silva@acme.example".to_owned()),
+            ("s-old".to_owned(), "ana.silva@acme.example".to_owned()),
+        ]
+    );
+    let (_, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(people["no_person_messages"], 0);
+    // The ids named her without proof: they show as claims, with the host.
+    let claims: Vec<(&str, &str)> = people["claimed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            (
+                id["attribute"].as_str().unwrap(),
+                id["id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        claims,
+        [("user.email", "ana@old.example"), ("user.name", "ana-gh")]
+    );
+
+    // A new member's own address moves what waited for it, too.
+    assert_eq!(
+        post(export_with(
+            "s-bruno",
+            &[("user.email", "bruno@acme.example")]
+        ))
+        .await
+        .unwrap()
+        .status,
+        StatusCode::OK
+    );
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "bruno@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let people = people_by_session(&pool, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert!(
+        people.contains(&("s-bruno".to_owned(), "bruno@acme.example".to_owned())),
+        "{people:?}"
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_token_for_one_person_puts_everything_on_them_whatever_the_agent_claims(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "bruno@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let bruno = invited["member"]["id"].as_str().unwrap().to_owned();
+    let (status, token) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Bruno's laptop", "person_id": bruno})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{token}");
+    assert_eq!(token["pins_person"], true);
+    assert_eq!(token["person_id"], bruno.as_str());
+    // A read token is never for someone else.
+    let (status, _) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "read", "person_id": bruno})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Bruno's machine claims to be Ana: the token wins.
+    let answer = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        token["token"].as_str().unwrap(),
+        "application/json",
+        serde_json::to_vec(&export_with(
+            "s-claim",
+            &[("user.email", "ana.silva@acme.example")],
+        ))
+        .unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::OK);
+    let row: (String, String, bool) = sqlx::query_as(
+        "SELECT e.payload->'message'->>'person', e.payload->'message'->'signals'->'resource'->>'person_by', r.person_pinned
+         FROM events e JOIN received_records r ON r.id = e.payload->'message'->>'received'
+         WHERE e.organization_id = $1 AND e.kind = 'message'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        ("bruno@acme.example".to_owned(), "token".to_owned(), true)
+    );
+    let (_, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(people["claimed"], json!([]));
+}
+
 /// Posts a token entries body with the `Content-Type` given, or none.
 async fn post_entries(
     kestrel: &Kestrel,
