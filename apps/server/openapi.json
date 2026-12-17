@@ -8278,7 +8278,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UsageFormat",
-                "description": "Whose usage object `usage` is: `anthropic` (Messages API), `openai`\n(Responses or Chat Completions API, and `OpenRouter`) or `litellm`.\nRequired with `usage`."
+                "description": "Whose usage object `usage` is: `anthropic` (Messages API, also\nthrough `OpenRouter`), `openai` (Responses or Chat Completions API,\nalso through `OpenRouter`) or `litellm`. An `OpenRouter` run's\n`deferred_tools_details` counts the whole run in every shape.\nRequired with `usage`."
               },
               {
                 "type": "null"
