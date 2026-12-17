@@ -7,7 +7,9 @@ When more people use agents than you want to invite one by one, you may bring th
 
 ## Invite a person {#invite}
 
-_Invite a person_ takes an email and a name. The person gets a [role](/account/roles) (agent manager unless you change it) and an email with a link that signs them in. The same email says how to connect their agents:
+_Invite a person_ takes an email and a name. The person gets a [role](/account/roles) (agent manager unless you change it) and an email with a link that signs them in.
+
+When your organization collects [telemetry](/collect/telemetry) for everyone, which Token Controller takes as true once you have an organization token or telemetry has arrived, the email says there is nothing to install: their usage already arrives, and the link lets them see it. Otherwise the same email says how to connect their agents:
 
 | Step | What the email says |
 | --- | --- |
@@ -15,7 +17,7 @@ _Invite a person_ takes an email and a name. The person gets a [role](/account/r
 | 2 | `tc connect` with the invite link, which signs the CLI in. |
 | 3 | In Claude Code, add the mod with `/plugin marketplace add` and `/plugin install`. |
 
-When your organization sends [telemetry](/collect/telemetry) for everyone, the email says there is nothing to install. An invite that was not used yet can be sent again from the list.
+So if you roll out telemetry, create the organization token before you invite or import people. An invite that was not used yet can be sent again from the list.
 
 ## Import from a CSV file {#import}
 

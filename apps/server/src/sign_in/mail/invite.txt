@@ -18,7 +18,7 @@ Then connect your agents, about two minutes:
    /plugin marketplace add tokencontroller/tokencontroller
    /plugin install token-controller
 
-If your organization sends telemetry for you, there is nothing to install. More: https://docs.tokencontroller.com/#engineers
+More: https://docs.tokencontroller.com/#engineers
 
 If you did not expect this invite, ignore this email.
 
