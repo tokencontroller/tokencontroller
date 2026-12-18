@@ -1445,6 +1445,42 @@ async fn no_person_telemetry_moves_to_the_member_an_id_is_added_to(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_message_with_several_ids_counts_once_on_no_person(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let body = export_with(
+        "s-both",
+        &[("user.email", "ana@old.example"), ("user.id", "ana-7")],
+    );
+    let sent = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        &kestrel.organization_token,
+        "application/json",
+        serde_json::to_vec(&body).unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent.status, StatusCode::OK);
+    let (status, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{people}");
+    assert_eq!(people["no_person_messages"], 1);
+    let rows = people["no_person"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{people}");
+    assert_eq!(rows[0]["id"], "ana@old.example");
+    assert_eq!(rows[0]["messages"], 1);
+    assert_eq!(rows[0]["also"], json!(["user.id=ana-7"]));
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn a_token_for_one_person_puts_everything_on_them_whatever_the_agent_claims(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     let (status, invited) = call(

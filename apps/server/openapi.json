@@ -7272,7 +7272,8 @@
         "description": "A member who was just invited, and the link they got by mail.",
         "required": [
           "member",
-          "invite_url"
+          "invite_url",
+          "no_mail_server"
         ],
         "properties": {
           "invite_url": {
@@ -7281,6 +7282,10 @@
           },
           "member": {
             "$ref": "#/components/schemas/MemberView"
+          },
+          "no_mail_server": {
+            "type": "boolean",
+            "description": "Whether this service has no mail server (`TC_SMTP_URL`), so no\nmail was sent and the link has to be passed on by hand."
           }
         }
       },
@@ -10851,7 +10856,7 @@
             "items": {
               "$ref": "#/components/schemas/UnmatchedId"
             },
-            "description": "Each id those messages carry, most messages first. A message with\nseveral ids shows under each."
+            "description": "The first id each of those messages carries, in lookup order, most\nmessages first. A message counts once, under its first id; its\nother ids are in `also`."
           },
           "no_person_cost": {
             "type": "string",
@@ -10943,9 +10948,17 @@
           "messages",
           "cost",
           "hosts",
+          "also",
           "last_at"
         ],
         "properties": {
+          "also": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The other ids those messages carried, as `attribute=id`, looked up\nafter this one. Each message shows under its first id only, so the\nrows add up to `no_person_messages`; any of its ids still claims it."
+          },
           "attribute": {
             "type": "string",
             "description": "Where the agent sent it, such as `user.email` or `user.name`."

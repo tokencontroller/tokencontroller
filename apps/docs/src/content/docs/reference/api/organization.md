@@ -73,11 +73,12 @@ POST /api/v1/members
     "invited_at": "2026-02-01T09:20:00Z",
     "joined_at": null
   },
-  "invite_url": "https://app.tokencontroller.com/i/kestrel-4f2a9c1e7b03"
+  "invite_url": "https://app.tokencontroller.com/i/kestrel-4f2a9c1e7b03",
+  "no_mail_server": false
 }
 ```
 
-The person gets the link by mail; `tc connect` takes it too. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+The person gets the link by mail; `tc connect` takes it too. `no_mail_server` is `true` on a self-hosted service without `TC_SMTP_URL`: no mail went out, so pass the link on yourself. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
 
 ### Telemetry's people {#telemetry-people}
 
@@ -100,7 +101,7 @@ The person gets the link by mail; `tc connect` takes it too. `409` when the addr
 }
 ```
 
-`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
+`no_person` lists the ids the messages on _no person_ carried, most messages first. A message counts once, under the first id it carried in lookup order, so the rows add up to `no_person_messages`; its other ids are in `also`, as `attribute=id`, and any of them still claims it. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
 
 ### Import from a CSV file {#import}
 

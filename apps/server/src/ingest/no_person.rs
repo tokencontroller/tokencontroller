@@ -39,6 +39,10 @@ pub struct UnmatchedId {
     pub cost: String,
     /// The machines they came from, where the agent named one.
     pub hosts: Vec<String>,
+    /// The other ids those messages carried, as `attribute=id`, looked up
+    /// after this one. Each message shows under its first id only, so the
+    /// rows add up to `no_person_messages`; any of its ids still claims it.
+    pub also: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_at: OffsetDateTime,
@@ -90,8 +94,9 @@ pub struct TelemetryPeople {
     pub no_person_messages: u64,
     /// Their cost.
     pub no_person_cost: String,
-    /// Each id those messages carry, most messages first. A message with
-    /// several ids shows under each.
+    /// The first id each of those messages carries, in lookup order, most
+    /// messages first. A message counts once, under its first id; its
+    /// other ids are in `also`.
     pub no_person: Vec<UnmatchedId>,
     /// Messages on _no person_ that carry no id, by agent and machine, most
     /// messages first.
@@ -147,7 +152,7 @@ pub(super) async fn telemetry_people(
 
     let mut total_messages: u64 = 0;
     let mut total_cost = Money::zero(currency);
-    let mut unmatched: BTreeMap<(String, String), (UnmatchedId, Money)> = BTreeMap::new();
+    let mut unmatched = Unmatched::new();
     let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
     let mut no_id = NoIdGroups::default();
     for recorded in fold.messages() {
@@ -165,27 +170,7 @@ pub(super) async fn telemetry_people(
             if ids.is_empty() {
                 no_id.add(message, host, cost).map_err(money_error)?;
             }
-            for id in ids {
-                let (entry, entry_cost) = unmatched
-                    .entry((id.attribute.clone(), id.value.clone()))
-                    .or_insert_with(|| {
-                        (
-                            UnmatchedId {
-                                attribute: id.attribute.clone(),
-                                id: id.value.clone(),
-                                messages: 0,
-                                cost: String::new(),
-                                hosts: Vec::new(),
-                                last_at: message.at,
-                            },
-                            Money::zero(currency),
-                        )
-                    });
-                entry.messages = entry.messages.saturating_add(1);
-                *entry_cost = entry_cost.checked_add(cost).map_err(money_error)?;
-                entry.last_at = entry.last_at.max(message.at);
-                add_host(&mut entry.hosts, host);
-            }
+            add_unmatched(&mut unmatched, &ids, message, host, cost).map_err(money_error)?;
         } else if let Some(attribute) = resource.get(PERSON_BY)
             && attribute != BY_TOKEN
             && let Some(id) = resource.get(attribute)
@@ -226,10 +211,54 @@ pub(super) async fn telemetry_people(
     }))
 }
 
+/// The ids on _no person_ so far, by attribute and id, with their cost.
+type Unmatched = BTreeMap<(String, String), (UnmatchedId, Money)>;
+
+/// Counts a message on _no person_ under the first of its `ids`, and its
+/// other ids beside it.
+fn add_unmatched(
+    unmatched: &mut Unmatched,
+    ids: &[PersonId],
+    message: &tokencontroller_core::Message,
+    host: Option<&String>,
+    cost: Money,
+) -> Result<(), tokencontroller_core::MoneyError> {
+    let Some((first, others)) = ids.split_first() else {
+        return Ok(());
+    };
+    let (entry, entry_cost) = unmatched
+        .entry((first.attribute.clone(), first.value.clone()))
+        .or_insert_with(|| {
+            (
+                UnmatchedId {
+                    attribute: first.attribute.clone(),
+                    id: first.value.clone(),
+                    messages: 0,
+                    cost: String::new(),
+                    hosts: Vec::new(),
+                    also: Vec::new(),
+                    last_at: message.at,
+                },
+                Money::zero(cost.currency()),
+            )
+        });
+    entry.messages = entry.messages.saturating_add(1);
+    *entry_cost = entry_cost.checked_add(cost)?;
+    entry.last_at = entry.last_at.max(message.at);
+    add_host(&mut entry.hosts, host);
+    for other in others {
+        let also = format!("{}={}", other.attribute, other.value);
+        if !entry.also.contains(&also) {
+            entry.also.push(also);
+        }
+    }
+    Ok(())
+}
+
 /// The ids on _no person_ with their costs written by `out`, most messages
 /// first.
 fn ids_on_no_person(
-    unmatched: BTreeMap<(String, String), (UnmatchedId, Money)>,
+    unmatched: Unmatched,
     out: &dyn Fn(Money) -> Result<String, ApiError>,
 ) -> Result<Vec<UnmatchedId>, ApiError> {
     let mut ids = Vec::with_capacity(unmatched.len());
