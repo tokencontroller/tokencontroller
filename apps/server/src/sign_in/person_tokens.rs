@@ -139,6 +139,7 @@ pub(super) async fn create_for_people(
                 person_id,
                 needs_owner: false,
                 pins_person: true,
+                gateway: false,
                 created_at: row.created_at,
                 last_used_at: None,
             },

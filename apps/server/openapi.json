@@ -5455,12 +5455,17 @@
           "person_id",
           "needs_owner",
           "pins_person",
+          "gateway",
           "created_at"
         ],
         "properties": {
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "gateway": {
+            "type": "boolean",
+            "description": "An organization token that only a Claude apps gateway holds: the\n`user.email` and `user.id` its signed-in sessions stamp name the\nmember, also one with an organization token of their own."
           },
           "id": {
             "type": "string",
@@ -6050,11 +6055,12 @@
       },
       "ClaimedId": {
         "type": "object",
-        "description": "One id by which telemetry named a member. The agent sent it, nobody\nchecked it: anyone with the organization token can send any id.",
+        "description": "One id by which telemetry named a member. The agent sent it, nobody\nchecked it: anyone with the organization token can send any id. Unless\nit came with a gateway token, whose gateway signed the person in.",
         "required": [
           "person",
           "attribute",
           "id",
+          "through_gateway",
           "messages",
           "hosts"
         ],
@@ -6080,6 +6086,10 @@
           "person": {
             "type": "string",
             "description": "The member's email."
+          },
+          "through_gateway": {
+            "type": "boolean",
+            "description": "Sent with a gateway token as an id the gateway's sign-in stamps\n(`user.email`, `user.id`): the gateway checked it, so it is not a\nbare claim. Such ids are listed apart from the same id sent with the\nshared token."
           }
         }
       },
@@ -7737,7 +7747,7 @@
               "string",
               "null"
             ],
-            "description": "`C(e)` in US dollars, or `null` with a cost label other than\n`priced`."
+            "description": "`C(e)` in US dollars with every digit it has, at least to the cent\n(`1.375`, `3.00`), as the token entries answer gives it, or `null`\nwith a cost label other than `priced`. Parts' amounts are exact too,\nso they add up to it."
           },
           "cost_label": {
             "type": "string",
@@ -7859,6 +7869,10 @@
           "kind"
         ],
         "properties": {
+          "gateway": {
+            "type": "boolean",
+            "description": "For an organization token for everyone: only a Claude apps gateway\nholds it, relaying its signed-in sessions' telemetry. The\n`user.email` and `user.id` those sessions stamp name the member even\nwhen the member has a token of their own, which the shared token\ncannot. Never put it on developers' machines."
+          },
           "kind": {
             "$ref": "#/components/schemas/TokenKind"
           },
@@ -9937,10 +9951,14 @@
           "shown_prefix",
           "person_id",
           "pins_person",
+          "gateway",
           "revoked_at",
           "last_refused_at"
         ],
         "properties": {
+          "gateway": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -10266,6 +10284,7 @@
         "required": [
           "as_of",
           "currency",
+          "shown_currency",
           "sessions"
         ],
         "properties": {
@@ -10283,6 +10302,11 @@
             "items": {
               "$ref": "#/components/schemas/SessionView"
             }
+          },
+          "shown_currency": {
+            "type": "string",
+            "description": "The currency of every `shown_cost`: the organization's reporting\ncurrency, or `currency` while the rate of one of the sessions'\nmonths is not known.",
+            "example": "EUR"
           }
         }
       },
@@ -10297,6 +10321,7 @@
           "ended_at",
           "messages",
           "cost",
+          "shown_cost",
           "count_errors",
           "not_priced_models",
           "contracts",
@@ -10383,6 +10408,10 @@
           },
           "session_id": {
             "type": "string"
+          },
+          "shown_cost": {
+            "type": "string",
+            "description": "The same cost in the list's `shown_currency`: each message at the\nrate of its month's last day, as that month's report shows it."
           },
           "signals": {
             "type": "object"
@@ -11185,7 +11214,7 @@
               "string",
               "null"
             ],
-            "description": "The member these messages named who holds an organization token of\ntheir own, so the shared token could not name them (ADR 0046): sent\nby someone without their token file, maybe not them. Empty when the\nids name no such member."
+            "description": "The member these messages named who holds an organization token of\ntheir own, so the shared token could not name them: sent by someone\nwithout their token file, maybe not them. Empty when the ids name no\nsuch member."
           },
           "cost": {
             "type": "string",

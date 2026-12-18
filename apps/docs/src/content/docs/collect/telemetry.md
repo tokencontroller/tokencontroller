@@ -56,7 +56,7 @@ The exporter adds `/v1/metrics` and `/v1/logs` to the endpoint itself. Each mode
 
 On Bedrock, Agent Platform or Foundry, Claude Code skips the managed settings an owner sets in claude.ai, and sends no email of its own. If your developers sign in to Claude Code through a self-hosted [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway) (`/login` with your company's single sign-on), the gateway solves both:
 
-- **The person.** In a session signed in through the gateway, Claude Code puts the signed-in email from your identity provider in `user.email`, the IdP subject in `user.id` and `identity.source: gateway-oidc` on every export, and ignores any `user.*` set through `OTEL_RESOURCE_ATTRIBUTES` ([Anthropic: standard attributes](https://code.claude.com/docs/en/monitoring-usage#standard-attributes)). Token Controller finds the member by that `user.email`, so nothing per person goes on any machine, and no person can type someone else's address.
+- **The person.** In a session signed in through the gateway, Claude Code puts the signed-in email from your identity provider in `user.email`, the IdP subject in `user.id` and `identity.source: gateway-oidc` on every export, and ignores any `user.*` set through `OTEL_RESOURCE_ATTRIBUTES` ([Anthropic: standard attributes](https://code.claude.com/docs/en/monitoring-usage#standard-attributes)). Token Controller finds the member by that `user.email`, so nothing per person goes on any machine.
 - **The settings.** The gateway delivers managed settings to its signed-in clients by IdP group, in place of claude.ai's ([Anthropic: server-managed settings](https://code.claude.com/docs/en/server-managed-settings#platform-availability)).
 
 Send the telemetry to Token Controller in one of two ways, in the gateway's `gateway.yaml` ([Anthropic: gateway telemetry](https://code.claude.com/docs/en/claude-apps-gateway-config#telemetry)):
@@ -68,15 +68,23 @@ Send the telemetry to Token Controller in one of two ways, in the gateway's `gat
     forward_to:
       - url: https://app.tokencontroller.com/api/v1/ingest/otlp
         headers:
-          Authorization: Bearer ${TC_ORG_TOKEN}
+          Authorization: Bearer ${TC_GATEWAY_TOKEN}
         metrics: true
         logs: true
   ```
 
-  Set `listen.public_url` too: with both, the gateway switches telemetry on in every signed-in client by itself.
+  Set `listen.public_url` too: with both, the gateway switches telemetry on in every signed-in client by itself. Use a [gateway token](#gateway-token) here.
 - **Straight from each session.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` from the block above in the `env` of a managed policy in `gateway.yaml`, with `OTEL_LOGS_EXPORTER` set to `otlp` ([Anthropic: export directly to your collector](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector)). This needs Claude Code 2.1.265 or later on each machine; older clients keep using the relay.
 
-One shared organization token is enough either way: the gateway's sign-in, not the token, names the person. Token Controller still treats `user.email` as an id the agent sent ([below](#claims)), because anyone who holds the token could send any address. Relayed by the gateway, the token stays in the gateway's configuration and never reaches developers' machines, so prefer the relay. To price regional calls, add `cloud.region` under the gateway's `telemetry.resource_attributes` when all its traffic goes to one region ([Regions](#regions)). Events Claude Code logs before a developer signs in carry no gateway identity and land on _no person_; model calls come after sign-in.
+#### A gateway token {#gateway-token}
+
+For the relay, create the token under _Settings_ > _Create a token_ with _Organization_ and, under _For_, _A Claude apps gateway_ (or `POST /api-tokens` with `"gateway": true`, [API](/reference/api/organization#api-tokens)). Only the gateway holds it, in `gateway.yaml`, and only sessions signed in through the gateway reach the relay. So the `user.email` and `user.id` on what it relays come from the gateway's sign-in, and they name the member even when the member also has an [organization token of their own](#claims), such as one for Codex. Through the shared token, the same message would land on _no person_, because the shared token cannot name someone with a token of their own ([below](#token-helper)). _People_ lists ids that came this way as _gateway sign-in_, not _unverified_.
+
+The token decides, not what a message says about itself: `identity.source: gateway-oidc` is text any sender can write, and Token Controller does not read it. Any other id relayed with a gateway token, such as an `enduser.id`, counts as through the shared token.
+
+Keep the gateway token in the gateway. Never put it in a policy's `env` for the direct export or on any machine: whoever holds it could name anyone. A developer who writes OTLP by hand to the gateway's relay with their own gateway session can still put another address in it, because the gateway relays what its clients send; that takes deliberate work, unlike deleting a token file.
+
+For **straight from each session**, use the shared organization token, which then reaches every machine: Token Controller treats `user.email` as an id the agent sent ([below](#claims)), and it names no one with a token of their own. Prefer the relay. To price regional calls, add `cloud.region` under the gateway's `telemetry.resource_attributes` when all its traffic goes to one region ([Regions](#regions)). Events Claude Code logs before a developer signs in carry no gateway identity and land on _no person_; model calls come after sign-in.
 
 ### Web searches {#web-search}
 
@@ -165,11 +173,13 @@ A message that names no member is on the person **no person**: never on whoever 
 
 ### An id is a claim; a token for one person is proof {#claims}
 
-Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out.
+Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out. Ids a Claude apps gateway relayed with a [gateway token](#gateway-token) are marked _gateway sign-in_ instead.
 
 Each message says how it found its person in the signal `person_by`: `token`, or the attribute that named the member, such as `user.email` ([Messages](/reference/api/messages#person-by)). When a token for one person arrives with another member's id, the messages stay on the token's person and _People_ lists the id under _Tokens for one person that named someone else_.
 
 Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends, and from then on the shared token cannot name them ([below](#token-helper)). A token for one person on a shared machine puts everyone's use on that person.
+
+Claude Code signed in through a [Claude apps gateway](#claude-apps-gateway) needs no token per person: relay it with a [gateway token](#gateway-token), and its sign-in names people who also have a token of their own for Codex or Copilot.
 
 For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste (a list, or the text of a CSV file with an `email` column), and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then writes each person's token to a file in their home folder, `~/.config/tokencontroller/token`, readable only by them, and puts one helper script on every machine, the same for everyone ([below](#token-helper)). The shared, enforced settings of each agent run that helper:
 
@@ -208,7 +218,7 @@ The agents run it at start and again about every 29 minutes, as the person, so `
 
 On a machine the person's token has not reached yet, such as a new hire's laptop, the helper sends the shared token instead. That usage is not lost: it lands on the email the agent sends, or on _no person_, where _People_ shows the machine it came from. Under _Settings_ > _API tokens_, _Never used_ lists the people whose token has not sent anything yet. When the helper prints nothing, because neither file is there, the agent exports nothing: Codex says `OTel headers helper failed`, and Copilot only logs `OpenTelemetry headers provider is unavailable`.
 
-The shared token never names a member who has a token of their own. The person's file is in their home folder, so they can delete it, and the helper then sends the shared token with whatever email their agent claims, maybe a colleague's. So a message sent with the shared token whose id names a member with their own token (made for them and not revoked) lands on _no person_, marked _claimed through the shared token_ in _People_ with the machine it came from ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)). A member with no token of their own, such as a new hire before their token is made, is still named by their email. Make each person's token when their file goes out, not long before: until it arrives, their usage waits on _no person_ too.
+The shared token never names a member who has a token of their own. The person's file is in their home folder, so they can delete it, and the helper then sends the shared token with whatever email their agent claims, maybe a colleague's. So a message sent with the shared token whose id names a member with their own token (made for them and not revoked) lands on _no person_, marked _claimed through the shared token_ in _People_ with the machine it came from, and with the signal `claim_refused` naming the attribute ([Messages](/reference/api/messages#person-by)). Such a message never moves to them while their token stands; after it is revoked, the next change to members moves it. A [gateway token](#gateway-token) is the one exception: the gateway's sign-in names them. A member with no token of their own, such as a new hire before their token is made, is still named by their email. Make each person's token when their file goes out, not long before: until it arrives, their usage waits on _no person_ too.
 
 A revoked token that a machine still sends is refused, and the agent may show nothing. _Settings_ > _API tokens_ lists it under _Revoked, still sent_ with the time of its last refused use, for 30 days, so you can find the machine whose file still holds it.
 

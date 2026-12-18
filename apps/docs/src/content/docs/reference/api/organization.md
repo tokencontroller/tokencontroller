@@ -97,12 +97,12 @@ The person gets the link by mail; `tc connect` takes it too. `no_mail_server` is
     { "agent": "codex-cli", "host": "build-01", "messages": 3, "sessions": 2, "cost": "3.25", "last_at": "2026-12-03T09:40:00Z" }
   ],
   "claimed": [
-    { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
+    { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "through_gateway": false, "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
   ]
 }
 ```
 
-Costs are in `currency`: the reporting currency, each message at the rate of its month's last day, as that month's report shows it, or US dollars while one of those rates is missing. `no_person` lists the ids the messages on _no person_ carried, most messages first. A message counts once, under the first id it carried in lookup order, so the rows add up to `no_person_messages`; its other ids are in `also`, as `attribute=id`, and any of them still claims it. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claims_token_holder`, on a `no_person` row, is the id that named a member who holds an organization token of their own: sent with the shared token, which cannot name them ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)); such messages never move to them. A message matched to another source's record of the same call counts there and not here, as in reports. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
+Costs are in `currency`: the reporting currency, each message at the rate of its month's last day, as that month's report shows it, or US dollars while one of those rates is missing. `no_person` lists the ids the messages on _no person_ carried, most messages first. A message counts once, under the first id it carried in lookup order, so the rows add up to `no_person_messages`; its other ids are in `also`, as `attribute=id`, and any of them still claims it. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claims_token_holder`, on a `no_person` row, is the id that named a member who holds an organization token of their own: sent with the shared token, which cannot name a member with a token of their own ([telemetry](/collect/telemetry#token-helper)); such messages never move to them while that token stands. A message matched to another source's record of the same call counts there and not here, as in reports. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. `through_gateway` is `true` on the `user.email` and `user.id` a Claude apps gateway relayed with a [gateway token](/collect/telemetry#gateway-token): its sign-in set them, and they are listed apart from the same id sent another way. See [People](/account/people#no-person).
 
 ### Import from a CSV file {#import}
 
@@ -216,7 +216,7 @@ POST /api/v1/api-tokens
 { "kind": "service", "name": "review bot" }
 ```
 
-`kind` is `service`, `read` or `organization`; anyone creates service and read tokens for themselves, only an org manager the organization token. An organization token may take `person_id`, a member: it is then for that person (`pins_person: true`, and `person_id` is theirs), and all telemetry sent with it is theirs, whatever ids the agent sends ([a token for one person](/collect/telemetry#claims)). `400` for `person_id` on another kind or someone who is not a member. `201`, the only time the secret is shown:
+`kind` is `service`, `read` or `organization`; anyone creates service and read tokens for themselves, only an org manager the organization token. An organization token may take `person_id`, a member: it is then for that person (`pins_person: true`, and `person_id` is theirs), and all telemetry sent with it is theirs, whatever ids the agent sends ([a token for one person](/collect/telemetry#claims)). `400` for `person_id` on another kind or someone who is not a member. An organization token for everyone may take `"gateway": true`: a [gateway token](/collect/telemetry#gateway-token) that only a Claude apps gateway holds, whose relayed `user.email` and `user.id` name a member also when they have a token of their own. `400` for `gateway` on another kind or with `person_id`. `201`, the only time the secret is shown:
 
 ```json
 {
@@ -227,6 +227,7 @@ POST /api/v1/api-tokens
   "person_id": "9b4d…",
   "needs_owner": false,
   "pins_person": false,
+  "gateway": false,
   "created_at": "2026-02-10T11:00:00Z",
   "last_used_at": null,
   "token": "tc_svc_3f9a…"
@@ -248,7 +249,7 @@ Makes one organization token for one person per member, as `POST /api-tokens` do
 ```json
 {
   "created": [
-    { "email": "mei@larchwood.example", "id": "7c1e…", "kind": "organization", "name": "laptop", "shown_prefix": "tc_org_51ab", "person_id": "2f9d…", "needs_owner": false, "pins_person": true, "created_at": "2026-12-17T09:00:00Z", "last_used_at": null, "token": "tc_org_51ab…" }
+    { "email": "mei@larchwood.example", "id": "7c1e…", "kind": "organization", "name": "laptop", "shown_prefix": "tc_org_51ab", "person_id": "2f9d…", "needs_owner": false, "pins_person": true, "gateway": false, "created_at": "2026-12-17T09:00:00Z", "last_used_at": null, "token": "tc_org_51ab…" }
   ],
   "skipped": []
 }

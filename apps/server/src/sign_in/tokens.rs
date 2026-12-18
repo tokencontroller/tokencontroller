@@ -79,6 +79,10 @@ pub struct ApiToken {
     /// An organization token made for one person: all telemetry sent with
     /// it is `person_id`'s, whatever ids the agent sends.
     pub pins_person: bool,
+    /// An organization token that only a Claude apps gateway holds: the
+    /// `user.email` and `user.id` its signed-in sessions stamp name the
+    /// member, also one with an organization token of their own.
+    pub gateway: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -97,6 +101,13 @@ pub struct NewApiToken {
     /// the member the agent names.
     #[serde(default)]
     pub person_id: Option<Uuid>,
+    /// For an organization token for everyone: only a Claude apps gateway
+    /// holds it, relaying its signed-in sessions' telemetry. The
+    /// `user.email` and `user.id` those sessions stamp name the member even
+    /// when the member has a token of their own, which the shared token
+    /// cannot. Never put it on developers' machines.
+    #[serde(default)]
+    pub gateway: bool,
 }
 
 /// A token just created: the only time its secret is shown.
@@ -130,7 +141,7 @@ pub(super) async fn list(
     let everyone = member.role >= Role::OrgManager;
     let rows = sqlx::query!(
         r#"SELECT t.id, t.kind, t.name, t.shown_prefix, t.person_id, t.created_at, t.last_used_at,
-                  t.pins_person, p.removed_at IS NOT NULL AS "needs_owner!"
+                  t.pins_person, t.gateway, p.removed_at IS NOT NULL AS "needs_owner!"
            FROM api_tokens t JOIN people p ON p.id = t.person_id
            WHERE t.organization_id = $1 AND t.revoked_at IS NULL AND ($2 OR t.person_id = $3)
            ORDER BY t.created_at"#,
@@ -161,6 +172,7 @@ pub(super) async fn list(
             person_id: row.person_id,
             needs_owner: row.needs_owner,
             pins_person: row.pins_person,
+            gateway: row.gateway,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
         })
@@ -172,6 +184,7 @@ pub(super) async fn list(
             person_id: row.person_id,
             needs_owner: false,
             pins_person: false,
+            gateway: false,
             created_at: row.created_at,
             last_used_at: Some(row.last_seen_at),
         }))
@@ -191,6 +204,7 @@ pub struct RefusedApiToken {
     pub shown_prefix: String,
     pub person_id: Uuid,
     pub pins_person: bool,
+    pub gateway: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub revoked_at: OffsetDateTime,
     /// The last time it was sent and refused, at most a minute off.
@@ -216,7 +230,7 @@ pub(super) async fn refused(
 ) -> Result<Json<Vec<RefusedApiToken>>, ApiError> {
     let everyone = member.role >= Role::OrgManager;
     let rows = sqlx::query!(
-        r#"SELECT id, kind, name, shown_prefix, person_id, pins_person,
+        r#"SELECT id, kind, name, shown_prefix, person_id, pins_person, gateway,
                   revoked_at AS "revoked_at!", last_refused_at AS "last_refused_at!"
            FROM api_tokens
            WHERE organization_id = $1 AND ($2 OR person_id = $3)
@@ -239,6 +253,7 @@ pub(super) async fn refused(
                 shown_prefix: row.shown_prefix,
                 person_id: row.person_id,
                 pins_person: row.pins_person,
+                gateway: row.gateway,
                 revoked_at: row.revoked_at,
                 last_refused_at: row.last_refused_at,
             })
@@ -296,6 +311,11 @@ pub(super) async fn create(
             person_id
         }
     };
+    if request.gateway && (request.kind != TokenKind::Organization || request.person_id.is_some()) {
+        return Err(ApiError::BadRequest(
+            "Only an organization token for everyone is a gateway token.".to_owned(),
+        ));
+    }
     let pins_person = request.person_id.is_some();
     let name = request.name.trim().to_owned();
     if name.chars().count() > 100 {
@@ -306,8 +326,8 @@ pub(super) async fn create(
     let secret = secret::generate(request.kind.prefix(), &state.config.secret_key)
         .map_err(|error| ApiError::Internal(anyhow::anyhow!("no randomness: {error}")))?;
     let row = sqlx::query!(
-        r#"INSERT INTO api_tokens (organization_id, kind, name, person_id, token_hash, shown_prefix, pins_person)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+        r#"INSERT INTO api_tokens (organization_id, kind, name, person_id, token_hash, shown_prefix, pins_person, gateway)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            RETURNING id, created_at"#,
         member.organization_id,
         request.kind.as_str(),
@@ -315,7 +335,8 @@ pub(super) async fn create(
         owner,
         secret.hash,
         secret.shown_prefix(),
-        pins_person
+        pins_person,
+        request.gateway
     )
     .fetch_one(&state.db)
     .await?;
@@ -337,6 +358,7 @@ pub(super) async fn create(
                 person_id: owner,
                 needs_owner: false,
                 pins_person,
+                gateway: request.gateway,
                 created_at: row.created_at,
                 last_used_at: None,
             },

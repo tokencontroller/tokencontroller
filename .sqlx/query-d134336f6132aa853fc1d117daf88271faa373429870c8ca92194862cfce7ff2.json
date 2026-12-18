@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.kind, t.name, t.shown_prefix, t.person_id, t.created_at, t.last_used_at,\n                  t.pins_person, p.removed_at IS NOT NULL AS \"needs_owner!\"\n           FROM api_tokens t JOIN people p ON p.id = t.person_id\n           WHERE t.organization_id = $1 AND t.revoked_at IS NULL AND ($2 OR t.person_id = $3)\n           ORDER BY t.created_at",
+  "query": "SELECT t.id, t.kind, t.name, t.shown_prefix, t.person_id, t.created_at, t.last_used_at,\n                  t.pins_person, t.gateway, p.removed_at IS NOT NULL AS \"needs_owner!\"\n           FROM api_tokens t JOIN people p ON p.id = t.person_id\n           WHERE t.organization_id = $1 AND t.revoked_at IS NULL AND ($2 OR t.person_id = $3)\n           ORDER BY t.created_at",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 8,
+        "name": "gateway",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "gateway"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "needs_owner!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -114,8 +125,9 @@
       false,
       true,
       false,
+      false,
       null
     ]
   },
-  "hash": "7dc5167a386c11883dacc794ca26f04a874495dbc474db19625b31424d318ad7"
+  "hash": "d134336f6132aa853fc1d117daf88271faa373429870c8ca92194862cfce7ff2"
 }

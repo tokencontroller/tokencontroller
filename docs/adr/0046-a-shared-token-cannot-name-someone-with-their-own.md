@@ -6,6 +6,8 @@ Telemetry sent with an organization token for everyone no longer names a member 
 
 A member without a token of their own is named by the claim as before, so a new hire with no token file still lands on themselves.
 
+Amended by ADR 0047: telemetry sent with a gateway token, which only a Claude apps gateway holds, is not a shared-token claim for the `user.email` and `user.id` the gateway's sign-in stamps, and names a member with a token of their own by them.
+
 ## Why
 
 The smallest change that keeps the proof: one more condition where the person is found, and no new record kind. The alternatives cost more and still leave a hole: refusing the shared token outright loses a new hire's usage; an install recipe for a root-owned per-person file is the right setup but cannot be checked by the service, and the fallback would still impersonate on any machine that missed it.

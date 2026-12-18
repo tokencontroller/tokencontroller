@@ -646,8 +646,43 @@ pub const BY_TOKEN: &str = "token";
 /// them, such as `user.email`. Their own token is the proof, so the shared
 /// token cannot name them, and the message stays on [`NO_PERSON`]
 /// (ADR 0046). Otherwise anyone could delete their own token file and put
-/// their use on a colleague through the shared token.
+/// their use on a colleague through the shared token. [`PERSON_BY`] is
+/// [`CLAIM_REFUSED`] on such a message.
 pub const CLAIM_REFUSED: &str = "claim_refused";
+
+/// The signal on every message sent with a gateway token, with the value
+/// [`GATEWAY_TOKEN`] (ADR 0047). Only the service sets it.
+pub const SENT_WITH: &str = "sent_with";
+
+/// [`SENT_WITH`] for a gateway token.
+pub const GATEWAY_TOKEN: &str = "gateway_token";
+
+/// The ids a Claude apps gateway's signed-in sessions stamp from the
+/// gateway's sign-in (Anthropic: gateway identity attributes). Sent with a
+/// gateway token, they name a member also when the member holds a token of
+/// their own (ADR 0047). Any other id, such as `enduser.id`, is a claim as
+/// through the shared token.
+pub const GATEWAY_ATTRIBUTES: [&str; 2] = ["user.email", "user.id"];
+
+/// Signals only the service writes: a sender's own value is dropped, so no
+/// agent can say how its person was found.
+const SERVICE_SIGNALS: [&str; 3] = [PERSON_BY, CLAIM_REFUSED, SENT_WITH];
+
+/// Whether an id sent with the message's token names a member who holds a
+/// token of their own: only a gateway token's gateway ids do (ADR 0046,
+/// ADR 0047).
+#[must_use]
+pub fn may_name_token_holder(through_gateway: bool, attribute: &str) -> bool {
+    through_gateway && GATEWAY_ATTRIBUTES.contains(&attribute)
+}
+
+/// Whether a stored message was sent with a gateway token.
+#[must_use]
+pub fn through_gateway(resource: &BTreeMap<String, String>) -> bool {
+    resource
+        .get(SENT_WITH)
+        .is_some_and(|with| with == GATEWAY_TOKEN)
+}
 
 /// The member a record's agent names: the first of its person ids, in the
 /// order of `otlp::PERSON_ATTRIBUTES`, that is a member's email or one of
@@ -673,41 +708,59 @@ pub fn person_and_attribute<'p, 'i>(
 /// Who a telemetry record belongs to, and how they were found.
 struct Person {
     value: TagValue,
-    /// [`BY_TOKEN`] or the attribute that named the member; `None` for
-    /// [`NO_PERSON`].
+    /// [`BY_TOKEN`] or the attribute that named the member; on
+    /// [`NO_PERSON`], [`CLAIM_REFUSED`] for a refused claim, else `None`.
     by: Option<String>,
     /// On [`NO_PERSON`]: the attribute whose id named a member who has a
     /// token of their own, which the shared token cannot claim.
     refused: Option<String>,
+    /// Sent with a gateway token.
+    gateway: bool,
 }
 
 impl Person {
     /// The member the token is for, when it is for one; otherwise the
     /// member the agent names, unless they hold a token of their own
-    /// (`owners`, lowercased emails); else [`NO_PERSON`].
+    /// (`owners`, lowercased emails) and only a gateway token's gateway id
+    /// may name them; else [`NO_PERSON`].
     fn of(
         people: &BTreeMap<String, String>,
         owners: &BTreeSet<String>,
         ids: &[PersonId],
-        pinned: Option<&str>,
+        token: Token<'_>,
     ) -> Result<Self, ApiError> {
-        if let Some(email) = pinned {
+        let gateway = token.gateway;
+        if let Some(email) = token.pinned {
             return Ok(Self {
                 value: events::person(email)?,
                 by: Some(BY_TOKEN.to_owned()),
                 refused: None,
+                gateway,
             });
         }
         Ok(match person_and_attribute(people, ids) {
-            Some((email, attribute)) if !owners.contains(&email.to_lowercase()) => Self {
-                value: events::person(email)?,
-                by: Some(attribute.to_owned()),
-                refused: None,
+            Some((email, attribute))
+                if !owners.contains(&email.to_lowercase())
+                    || may_name_token_holder(gateway, attribute) =>
+            {
+                Self {
+                    value: events::person(email)?,
+                    by: Some(attribute.to_owned()),
+                    refused: None,
+                    gateway,
+                }
+            }
+            Some((_, attribute)) => Self {
+                value: events::person(NO_PERSON)?,
+                by: Some(CLAIM_REFUSED.to_owned()),
+                refused: Some(attribute.to_owned()),
+                gateway,
             },
-            found => Self {
+            None => Self {
                 value: events::person(NO_PERSON)?,
                 by: None,
-                refused: found.map(|(_, attribute)| attribute.to_owned()),
+                refused: None,
+                gateway,
             },
         })
     }
@@ -721,6 +774,9 @@ impl Person {
         ids: &[PersonId],
     ) -> BTreeMap<String, String> {
         let mut signals = attributes.clone();
+        for name in SERVICE_SIGNALS {
+            signals.remove(name);
+        }
         for id in ids {
             signals
                 .entry(id.attribute.clone())
@@ -732,8 +788,20 @@ impl Person {
         if let Some(attribute) = &self.refused {
             signals.insert(CLAIM_REFUSED.to_owned(), attribute.clone());
         }
+        if self.gateway {
+            signals.insert(SENT_WITH.to_owned(), GATEWAY_TOKEN.to_owned());
+        }
         signals
     }
+}
+
+/// The token a telemetry batch came with, as far as naming people goes.
+#[derive(Debug, Clone, Copy)]
+struct Token<'a> {
+    /// The member a token for one person was made for.
+    pinned: Option<&'a str>,
+    /// A gateway token.
+    gateway: bool,
 }
 
 /// What a telemetry batch did.
@@ -758,6 +826,9 @@ pub struct Telemetry {
     /// The email of the member the organization token was made for. Every
     /// record is theirs, whatever ids the agent sends.
     pub pinned: Option<String>,
+    /// Sent with a gateway token: its gateway ids name members also when
+    /// they hold a token of their own (ADR 0047).
+    pub gateway: bool,
 }
 
 /// Stores the model calls of a telemetry batch as message events. A call
@@ -805,8 +876,12 @@ pub async fn store_received_telemetry(
         received,
         reread,
         pinned,
+        gateway,
     } = telemetry;
-    let pinned = pinned.as_deref();
+    let token = Token {
+        pinned: pinned.as_deref(),
+        gateway,
+    };
     let received = received.as_deref();
     let limit = quota::limit_unless(state, organization_id, reread).await?;
     quota::check(state, organization_id, limit.as_ref(), 0).await?;
@@ -833,7 +908,7 @@ pub async fn store_received_telemetry(
             outcome.known_messages = outcome.known_messages.saturating_add(1);
             continue;
         }
-        let person = Person::of(&people, &owners, &message.person_ids, pinned)?;
+        let person = Person::of(&people, &owners, &message.person_ids, token)?;
         let tags = telemetry_tags(&state.db, organization_id, &message).await?;
         let record = telemetry_record(&message, &person, tags, received)?;
         let event = Event::new(
@@ -854,7 +929,7 @@ pub async fn store_received_telemetry(
     }
     let mut read = Vec::with_capacity(activities.len());
     for activity in &activities {
-        let person = Person::of(&people, &owners, &activity.person_ids, pinned)?;
+        let person = Person::of(&people, &owners, &activity.person_ids, token)?;
         read.push(telemetry_activity(activity, &person, received)?);
     }
     let ids: Vec<String> = read.iter().map(|(id, _)| id.clone()).collect();

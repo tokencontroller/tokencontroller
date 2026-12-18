@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pins_person FROM api_tokens WHERE id = $1",
+  "query": "SELECT pins_person, gateway FROM api_tokens WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -13,6 +13,17 @@
             "name": "pins_person"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "gateway",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "gateway"
+          }
+        }
       }
     ],
     "parameters": {
@@ -21,8 +32,9 @@
       ]
     },
     "nullable": [
+      false,
       false
     ]
   },
-  "hash": "465b2bf2f2a405325e757af5f120a175ca696d755b0570633f1f21c39980f4e9"
+  "hash": "6b2e20e7c82d61194816529b41f705a632621ddb25336848ad0b1326a71614be"
 }

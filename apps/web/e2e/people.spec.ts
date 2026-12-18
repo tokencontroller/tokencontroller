@@ -97,6 +97,34 @@ test("a claim through the shared token on someone with their own token stays on 
   await expect(row.getByRole("button", { name: /^This is/ })).toHaveCount(0);
 });
 
+// Docs: Telemetry push, a gateway token. A Claude apps gateway's sign-in
+// names Priya, who has a token of her own; People does not call it unverified.
+test("an id a gateway relayed with a gateway token shows as its sign-in", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  const row = page.getByRole("table", { name: "Ids that named someone" }).locator("tr").filter({ hasText: "Priya Raman" });
+  await expect(row.getByText("gateway sign-in").filter({ visible: true })).toBeVisible();
+  await expect(row.getByText("unverified")).toHaveCount(0);
+});
+
+// Docs: Telemetry push, a gateway token. Made for a Claude apps gateway, it
+// comes with the gateway.yaml lines instead of settings for machines.
+test("an org manager makes a gateway token", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  await page.getByRole("button", { name: "Create a token" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a token" });
+  await dialog.getByLabel("Access").selectOption("organization");
+  await dialog.getByRole("combobox", { name: /^For/ }).selectOption("gateway");
+  await expect(dialog.getByText(/Never put it on a machine/)).toBeVisible();
+  await dialog.getByLabel("Token name").fill("Claude apps gateway");
+  await dialog.getByRole("button", { name: "Create a token" }).click();
+  await expect(page.getByRole("group", { name: "Claude apps gateway settings" }).getByText(/forward_to/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Claude Code settings" })).toHaveCount(0);
+  const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Claude apps gateway" });
+  await expect(row.getByText("gateway", { exact: true }).filter({ visible: true })).toBeVisible();
+});
+
 // Docs: People, spend on no person. Messages that came with no id at all
 // show by agent and machine, so the spend is never hidden.
 test("spend with no id shows by agent and machine", async ({ page }) => {

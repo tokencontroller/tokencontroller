@@ -9,9 +9,10 @@ type CheckRow = { kind: "session"; session: Session } | { kind: "agent"; agent: 
 /**
  * The sessions to check as the overview lists them: an agent that ran many
  * sessions, such as a support bot reporting each call, is one line with its
- * count and cost, so a person's own sessions are not lost among them.
+ * count and cost, so a person's own sessions are not lost among them. Costs
+ * are each session's `shown_cost`, in the list's `shown_currency`.
  */
-export function checkRows(sessions: Session[]): CheckRow[] {
+export function checkRows(sessions: Session[], currency = "USD"): CheckRow[] {
   const byAgent = new Map<string, Session[]>();
   for (const session of sessions) {
     const agent = session.agent_name ?? session.agent_harness;
@@ -26,7 +27,7 @@ export function checkRows(sessions: Session[]): CheckRow[] {
       rows.push({ kind: "session", session });
     } else if (!seen.has(agent)) {
       seen.add(agent);
-      const cost = sum(all.map((s) => fromDecimal(s.cost, "USD")), "USD");
+      const cost = sum(all.map((s) => fromDecimal(s.shown_cost, currency)), currency);
       rows.push({ kind: "agent", agent, sessions: all.length, cost: toWireDecimal(cost) });
     }
   }

@@ -467,8 +467,8 @@ export function createDb(): Db {
       { id: "rul_seed_review_bot", name: "review bot on the API", signal: "agent_name", pattern: "^review bot$", tag_name: "contract", key: "anthropic-api", order: 11, scope: "organization", recorded_at: SETUP },
     ],
     saved: [],
-    tokens: [{ id: "tok_bot", name: "review bot", kind: "service", person_id: ids.tom, shown_prefix: "tc_svc_9f2c", created_at: SETUP, last_used_at: "2026-04-09T02:00:00Z", needs_owner: false, pins_person: false }],
-    refusedTokens: [{ id: "tok_tom_old", name: "telemetry", kind: "organization", person_id: ids.tom, shown_prefix: "tc_org_4b1e", pins_person: true, revoked_at: "2026-04-02T10:00:00Z", last_refused_at: "2026-04-09T16:42:00Z" }],
+    tokens: [{ id: "tok_bot", name: "review bot", kind: "service", person_id: ids.tom, shown_prefix: "tc_svc_9f2c", created_at: SETUP, last_used_at: "2026-04-09T02:00:00Z", needs_owner: false, pins_person: false, gateway: false }],
+    refusedTokens: [{ id: "tok_tom_old", name: "telemetry", kind: "organization", person_id: ids.tom, shown_prefix: "tc_org_4b1e", pins_person: true, gateway: false, revoked_at: "2026-04-02T10:00:00Z", last_refused_at: "2026-04-09T16:42:00Z" }],
     telemetryPeople: {
       currency: "USD",
       no_person_messages: 6,
@@ -482,8 +482,10 @@ export function createDb(): Db {
         { agent: "codex-cli", host: "build-01", messages: 2, sessions: 1, cost: "0.90", last_at: "2026-04-09T11:20:00Z" },
       ],
       claimed: [
-        { person: emails.mara, attribute: "user.email", id: emails.mara, messages: 12, hosts: ["mara-mbp"] },
-        { person: emails.tom, attribute: "user.email", id: emails.tom, messages: 5, hosts: ["build-01", "tom-mbp"] },
+        { person: emails.mara, attribute: "user.email", id: emails.mara, through_gateway: false, messages: 12, hosts: ["mara-mbp"] },
+        { person: emails.tom, attribute: "user.email", id: emails.tom, through_gateway: false, messages: 5, hosts: ["build-01", "tom-mbp"] },
+        // Relayed by a Claude apps gateway with a gateway token: its sign-in named Priya, who has a token of her own.
+        { person: emails.priya, attribute: "user.email", id: emails.priya, through_gateway: true, messages: 3, hosts: [] },
       ],
       token_mismatches: [
         { person: emails.tom, attribute: "user.email", id: emails.mara, names: emails.mara, messages: 1, hosts: ["tom-mbp"] },

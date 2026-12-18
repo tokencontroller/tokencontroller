@@ -306,6 +306,8 @@ export function sessionView(db: Db, s: MockSession): Session {
     signals: s.signals as Session["signals"],
     messages: s.messages.length,
     cost: dec(total),
+    // The mock organization reports in US dollars.
+    shown_cost: dec(total),
     count_errors: costs.filter((c) => c.label === "count_error").length,
     not_priced_models: [...new Set(s.messages.filter((_, i) => costs[i]?.label === "not_priced_yet").map((m) => (m.provider ? `${m.provider}/${m.model}` : m.model)))],
     contracts: [...new Set(s.messages.flatMap((m) => contractOf(db, s, m)?.key ?? []))],
