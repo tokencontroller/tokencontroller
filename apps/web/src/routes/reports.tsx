@@ -91,6 +91,9 @@ function groupLabel(by: string | undefined): string {
 function useKeyText(by: string | undefined): (key: string | null | undefined) => string {
   const personName = usePersonName();
   return (key) => {
+    // Every message has a person, if only "no person", so by person the row
+    // without one holds only parts of bills: fees and what no message explains.
+    if ((key === null || key === undefined) && by === "person") return "Bills, not on a person";
     if (key === null || key === undefined) return by ? `no ${by}` : "Total";
     if (by === "person") return personName(key);
     if (by === "label") return labelText[key] ?? key;
