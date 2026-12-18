@@ -21,6 +21,11 @@ export function formatRange(from: string, to: string): string {
   return `${formatDay(from)} – ${formatDate(to)}`;
 }
 
+/** A count with its noun, singular for one: `1 message`, `3 messages`. */
+export function countOf(count: number, noun: string): string {
+  return `${String(count)} ${count === 1 ? noun : `${noun}s`}`;
+}
+
 /** Token counts in millions or thousands, such as `6.2M`. */
 export function formatTokens(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;

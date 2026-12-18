@@ -116,6 +116,15 @@ function ApiTokens() {
     },
   });
   const orgManager = hasRole(me.person, "org_manager");
+  // With a token for each of hundreds of people: find one, or see whose was never used (not rolled out yet).
+  const [search, setSearch] = useState("");
+  const [neverUsed, setNeverUsed] = useState(false);
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (tokens.data ?? []).filter((t) => {
+    if (neverUsed && t.last_used_at) return false;
+    const text = [t.name, t.kind, t.shown_prefix, personName(t.person_id)].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
   // Asked first: a revoked token stops whatever sends with it.
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
   const revoke = useMutation({
@@ -147,12 +156,23 @@ function ApiTokens() {
       {!tokens.data ? (
         <div className="px-5 pb-5"><Loading /></div>
       ) : (
+        <>
+        {tokens.data.length ? (
+          <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
+            <Input type="search" aria-label="Search tokens" placeholder="Search name, person" className="w-56" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Select aria-label="Show tokens" className="w-44" value={neverUsed ? "never" : "all"} onChange={(e) => setNeverUsed(e.target.value === "never")}>
+              <option value="all">All tokens</option>
+              <option value="never">Never used</option>
+            </Select>
+            {search || neverUsed ? <span className="text-caption text-muted">{`${String(shown.length)} of ${String(tokens.data.length)}`}</span> : null}
+          </div>
+        ) : null}
         <DataTable
           caption="API tokens"
           stack
-          rows={tokens.data}
+          rows={shown}
           rowKey={(t) => t.id}
-          empty="No API tokens."
+          empty={tokens.data.length ? "No token matches." : "No API tokens."}
           columns={[
             { key: "name", header: "Name", cell: (t) => <span className="font-medium">{t.name}</span> },
             { key: "kind", header: "Access", cell: (t) => <span className="inline-flex gap-1"><Badge>{t.kind}</Badge>{t.pins_person ? <Badge tone="accent">one person</Badge> : null}</span> },
@@ -164,6 +184,7 @@ function ApiTokens() {
             { key: "act", header: "", align: "right", cell: (t) => (orgManager || t.kind !== "organization" ? <Button size="sm" variant="danger" onClick={() => setRevoking(t)}>Revoke</Button> : <span className="text-caption text-muted">Your org manager revokes it</span>) },
           ]}
         />
+        </>
       )}
       <Dialog
         open={revoking !== null}

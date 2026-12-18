@@ -9,7 +9,7 @@ import { ErrorBox, Kpi, KpiRow, Loading, Note, PageHeader, Section, linkClass } 
 import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
-import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
+import { countOf, describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
 import { fromDecimal, money as moneyOf, nanosOf, sum, toDecimal } from "@/lib/money";
 import { checkRows } from "@/lib/sessions";
 import { useMe, usePeople } from "@/lib/queries";
@@ -86,7 +86,7 @@ export function OverviewPage(): ReactNode {
           </KpiRow>
           {cost.data.count_errors || cost.data.not_priced_models.length ? (
             <Note tone="exception">
-              {cost.data.count_errors ? `${String(cost.data.count_errors)} messages came without token counts (count errors). ` : ""}
+              {cost.data.count_errors ? `${countOf(cost.data.count_errors, "message")} came without token counts (count errors). ` : ""}
               {cost.data.not_priced_models.length ? `Not priced yet: ${cost.data.not_priced_models.join(", ")}.` : ""} Their cost is not in these figures.
             </Note>
           ) : null}

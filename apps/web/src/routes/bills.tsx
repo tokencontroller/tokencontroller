@@ -10,7 +10,7 @@ import { Empty, ErrorBox, Figure, Hint, Loading, Note, PageHeader, Section } fro
 import { Field, FormError, Input, Select, Textarea } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
-import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
+import { countOf, formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
 import { parseAmount, sum, toDecimal } from "@/lib/money";
 import { refreshAll, useAttributes, useMe, useTags } from "@/lib/queries";
 import { Segmented } from "@/components/ui/tabs";
@@ -355,7 +355,7 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
           {r.count_errors ? (
             <li className="flex justify-between gap-3 text-exception">
               <span>Count errors</span>
-              <span className="num">{r.count_errors} messages</span>
+              <span className="num">{countOf(r.count_errors, "message")}</span>
             </li>
           ) : null}
           {/* The check names the models only; their messages and tokens are on the price table. */}
