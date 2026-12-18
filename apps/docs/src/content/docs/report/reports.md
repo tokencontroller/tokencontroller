@@ -70,7 +70,7 @@ Under the total of the fees, each plan has a line that says what its fee was spr
 | No messages of its own | no messages of its own: unassigned, on no client |
 | All usage, in a month with no usage at all | no usage this month: unassigned, on no client |
 
-When the base is under 5 % of the fee, the line adds _Thin base_: a few small runs decide which client pays the fee, and you may prefer all usage or fixed shares ([Seat plans and clients](/account/bills#seat-fees)); on a plan already set to all usage, it suggests fixed shares, such as by headcount. A fixed share kept on no client, such as internal work, is on the row with no client. The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
+When the base is under 5 % of the fee, the line adds _Thin base_: a few small runs decide who pays the fee (the line names the grouping, such as which team), and you may prefer all usage or fixed shares ([Seat plans and clients](/account/bills#seat-fees)); on a plan already set to all usage, it suggests fixed shares, such as by headcount. A fixed share kept on no client, such as internal work, is on the row with no client. The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
 
 ## Not priced yet {#not-priced}
 

@@ -87,6 +87,10 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await dialog.getByLabel("Shares of").selectOption("client");
   await dialog.getByLabel("Percent for acme").fill("60");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  // Shares are whole percents: a decimal is named, never read as 155.
+  await dialog.getByLabel("Percent for acme").fill("15.5");
+  await expect(dialog.getByRole("alert")).toContainText("15.5 is not one");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await dialog.getByLabel("Percent for acme").fill("100");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(team.getByText("acme 100 %").filter({ visible: true })).toBeVisible();
@@ -139,7 +143,10 @@ test("a seat fee on a thin base says so where it is set and read", async ({ page
   await openFromMenu(page, "Reports");
   await showMarch(page);
   await page.getByLabel("Group by").selectOption("client");
-  await expect(page.getByLabel("Fee per plan").getByText(/Thin base: the usage is under 5 % of the fee/)).toBeVisible();
+  await expect(page.getByLabel("Fee per plan").getByText(/Thin base: the usage is under 5 % of the fee, so a few small runs decide which client pays it/)).toBeVisible();
+  // The warning names the grouping in view, such as team.
+  await page.getByLabel("Group by").selectOption("team");
+  await expect(page.getByLabel("Fee per plan").getByText(/decide which team pays it/)).toBeVisible();
 });
 
 // Docs: Bills, seat plans and clients. On a plan already set to All usage,

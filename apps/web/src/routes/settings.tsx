@@ -304,7 +304,7 @@ function PersonTokens() {
       <Dialog open={open} onOpenChange={close} title="Tokens for each person" description="An organization token per member, for their machine. Everything sent with it is theirs.">
         {done ? (
           <div className="flex flex-col gap-4">
-            <Note>{done.count ? `${String(done.count)} tokens are in tokens-for-each-person.csv, with each person's email. Store the file now; the tokens are never shown again.` : "Nobody needed a token."}{done.skipped ? ` ${String(done.skipped)} people already had one.` : ""}</Note>
+            <Note>{done.count ? `${String(done.count)} ${done.count === 1 ? "token is" : "tokens are"} in tokens-for-each-person.csv, with each person's email. Store the file now; the tokens are never shown again.` : "Nobody needed a token."}{done.skipped ? ` ${String(done.skipped)} ${done.skipped === 1 ? "person" : "people"} already had one.` : ""}</Note>
             <div className="flex justify-end"><Button variant="primary" onClick={() => close(false)}>Done</Button></div>
           </div>
         ) : (

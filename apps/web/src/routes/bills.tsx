@@ -165,6 +165,9 @@ function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; 
   const values = names.find((n) => n.name === by)?.values ?? [];
   const chosen = Object.entries(percents).filter(([key, p]) => p.trim() !== "" && Number(p) !== 0 && values.some((v) => v.key === key));
   const total = chosen.reduce((sum, [, p]) => sum + Number(p), Number(unassigned || "0"));
+  // Shares are whole percents (the contract keeps them as such): say so
+  // rather than drop a typed decimal point and turn 15.5 into 155.
+  const notWhole = [...chosen.map(([, p]) => p), unassigned].filter((p) => p.trim() !== "" && !/^\d{1,3}$/.test(p.trim()));
   const save = useMutation({
     mutationFn: () =>
       api.addTagValue("contract", {
@@ -200,17 +203,21 @@ function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; 
                 {values.map((v) => (
                   <label key={v.key} className="grid grid-cols-[1fr_6rem] items-center gap-3 text-body">
                     <span>{v.title ?? v.key}</span>
-                    <Input aria-label={`Percent for ${v.key}`} inputMode="numeric" value={percents[v.key] ?? ""} placeholder="0" onChange={(e) => setPercents({ ...percents, [v.key]: e.target.value.replace(/[^0-9]/g, "") })} />
+                    <Input aria-label={`Percent for ${v.key}`} inputMode="numeric" value={percents[v.key] ?? ""} placeholder="0" onChange={(e) => setPercents({ ...percents, [v.key]: e.target.value })} />
                   </label>
                 ))}
                 <label className="grid grid-cols-[1fr_6rem] items-center gap-3 border-t border-line pt-2 text-body">
                   <span>No {by} (internal) <span className="block text-caption text-muted">Kept on no {by}, such as your own work</span></span>
-                  <Input aria-label={`Percent for no ${by}`} inputMode="numeric" value={unassigned} placeholder="0" onChange={(e) => setUnassigned(e.target.value.replace(/[^0-9]/g, ""))} />
+                  <Input aria-label={`Percent for no ${by}`} inputMode="numeric" value={unassigned} placeholder="0" onChange={(e) => setUnassigned(e.target.value)} />
                 </label>
-                <div className={`flex justify-between text-small ${total === 100 ? "text-muted" : "text-exception"}`}>
-                  <span>Total</span>
-                  <span className="num">{total} %</span>
-                </div>
+                {notWhole.length ? (
+                  <p role="alert" className="text-small text-exception">{`Shares are whole percents: ${notWhole.join(", ")} ${notWhole.length === 1 ? "is not one. Round it" : "are not. Round them"}, such as 15 or 16, so the total is still 100.`}</p>
+                ) : (
+                  <div className={`flex justify-between text-small ${total === 100 ? "text-muted" : "text-exception"}`}>
+                    <span>Total</span>
+                    <span className="num">{total} %</span>
+                  </div>
+                )}
               </div>
             ) : (
               <Empty title={`No values of ${by} yet.`} />
@@ -226,7 +233,7 @@ function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; 
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={save.isPending || (mode === "fixed" && total !== 100)}>Save</Button>
+          <Button type="submit" variant="primary" disabled={save.isPending || (mode === "fixed" && (total !== 100 || notWhole.length > 0))}>Save</Button>
         </div>
       </form>
     </Dialog>

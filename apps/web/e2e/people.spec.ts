@@ -127,8 +127,21 @@ test("an org manager makes a token for each person at once", async ({ page }) =>
   await dialog.getByRole("button", { name: "Create and download" }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe("tokens-for-each-person.csv");
-  await expect(dialog.getByText(/1 tokens are in tokens-for-each-person.csv/)).toBeVisible();
+  await expect(dialog.getByText(/1 token is in tokens-for-each-person.csv/)).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "telemetry" });
   await expect(row.getByText("one person").filter({ visible: true })).toBeVisible();
+});
+
+// Docs: People. With many members, a search narrows the list by name,
+// email, attribute or other id.
+test("a search narrows the people list", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  const list = page.getByRole("table", { name: "People" });
+  await page.getByLabel("Search people").fill("ortner");
+  await expect(list.getByText("m.ortner@kestrel.example").filter({ visible: true })).toBeVisible();
+  await expect(list.getByText("n.varga@kestrel.example")).toHaveCount(0);
+  await page.getByLabel("Search people").fill("nobody-here");
+  await expect(list.getByText("No one matches.")).toBeVisible();
 });
