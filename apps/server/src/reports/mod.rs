@@ -85,6 +85,11 @@ pub struct ReportQuery {
 pub struct CostRow {
     /// The value of the grouping, or `null` for lines without it.
     pub key: Option<String>,
+    /// The title of the value on record, such as `Acme GmbH` for client
+    /// `acme`, when the grouping is a tag or attribute name and the value
+    /// has one.
+    #[schema(example = "Acme GmbH")]
+    pub title: Option<String>,
     #[schema(example = "700.00")]
     pub amount: String,
     /// The row's cost with every digit it has, such as `0.1024`: `amount`
@@ -110,6 +115,11 @@ pub struct CostRow {
     /// it, such as model or day.
     #[schema(example = "20.00")]
     pub unexplained_bills: Option<String>,
+    /// The cost, the seat fees and what no message explains together:
+    /// everything the row carries, such as what to invoice a client.
+    /// `null` in the share view and when the grouping cannot hold fees.
+    #[schema(example = "810.00")]
+    pub with_fees: Option<String>,
 }
 
 /// Rows of a cost report in the making: the amount and the messages of
@@ -177,6 +187,10 @@ pub struct CostReport {
     /// Each seat plan's fee in `seat_fees` and what it was spread over, so
     /// a reader can tell a fee that follows usage from fixed shares.
     pub seat_fee_plans: Vec<SeatFeePlan>,
+    /// `total`, `seat_fees` and `unexplained_bills` together: all the money
+    /// of the range in the filter, the total of the rows' `with_fees`.
+    #[schema(example = "1170.00")]
+    pub with_fees: String,
 }
 
 /// One contract's fixed fee in a cost report and how it was split: a seat
@@ -487,6 +501,24 @@ fn currency_and_rate(
 }
 
 impl Setup {
+    /// The title on record of a row's value, when the grouping is a tag or
+    /// attribute name, such as `Acme GmbH` for client `acme`.
+    fn title_of(&self, key: Option<&String>) -> Option<String> {
+        let Some(Grouping::Tag(name)) = &self.grouping else {
+            return None;
+        };
+        let value = TagValue::new(key?).ok()?;
+        let values = self.fold.values();
+        values
+            .tag_value(name, &value)
+            .and_then(|record| record.title.clone())
+            .or_else(|| {
+                values
+                    .attribute_value(name, &value)
+                    .and_then(|record| record.title.clone())
+            })
+    }
+
     async fn new(state: &AppState, caller: &Caller, query: &ReportQuery) -> Result<Self, ApiError> {
         let person = caller.person()?;
         let as_of = crate::dates::as_of(query.as_of.as_deref())?;
@@ -663,22 +695,26 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
     let mut file = csv::from_rows(
         &[
             ("key", "/key"),
+            ("title", "/title"),
             ("amount", "/amount"),
             ("share", "/share"),
             ("messages", "/messages"),
             ("seat_fees", "/seat_fees"),
             ("unexplained_bills", "/unexplained_bills"),
+            ("with_fees", "/with_fees"),
         ],
         &report.rows,
     )?;
     let empty = String::new;
     file.row([
         "total".to_owned(),
+        empty(),
         report.total.clone(),
         empty(),
         empty(),
         report.seat_fees.clone(),
         report.unexplained_bills.clone(),
+        report.with_fees.clone(),
     ]);
     for (key, amount) in [
         ("on a plan", &report.on_a_plan),
@@ -687,7 +723,9 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
     ] {
         file.row([
             key.to_owned(),
+            empty(),
             amount.clone(),
+            empty(),
             empty(),
             empty(),
             empty(),
@@ -698,7 +736,9 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
         "not priced yet".to_owned(),
         empty(),
         empty(),
+        empty(),
         report.not_priced_yet.messages.to_string(),
+        empty(),
         empty(),
         empty(),
     ]);
@@ -787,12 +827,14 @@ pub async fn cost(
     for (key, (amount, messages)) in &groups {
         rows.push(CostRow {
             key: key.clone(),
+            title: setup.title_of(key.as_ref()),
             amount: part(*amount)?,
             amount_exact: setup.money_full(*amount)?,
             share: share_text(amount.nanos(), total.nanos()),
             messages: messages.len(),
             seat_fees: fees.row(&setup, key.as_ref())?,
             unexplained_bills: unexplained.row(&setup, key.as_ref())?,
+            with_fees: with_fees(&setup, *amount, &fees, &unexplained, key.as_ref())?,
         });
     }
     Ok(CostReport {
@@ -825,7 +867,32 @@ pub async fn cost(
         seat_fees: setup.money(fees.total)?,
         seat_fee_plans: fees.plans(&setup)?,
         unexplained_bills: setup.money(unexplained.total)?,
+        with_fees: setup.money(added(total, fees.total, unexplained.total)?)?,
     })
+}
+
+/// Cost, seat fees and what no message explains, added up.
+fn added(cost: Money, fees: Money, open: Money) -> Result<Money, ApiError> {
+    cost.checked_add(fees)
+        .and_then(|sum| sum.checked_add(open))
+        .map_err(|error| ApiError::Internal(error.into()))
+}
+
+/// A row's cost with its seat fees and what no message explains, in the
+/// money view where the grouping holds both.
+fn with_fees(
+    setup: &Setup,
+    amount: Money,
+    fees: &SeatFees,
+    unexplained: &SeatFees,
+    key: Option<&String>,
+) -> Result<Option<String>, ApiError> {
+    match (fees.row_money(key), unexplained.row_money(key)) {
+        (Some(fee), Some(open)) if !setup.share => {
+            Ok(Some(setup.money(added(amount, fee, open)?)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Seat fees the caller may view: per value of the grouping, or `None`
@@ -1012,6 +1079,18 @@ impl SeatFees {
                 .entry(key.clone())
                 .or_insert_with(|| (Money::zero(currency), std::collections::BTreeSet::new()));
         }
+    }
+
+    /// One row's part, unconverted, or `None` when the grouping cannot
+    /// hold it.
+    fn row_money(&self, key: Option<&String>) -> Option<Money> {
+        let by_key = self.by_key.as_ref()?;
+        Some(
+            by_key
+                .get(&key.cloned())
+                .copied()
+                .unwrap_or_else(|| Money::zero(self.total.currency())),
+        )
     }
 
     /// One row's seat fees as the report shows them.

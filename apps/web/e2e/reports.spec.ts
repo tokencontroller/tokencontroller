@@ -57,6 +57,10 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$200.00").filter({ visible: true })).toBeVisible();
   await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$0.00").filter({ visible: true })).toBeVisible();
   await expect(page.getByLabel("Seat plan fees").getByText("$200.00").first()).toBeVisible();
+  // The client's title beside its key, and cost and fees together: what to invoice.
+  const acmeRow = cost.locator("tr").filter({ hasText: "acme" });
+  await expect(acmeRow.getByRole("cell").filter({ visible: true }).first()).toContainText("Acme");
+  await expect(acmeRow.getByText("$1,000.00").filter({ visible: true })).toBeVisible();
   // Beside the fee, what it was spread over.
   const plans = page.getByLabel("Fee per plan");
   await expect(plans.getByText(/spread over \$400\.00 of its own messages, sent by 1 person/)).toBeVisible();

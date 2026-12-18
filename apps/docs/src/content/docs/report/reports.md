@@ -58,6 +58,8 @@ A cloud bill's [provisioned throughput](/account/bills#provisioned) is a fixed f
 
 A pay-as-you-go bill can hold more than its messages explain: usage sent by no agent, such as the provider's own chat app or a job without telemetry. The report shows that part of each bill whose range starts in it beside the cost, like the seat plan fees: the 20 of the `anthropic-api` bill above. It carries only its contract, so it is on that contract's row when you group by contract, and on the row with no client, project or person otherwise; a filter on a client leaves it out. With the seat plan fees, a month whose only data is its bills still shows them: the money paid that no message accounts for. Each bill's own check is under [Bills](/account/bills#reconciliation). The CSV has the column `unexplained_bills`.
 
+Where a report shows fees, the column _Cost and fees_ adds each row's cost, seat plan fees and what no message explains: for a client, what to invoice. Rows show a value's title, such as Acme GmbH, with its key under it; the CSV has both, in `title` and `key`, and the sum in `with_fees`.
+
 Under the total of the fees, each plan has a line that says what its fee was spread over, so you can tell a split by usage from a fixed one:
 
 | Split | The line reads |
