@@ -72,7 +72,7 @@ The same sessions by what the work was for:
 | S1 | 100 % | 400 | KD-1 | direct |
 | S2 | 60 % | 180 | KD-1 | direct |
 | S2 | 40 % | 120 | KD-2 | direct |
-| S3 | 100 % | 100 | Shop | project overhead |
+| S3 | 100 % | 100 | Shop | project work |
 | S4 | 100 % | 150 | none | organization overhead |
 
 The three bills and their checks:
@@ -87,11 +87,11 @@ Check, metered: 250 + 20 − 270 = 0 and 300 + 0 − 300 = 0. Check, flat: 200 +
 
 Reports show cost at the price table: 950 in all, of which 400 is marked "on a plan" because the seat plan's fee already paid for most of it. The bills add up to 820. They differ from 950 because the seat plan covered 350 of its 400 for a fee of 200, and the Anthropic API bill has 20 that no message explains: 950 − 350 + 200 + 20 = 820. A report by client also divides the seat plan's fee of 200 over the work done under the plan, S1, so all 200 goes to Acme, beside the cost; see [Seat plans and clients](/account/bills#seat-fees).
 
-Every slice of the same 950: person Mara 700, Tom 250. Feature KD-1 580, KD-2 120, Shop only 100, none 150. Label direct 700, project overhead 100, organization overhead 150. Project Shop 800, none 150. Client Acme 800. Team web 950. Department engineering 950. Contract `claude-team` 400, `openai-api` 300, `anthropic-api` 250.
+Every slice of the same 950: person Mara 700, Tom 250. Feature KD-1 580, KD-2 120, Shop only 100, none 150. Label direct 700, project work 100, organization overhead 150. Project Shop 800, none 150. Client Acme 800. Team web 950. Department engineering 950. Contract `claude-team` 400, `openai-api` 300, `anthropic-api` 250.
 
 ## Who and how much {#splits}
 
-A session may have worked on more than one thing. A [split](/attribute/rules#splits) puts fractions of it on different tags, such as 60 % on KD-1 and 40 % on KD-2. People carry [attributes](/account/attributes), such as their team, so you may also ask what a team or a department spent. A split with a feature is direct, with a project and no feature project overhead, with neither organization overhead. It always keeps its person.
+A session may have worked on more than one thing. A [split](/attribute/rules#splits) puts fractions of it on different tags, such as 60 % on KD-1 and 40 % on KD-2. People carry [attributes](/account/attributes), such as their team, so you may also ask what a team or a department spent. A split with a feature is direct, with a project and no feature project work, with neither organization overhead. It always keeps its person.
 
 Every report uses one formula: the cost of a filter, which is any set of tags and attributes, over a date range. For one tag name the values add up to the total, so cost per project adds up to the whole. Two filters on different names, such as `team: web` and `project: shop`, may count the same money and are never added up. See [Reports](/report/reports).
 

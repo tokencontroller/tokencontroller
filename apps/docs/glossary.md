@@ -173,14 +173,15 @@ Any set of tags and attributes, such as `client: acme` or `team: web` and `proje
 _Avoid_: Scope, segment
 
 **Label**:
-What a split's tags say about how specific it is: direct with a feature, project overhead with a project and no feature, organization overhead with neither. It still has its person. Nobody sets it.
+What a split's tags say about how specific it is: direct with a feature, project work with a project and no feature, organization overhead with neither. It still has its person. Nobody sets it.
 _Avoid_: Cost kind, category, cost type
 
 **Direct**:
 Cost on a feature.
 
-**Project overhead**:
-Cost on a project but on no feature, such as research or setup.
+**Project work**:
+Cost on a project but on no feature, such as research, setup or client work nobody tagged with a feature. It goes to the project's client like direct cost. The API's label is `project overhead`.
+_Avoid_: Project overhead
 
 **Organization overhead**:
 Cost on no project. It still has its person.

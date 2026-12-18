@@ -22,7 +22,7 @@ export function StatusBadge({ status }: { status: string }) {
   return <Badge tone={statusTone[status] ?? "neutral"}>{status}</Badge>;
 }
 
-/** Direct, project overhead or organization overhead. */
+/** Direct, project work or organization overhead. */
 export function LabelBadge({ label }: { label: string }) {
   return <Badge tone={label === "direct" ? "posted" : label.startsWith("organization") ? "exception" : "neutral"}>{labelText[label] ?? label}</Badge>;
 }

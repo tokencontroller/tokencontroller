@@ -21,7 +21,7 @@ Filters on different names overlap: `team: web` and `project: shop` can count th
 
 ## Labels {#labels}
 
-Grouping by label splits cost into direct (a feature), project overhead (a project, no feature) and organization overhead (no project). In the worked month: 700, 100 and 150. Every split keeps its person, so organization overhead is never nobody's.
+Grouping by label splits cost into direct (a feature), project work (a project, no feature) and organization overhead (no project). In the worked month: 700, 100 and 150. Every split keeps its person, so organization overhead is never nobody's.
 
 ## On a plan {#on-a-plan}
 

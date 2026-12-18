@@ -28,7 +28,7 @@ Run it in the same job as the agent's step, with `if: always()`, so a run that f
 
 The output `messages` says how many messages the step reported, and the job summary says it in a line, such as `Reported 2 messages on KD-214 · shop, 3.20 USD.`
 
-A review of a pull request lands on the feature of that pull request: the Action hands `tc` the pull request's number and title on the runner, and only the feature keys found in the title leave it. CI work that matches no feature lands on the project, as project overhead. Messages from the Action count in reports on arrival. More in the docs: [CI agents and the GitHub Action](https://docs.tokencontroller.com/collect/github-action).
+A review of a pull request lands on the feature of that pull request: the Action hands `tc` the pull request's number and title on the runner, and only the feature keys found in the title leave it. CI work that matches no feature lands on the project, as project work. Messages from the Action count in reports on arrival. More in the docs: [CI agents and the GitHub Action](https://docs.tokencontroller.com/collect/github-action).
 
 ## Working on it
 

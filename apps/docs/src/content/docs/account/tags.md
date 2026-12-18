@@ -38,7 +38,7 @@ Defaults are applied as of the report's date, so changing a project's client cha
 
 ## Projects {#projects}
 
-Create a project under _Tags_, give it a client as its default tag, and add a [rule](/attribute/rules) for its repositories, such as "repository `kestrel/shop` is project Shop". Sessions in that repository without a feature are project overhead on Shop. With [telemetry](/collect/telemetry) alone, this is the placing that works, because telemetry sees the repository but not the branch.
+Create a project under _Tags_, give it a client as its default tag, and add a [rule](/attribute/rules) for its repositories, such as "repository `kestrel/shop` is project Shop". Sessions in that repository without a feature are project work on Shop and go to its client. With [telemetry](/collect/telemetry) alone, this is the placing that works, because telemetry sees the repository but not the branch.
 
 ## Features {#features}
 
@@ -73,7 +73,7 @@ Nobody sets a label; it follows from the tags of a split:
 | Label | When |
 | --- | --- |
 | Direct | It has a feature. |
-| Project overhead | It has a project but no feature. |
+| Project work | It has a project but no feature. It goes to the project's client. |
 | Organization overhead | It has no project. Its person and attributes still apply. |
 
 Reports and the Claude Code mod's band show the share of each. [Rules](/attribute/rules) and people fixing exceptions move cost towards features; how far is your choice.

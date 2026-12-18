@@ -46,8 +46,8 @@ The person who created the service token is the person of every message reported
 - A feature given to the Action, or set as `TC_FEATURE` by an earlier step, wins over everything else.
 - A review of a pull request lands on the feature of that pull request, when a rule finds its key in the pull request title.
 - The project named in the Action wins over a rule on the repository.
-- CI work that matches no feature lands on the project, as project overhead.
+- CI work that matches no feature lands on the project, as project work.
 
-<div class="note"><b>Example.</b> A review bot reviews a pull request for KD-214. The cost shows on KD-214 as direct cost, and its person is the tech lead who runs the bot. The feature's assignee is not charged for it. In the <a href="/concepts#month">worked month</a>, the review bot's session S3 found no feature and sits on Shop as project overhead, with Tom as its person.</div>
+<div class="note"><b>Example.</b> A review bot reviews a pull request for KD-214. The cost shows on KD-214 as direct cost, and its person is the tech lead who runs the bot. The feature's assignee is not charged for it. In the <a href="/concepts#month">worked month</a>, the review bot's session S3 found no feature and sits on Shop as project work, with Tom as its person.</div>
 
 The full order is under [Rules](/attribute/rules#order).
