@@ -5535,6 +5535,11 @@ async fn a_report_holds_what_the_bills_have_that_no_message_explains(pool: PgPoo
         let none = row(&may, None).ok_or("no client")?;
         assert_eq!(text(none, "seat_fees"), "360.00");
         assert_eq!(text(none, "unexplained_bills"), "412.37");
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
 
 // ---- A sign-in's own contract (round 2, finding 6) ----------------------
 
