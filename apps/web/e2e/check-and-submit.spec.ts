@@ -26,6 +26,8 @@ test("an agent manager checks her sessions, fixes one and submits", async ({ pag
   await expect(page.getByText("Split saved")).toBeVisible();
   await expect(label.getByText("Direct").filter({ visible: true })).toBeVisible();
 
+  // Approval is on in Kestrel Digital, so the page asks for the submit.
+  await expect(page.getByText(/Your organization approves submissions/)).toBeVisible();
   await page.getByRole("button", { name: /^Submit 2 sessions/ }).click();
   await expect(page.getByText("Submitted", { exact: true })).toBeVisible();
 
@@ -50,4 +52,19 @@ test("an agent manager answers which contract, once", async ({ page }) => {
 
   await openFromMenu(page, "Rules");
   await expect(page.getByRole("table", { name: "Your rules" }).getByText("Claude Code is on anthropic-api").filter({ visible: true })).toBeVisible();
+});
+
+// Docs: Submit and approval. Messages count as they arrive; with approval
+// off and nobody asking, submitting is optional and the page says so.
+test("with approval off, submitting is optional", async ({ page }) => {
+  await signIn(page, "nadia");
+  const status = await page.evaluate(async () => (await fetch("/api/v1/organization", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ approval: false }) })).status);
+  expect(status).toBe(200);
+  await page.evaluate(async () => {
+    await fetch("/api/v1/sign-out", { method: "POST" });
+  });
+  await signIn(page, "mara");
+  await openFromMenu(page, "Check and submit");
+  await expect(page.getByText(/Submitting is optional/)).toBeVisible();
+  await expect(page.getByText(/Your organization approves submissions/)).toHaveCount(0);
 });

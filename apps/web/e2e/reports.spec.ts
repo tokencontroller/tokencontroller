@@ -211,6 +211,12 @@ test("a fixed share can stay internal, on no client", async ({ page }) => {
   const cost = page.getByRole("table", { name: "Cost report" });
   await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$140.00").filter({ visible: true })).toBeVisible();
   await expect(cost.locator("tr").filter({ hasText: "No client (internal)" }).getByText("$60.00").filter({ visible: true })).toBeVisible();
+
+  // By project the shares by client divide nothing: the fee is on no
+  // project, and the row and the plan's line say why (onboarding round 7).
+  await page.getByLabel("Group by").selectOption("project");
+  await expect(cost.locator("tr").filter({ hasText: "no project" }).getByText("with fees in fixed shares by client").filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Fee per plan" }).getByText(/group by client to see the shares/)).toBeVisible();
 });
 
 // Docs: Reading reports, what to invoice; Bills, provisioned throughput.

@@ -12,6 +12,11 @@ test("an org manager reads the checks and adds a bill by hand", async ({ page })
   await expect(api.getByText("$270.00")).toBeVisible();
   await expect(api.getByText("$250.00")).toBeVisible();
   await expect(api.getByText("$20.00")).toBeVisible();
+  // The 20 no message explains is normal on an API account: no badge, and
+  // the lines beside the check stay away at 0.00.
+  await expect(api.getByText("gap", { exact: true })).toHaveCount(0);
+  await expect(api.getByText("messages with no contract")).toHaveCount(0);
+  await expect(api.getByText("Same provider, no contract")).toHaveCount(0);
   const team = page.getByRole("group", { name: /^Claude Team plan/ });
   await expect(team.getByText("flat", { exact: true })).toBeVisible();
   await expect(team.getByText("$350.00")).toBeVisible();
@@ -43,11 +48,13 @@ test("messages with no contract go on a bill's contract in one click", async ({ 
   await openFromMenu(page, "Bills");
   const api = page.getByRole("group", { name: /^Anthropic API/ });
   await expect(api.getByText("Same provider, no contract").locator("../..")).toContainText("$150.00");
+  await expect(api.getByText("messages with no contract")).toBeVisible();
   // The seat plan's card shows the same line, but a seat plan never pays for API-key usage: no button there.
   await expect(page.getByRole("group", { name: /^Claude Team plan/ }).getByRole("button", { name: /^Put these on/ })).toHaveCount(0);
   await api.getByRole("button", { name: "Put these on Anthropic API" }).click();
   await expect(api.getByRole("button", { name: "Put these on Anthropic API" })).toHaveCount(0);
-  await expect(api.getByText("Same provider, no contract").locator("../..")).toContainText("Same provider, no contract$0.00");
+  await expect(api.getByText("Same provider, no contract")).toHaveCount(0);
+  await expect(api.getByText("messages with no contract")).toHaveCount(0);
   // 100 of the review bot's and S4's 150.
   await expect(api.getByText("$250.00").first()).toBeVisible();
 });
