@@ -15,6 +15,7 @@ The fields of a bill, as the bills endpoint and [CSV upload](/account/bills#csv)
 | `from`, `to` | The first and last day the bill covers, in UTC. Required. Reconciliation runs on this range. |
 | `amount` | What the provider charged under the contract in the range. Required. For a flat contract, the fee plus extra usage. |
 | `fee`, `extra_usage` | For a flat contract, the two parts of `amount`. Optional; with them the check shows what the plan covered. A metered contract's bill may give them too, for a fixed part of the bill such as a cloud's provisioned throughput: it is then checked as fee plus on-demand usage, and on-demand usage beyond every message is what no message explains. A cloud's cost export fills them in on its own; see [Provisioned throughput](/account/bills#provisioned). |
+| `fee_models` | For a metered bill with a `fee`: the models or deployments the fee was provisioned for, as messages name them, such as a Bedrock provisioned model ARN. Optional; reports divide the fee over those models' messages only, and leave it on no one without them. Left out, a restated bill keeps the names of the bill it restates. |
 | `currency` | Such as `USD`. Required. |
 | `exchange_rate` | To the organization's reporting currency, at the bill's last day. Optional; Token Controller fills it in when left out. |
 | `lines` | The provider's own detail, such as cost per workspace and day. Optional. |

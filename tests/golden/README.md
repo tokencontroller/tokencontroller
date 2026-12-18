@@ -18,7 +18,7 @@ Every event file has `id` and `recorded_at` (RFC 3339, UTC); `splits.csv` also h
 | `messages.csv` | `session,message,person,provider,model,at,input,output,cache_write,cache_read,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys`, optional `cache_write_5m,cache_write_1h,kinds,resource` | All counts empty means no counts (a count error). An empty `provider` means the sender did not report one. `kinds` are other token kinds as `name=count` joined by `;`; `resource` are telemetry resource attributes the same way. `prompt_keys` are joined by spaces. A message id starting with `otel:` was built by the usage endpoint |
 | `contract_assignments.csv` | `session,message,contract` | A contract set by hand; an empty `message` sets the whole session |
 | `splits.csv` | `supersedes,session,message,parts` | An empty `message` splits the session. `parts` is like `60 feature=KD-1\|40 feature=KD-2` |
-| `bills.csv` | `provider,from,to,amount`, optional `contract,contract_kind,fee,extra_usage` | Without a `contract` the bill goes to the provider's only contract, else to one named after the provider |
+| `bills.csv` | `provider,from,to,amount`, optional `contract,contract_kind,fee,extra_usage,fee_models` | Without a `contract` the bill goes to the provider's only contract, else to one named after the provider. `fee_models` are the models or deployments a metered bill's own fee was provisioned for, joined by `;` |
 | `estimates.csv` | `description,tags,median,markup_basis_points,estimator,from,to` | The distribution's median; `from` and `to` are the days the plan spreads over |
 | `accepts.csv` | `estimate` | The id of the estimate's event |
 | `shares.csv` | `person,project,fraction_basis_points,from,to` | `to` empty is open-ended |

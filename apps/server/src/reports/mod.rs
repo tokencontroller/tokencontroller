@@ -230,11 +230,11 @@ pub struct SeatFeePlan {
     /// `base` is.
     #[schema(example = 1)]
     pub people: Option<usize>,
-    /// Whether a flat contract's `base` is above zero but under 5 % of
-    /// `fee`, so a few small runs decide where the whole fee goes (ADR
-    /// 0040). Never for a metered contract's provisioned fee. The screen warns
-    /// and points to all usage or fixed shares. `false` where `base` is
-    /// `null`.
+    /// Whether `base` is above zero but under 5 % of `fee`, so a few small
+    /// runs decide where the whole fee goes (ADR 0040), for a seat plan's
+    /// fee and a provisioned fee alike (ADR 0043). The screen warns and
+    /// points to all usage or fixed shares, or to the provisioned models.
+    /// `false` where `base` is `null`.
     pub thin_base: bool,
 }
 
@@ -1178,7 +1178,7 @@ impl SeatFees {
                     .map(|shares| shares.by.to_string()),
                 base: if open { Some(setup.money(base)?) } else { None },
                 people: open.then_some(plan.people.len()),
-                thin_base: open && flat && tokencontroller_core::thin_base(fee, base),
+                thin_base: open && tokencontroller_core::thin_base(fee, base),
             });
         }
         Ok(plans)

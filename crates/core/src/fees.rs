@@ -27,7 +27,7 @@ use crate::bill::Bill;
 use crate::contract::{ContractKind, ContractTerms, FeeShares};
 use crate::event::{DateRange, EventId};
 use crate::money::{ExchangeRate, Money, MoneyError};
-use crate::state::State;
+use crate::state::{Line, State};
 use crate::tags::{Filter, TagName, TagValue, Tags};
 
 /// How a fee share was worked out.
@@ -120,6 +120,44 @@ fn fee_of(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Money> {
     })
 }
 
+/// The models a metered bill's own fee bought capacity for, as messages
+/// name them, compared without case. `None` for a flat contract's fee,
+/// which follows all of its contract's messages.
+fn provisioned_models(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Vec<String>> {
+    let kind = terms
+        .map(|terms| terms.kind)
+        .or(bill.contract_kind)
+        .unwrap_or(ContractKind::Metered);
+    (kind != ContractKind::Flat).then(|| {
+        bill.fee_models
+            .iter()
+            .map(|model| model.trim().to_lowercase())
+            .filter(|model| !model.is_empty())
+            .collect()
+    })
+}
+
+/// The usage one fee is spread over.
+struct Base<'a> {
+    contract: &'a TagValue,
+    range: DateRange,
+    all: bool,
+    /// Only messages of these models, when `Some`; none at all when it
+    /// names none.
+    models: Option<Vec<String>>,
+}
+
+impl Base<'_> {
+    fn holds(&self, line: &Line) -> bool {
+        let in_base = self.all || line.contract() == Some(self.contract);
+        let of_model = self.models.as_ref().is_none_or(|models| {
+            let model = line.model.model.to_lowercase();
+            models.contains(&model)
+        });
+        self.range.contains_moment(line.at) && in_base && of_model
+    }
+}
+
 /// A part of a fee: its tag set, its amount and the weight it got.
 type Part = (Tags, Money, u64);
 
@@ -196,11 +234,15 @@ impl State {
             } else {
                 FeeSplitBy::Usage
             };
-            let range = bill.value.range;
+            let base = Base {
+                contract: &contract,
+                range: bill.value.range,
+                all,
+                models: provisioned_models(&bill.value, terms),
+            };
             let parts = match fixed {
                 Some(parts) => Some(parts),
-                None => spread(fee, self.usage_weights(&contract, range, all)?)?
-                    .map(|parts| (parts, by_usage)),
+                None => spread(fee, self.usage_weights(&base)?)?.map(|parts| (parts, by_usage)),
             };
             let (parts, by) = parts.unwrap_or_else(|| {
                 let mut tags = Tags::new();
@@ -226,28 +268,52 @@ impl State {
         Ok(shares)
     }
 
-    /// The tag sets of the usage under the flat contract in a range, or of
-    /// all usage in it when `all`, weighted by what their messages cost.
-    /// The parts carry the flat contract in place of the messages' own.
-    fn usage_weights(
-        &self,
-        contract: &TagValue,
-        range: DateRange,
-        all: bool,
-    ) -> Result<Vec<(Tags, u64)>, MoneyError> {
+    /// The tag sets of the usage a fee is spread over, weighted by what
+    /// their messages cost: the messages under the contract in the range,
+    /// of all usage in it when `all`, and only those of the provisioned
+    /// models for a metered bill's own fee. The parts carry the fee's
+    /// contract in place of the messages' own.
+    fn usage_weights(&self, base: &Base<'_>) -> Result<Vec<(Tags, u64)>, MoneyError> {
         let mut weights: BTreeMap<Tags, u64> = BTreeMap::new();
-        for line in self.lines().iter().filter(|line| {
-            range.contains_moment(line.at) && (all || line.contract() == Some(contract))
-        }) {
+        for line in self.lines().iter().filter(|line| base.holds(line)) {
             let Ok(weight) = u64::try_from(line.amount.nanos()) else {
                 continue;
             };
             let mut tags = line.tags.clone();
-            tags.insert(TagName::contract(), contract.clone());
+            tags.insert(TagName::contract(), base.contract.clone());
             let sum = weights.entry(tags).or_insert(0);
             *sum = sum.checked_add(weight).ok_or(MoneyError::Overflow)?;
         }
         Ok(weights.into_iter().collect())
+    }
+
+    /// The cost a bill's fee is spread over when it follows usage: the
+    /// messages under its contract in its range, all messages in the range
+    /// for a plan set to follow all usage, or the messages of the
+    /// provisioned models for a metered bill's own fee (ADR 0043). `None`
+    /// for fixed shares and a bill with no fee.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn fee_base(&self, bill: &Bill) -> Result<Option<Money>, MoneyError> {
+        let contract = self.contract_of_bill(bill);
+        let terms = self.contracts().get(&contract);
+        if fee_of(bill, terms).is_none() || terms.is_some_and(|terms| terms.fee_shares.is_some()) {
+            return Ok(None);
+        }
+        let base = Base {
+            contract: &contract,
+            range: bill.range,
+            all: terms.is_some_and(|terms| terms.fee_follows_all_usage),
+            models: provisioned_models(bill, terms),
+        };
+        let lines = self.lines();
+        let amounts = lines
+            .iter()
+            .filter(|line| base.holds(line))
+            .map(|line| line.amount);
+        Money::sum(amounts, self.currency()).map(Some)
     }
 
     /// The fixed shares' values closed under their defaults, with the
@@ -419,6 +485,7 @@ mod tests {
                 amount: usd("150"),
                 fee: fee.map(usd),
                 extra_usage: None,
+                fee_models: Vec::new(),
             }),
         )
         .unwrap()
@@ -751,6 +818,7 @@ mod tests {
                     amount: euros("80"),
                     fee: Some(euros("80")),
                     extra_usage: None,
+                    fee_models: Vec::new(),
                 }),
             )
             .unwrap(),
@@ -920,6 +988,7 @@ mod tests {
                     amount: Money::parse("90", Currency::EUR).unwrap(),
                     fee: Some(Money::parse("90", Currency::EUR).unwrap()),
                     extra_usage: None,
+                    fee_models: Vec::new(),
                 }),
             )
             .unwrap(),
@@ -941,6 +1010,7 @@ mod tests {
                     amount: usd("10"),
                     fee: Some(usd("10")),
                     extra_usage: None,
+                    fee_models: Vec::new(),
                 }),
             )
             .unwrap(),
@@ -951,12 +1021,21 @@ mod tests {
         );
     }
 
+    fn provisioned(id: &str, range: DateRange, fee: &str, models: &[&str]) -> Event {
+        let mut event = bill(id, "api", range, Some(fee));
+        if let Record::Bill(bill) = &mut event.record {
+            bill.fee_models = models.iter().map(|model| (*model).to_owned()).collect();
+        }
+        event
+    }
+
     #[test]
-    fn a_metered_bills_own_fee_follows_its_contracts_messages() {
-        // Provisioned throughput on the api contract's bill: Mara's 30 on
-        // shop and Tom's 10 on no project are its March messages.
+    fn a_metered_bills_own_fee_follows_its_provisioned_models_messages() {
+        // Provisioned throughput for claude-sonnet-4-5 on the api
+        // contract's bill: Mara's 30 on shop and Tom's 10 on no project are
+        // its March messages of that model. Case does not matter.
         let mut events = world(Some(flat(None, None)));
-        events.push(bill("b1", "api", march(), Some("40")));
+        events.push(provisioned("b1", march(), "40", &[" Claude-Sonnet-4-5 "]));
         let state = fold(&events);
         assert_eq!(
             by(&state, "person", march()),
@@ -973,23 +1052,68 @@ mod tests {
                 .iter()
                 .all(|share| share.by == FeeSplitBy::Usage)
         );
+        let Some(Record::Bill(b1)) = events.last().map(|event| &event.record) else {
+            panic!("no bill");
+        };
+        assert_eq!(state.fee_base(b1).unwrap(), Some(usd("40")));
         // A metered contract with a fee in its terms gives none to a bill
         // without one: only the bill's own fee counts.
         let mut terms = ContractTerms::metered("anthropic");
         terms.fee = Some(usd("70"));
         let mut events = world(Some(terms));
         events.push(bill("b2", "team", march(), None));
-        assert!(fold(&events).fee_shares().unwrap().is_empty());
+        let state = fold(&events);
+        assert!(state.fee_shares().unwrap().is_empty());
+        let Some(Record::Bill(b2)) = events.last().map(|event| &event.record) else {
+            panic!("no bill");
+        };
+        assert_eq!(state.fee_base(b2).unwrap(), None);
         // A month with none of the contract's messages leaves it unsplit.
         let mut events = world(Some(flat(None, None)));
         let february = DateRange::new(date!(2026 - 02 - 01), date!(2026 - 02 - 28)).unwrap();
-        events.push(bill("b3", "api", february, Some("25")));
+        events.push(provisioned("b3", february, "25", &["claude-sonnet-4-5"]));
         let shares = fold(&events).fee_shares().unwrap();
         assert_eq!(shares.len(), 1);
         let only = shares.first().unwrap();
         assert_eq!(only.by, FeeSplitBy::Unsplit);
         assert_eq!(only.tags, tags(&["contract=api"]));
         assert_eq!(only.amount, usd("25"));
+    }
+
+    #[test]
+    fn a_provisioned_fee_skips_messages_of_other_models() {
+        // The fee names no model, or one no message of the contract used:
+        // on-demand messages of other models carry none of it.
+        for models in [&[][..], &[""][..], &["arn:aws:bedrock:pm/abc"][..]] {
+            let mut events = world(Some(flat(None, None)));
+            events.push(provisioned("b1", march(), "40", models));
+            let state = fold(&events);
+            let shares = state.fee_shares().unwrap();
+            assert_eq!(shares.len(), 1);
+            let only = shares.first().unwrap();
+            assert_eq!(only.by, FeeSplitBy::Unsplit);
+            assert_eq!(only.tags, tags(&["contract=api"]));
+            assert_eq!(only.amount, usd("40"));
+            let Some(Record::Bill(b1)) = events.last().map(|event| &event.record) else {
+                panic!("no bill");
+            };
+            assert_eq!(
+                state.fee_base(b1).unwrap(),
+                Some(Money::zero(Currency::USD))
+            );
+        }
+        // A flat contract's fee ignores the names: it follows all of its
+        // own messages.
+        let mut events = world(Some(flat(None, None)));
+        let mut seats = bill("b2", "team", march(), Some("20"));
+        if let Record::Bill(bill) = &mut seats.record {
+            bill.fee_models = vec!["other-model".to_owned()];
+        }
+        events.push(seats);
+        assert_eq!(
+            by(&fold(&events), "person", march()),
+            vec![(some("tom"), usd("20"))]
+        );
     }
 
     #[test]

@@ -88,6 +88,7 @@ export type PriceClash = Schemas["Clash"];
 
 export type Bill = Schemas["BillView"];
 export type BillInput = Schemas["BillInput"];
+export type FeeModelsInput = Schemas["FeeModelsInput"];
 export type BillApi = Schemas["BillApi"];
 export type BillConnection = Schemas["BillConnectionView"];
 export type NewBillConnection = Schemas["NewBillConnection"];

@@ -42,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(post_bill, list_bills))
         .routes(routes!(get_bill))
         .routes(routes!(get_reconciliation))
+        .routes(routes!(put_fee_models))
 }
 
 /// How a bill reached Token Controller.
@@ -99,6 +100,11 @@ pub struct NewBill {
     /// The extra usage part of a flat contract's bill, when the bill says
     /// it.
     pub extra_usage: Option<Money>,
+    /// The models or deployments a metered bill's fixed fee was provisioned
+    /// for, as messages name them (ADR 0043). `None` keeps what the bill in
+    /// force names, so a pull or a second upload of the same export does
+    /// not drop them.
+    pub fee_models: Option<Vec<String>>,
     /// The first and last day the bill covers.
     pub range: DateRange,
     /// What the provider charged for metered usage in the range, in the
@@ -138,6 +144,8 @@ pub enum BillError {
     ContractKind(String),
     #[error("the fee and the extra usage are in the bill's currency and not above its amount")]
     Parts,
+    #[error("a fixed fee names at most 20 models or deployments, each at most 300 characters")]
+    FeeModels,
 }
 
 impl From<BillError> for ApiError {
@@ -208,10 +216,11 @@ pub struct ReconciliationView {
     pub count_errors: usize,
     /// Models in the range with no price row, as `provider/model`.
     pub not_priced_models: Vec<String>,
-    /// Flat, when the fee follows usage: the cost reports spread the fee
-    /// over, the plan's own messages or, for a plan set to follow all
-    /// usage, every message in the range. `null` for fixed shares and a
-    /// metered contract.
+    /// When the fee follows usage: the cost reports spread the fee over.
+    /// Flat: the plan's own messages or, for a plan set to follow all
+    /// usage, every message in the range. Metered with a fixed fee: the
+    /// messages of the models it names. `null` for fixed shares and a
+    /// bill with no fee.
     #[schema(example = "400.00")]
     pub fee_base: Option<String>,
     /// Whether the fee rests on a thin base: `fee_base` is above zero but
@@ -237,6 +246,12 @@ pub struct BillView {
     pub fee: Option<String>,
     /// The extra usage part of a flat contract's bill, in `currency`.
     pub extra_usage: Option<String>,
+    /// The models or deployments a metered bill's fixed fee, such as
+    /// provisioned throughput, was bought for, as messages name them.
+    /// Reports spread the fee over their messages only; with none named,
+    /// or none of their messages in the range, it stays on no one.
+    #[schema(example = json!(["arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet"]))]
+    pub fee_models: Vec<String>,
     #[serde(with = "crate::dates::day")]
     #[schema(value_type = String, format = Date)]
     pub from: Date,
@@ -326,7 +341,45 @@ fn core_bill(bill: &NewBill) -> Bill {
         amount: bill.amount,
         fee: bill.fee,
         extra_usage: bill.extra_usage,
+        fee_models: bill.fee_models.clone().unwrap_or_default(),
     }
+}
+
+/// The most model names one bill's fee may name.
+const MAX_FEE_MODELS: usize = 20;
+
+/// The longest model name a bill's fee may name, in characters.
+const MAX_FEE_MODEL_CHARS: usize = 300;
+
+/// Model names as a bill keeps them: trimmed, without blanks or repeats.
+///
+/// # Errors
+///
+/// [`BillError::FeeModels`] for too many names or a name too long.
+pub fn fee_models<I, S>(names: I) -> Result<Vec<String>, BillError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.as_ref().trim();
+        if name.is_empty()
+            || kept
+                .iter()
+                .any(|earlier| earlier.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        if name.chars().count() > MAX_FEE_MODEL_CHARS {
+            return Err(BillError::FeeModels);
+        }
+        kept.push(name.to_owned());
+    }
+    if kept.len() > MAX_FEE_MODELS {
+        return Err(BillError::FeeModels);
+    }
+    Ok(kept)
 }
 
 /// A contract key as a bill names it.
@@ -384,7 +437,8 @@ pub async fn record_bill(
     let fold = log.fold(now)?;
     let standing = standing_of(state, organization_id, &fold, &bill).await?;
     let (exchange_rate, given) = (standing.exchange_rate, standing.given);
-    let new = core_bill(&bill);
+    let mut new = core_bill(&bill);
+    new.fee_models.clone_from(&standing.fee_models);
     let in_force = standing.in_force;
     if let Some(current) = &in_force {
         let details = standing.details;
@@ -468,6 +522,9 @@ pub struct Standing {
     /// Whether the new bill has the same figures, so storing it changes
     /// nothing.
     pub same: bool,
+    /// The models the stored bill's fixed fee will name: the new bill's,
+    /// else those of the bill in force.
+    pub fee_models: Vec<String>,
     details: Option<Details>,
     exchange_rate: Option<RateNumber>,
     given: bool,
@@ -504,9 +561,16 @@ pub async fn standing_of(
         Some(current) => details_of(state, organization_id, current.id.as_str()).await?,
         None => None,
     };
+    let fee_models = bill.fee_models.clone().unwrap_or_else(|| {
+        in_force
+            .as_ref()
+            .map(|current| current.value.fee_models.clone())
+            .unwrap_or_default()
+    });
     let same = in_force.as_ref().is_some_and(|current| {
         current.value.amount == new.amount
             && current.value.fee == new.fee
+            && current.value.fee_models == fee_models
             && current.value.extra_usage == new.extra_usage
             && (new.contract_kind.is_none() || current.value.contract_kind == new.contract_kind)
             && details
@@ -521,6 +585,7 @@ pub async fn standing_of(
         contract,
         in_force,
         same,
+        fee_models,
         details,
         exchange_rate,
         given,
@@ -637,6 +702,7 @@ async fn reconcile(
         contract_kind: bill.contract_kind,
         fee: bill.fee.map(convert).transpose()?,
         extra_usage: bill.extra_usage.map(convert).transpose()?,
+        fee_models: bill.fee_models.clone(),
     };
     let messages = fold
         .provider_cost(&bill.provider, bill.range)
@@ -644,7 +710,9 @@ async fn reconcile(
     let reconciliation = fold
         .reconcile(&in_core)
         .map_err(|error| ApiError::Internal(error.into()))?;
-    let fee_base = fee_base(fold, &reconciliation, bill.range)?;
+    let fee_base = fold
+        .fee_base(&in_core)
+        .map_err(|error| ApiError::Internal(error.into()))?;
     let thin_base = match (reconciliation.fee, fee_base) {
         (Some(fee), Some(base)) => tokencontroller_core::thin_base(fee, base),
         _ => false,
@@ -678,34 +746,6 @@ async fn reconcile(
     }))
 }
 
-/// The cost a flat contract's fee is spread over in reports when it
-/// follows usage: its own messages, or all messages in the range for a
-/// plan set to follow all usage. `None` for fixed shares and a metered
-/// contract.
-fn fee_base(
-    fold: &tokencontroller_core::State,
-    reconciliation: &tokencontroller_core::Reconciliation,
-    range: DateRange,
-) -> Result<Option<Money>, ApiError> {
-    if reconciliation.kind != ContractKind::Flat {
-        return Ok(None);
-    }
-    let terms = fold.contracts().get(&reconciliation.contract);
-    if terms.is_some_and(|terms| terms.fee_shares.is_some()) {
-        return Ok(None);
-    }
-    if terms.is_some_and(|terms| terms.fee_follows_all_usage) {
-        let all = fold
-            .cost(
-                &tokencontroller_core::Filter(tokencontroller_core::Tags::new()),
-                range,
-            )
-            .map_err(|error| ApiError::Internal(error.into()))?;
-        return Ok(Some(all.amount));
-    }
-    Ok(Some(reconciliation.messages))
-}
-
 /// The id of the reversal that reversed `id`, if any was recorded by
 /// `as_of`.
 fn reversed_by(log: &Log, id: &str, as_of: OffsetDateTime) -> Option<String> {
@@ -735,6 +775,7 @@ fn view(
             .map(|kind| kind.as_str().to_owned()),
         fee: bill.fee.map(format_amount),
         extra_usage: bill.extra_usage.map(format_amount),
+        fee_models: bill.fee_models.clone(),
         from: bill.range.from,
         to: bill.range.to,
         amount: format_amount(bill.amount),
@@ -842,6 +883,11 @@ pub struct BillInput {
     pub fee: Option<String>,
     /// The extra usage part of a flat contract's bill, in `currency`.
     pub extra_usage: Option<String>,
+    /// For a metered bill with a fixed fee, such as provisioned throughput:
+    /// the models or deployments the fee was bought for, as messages name
+    /// them, such as a Bedrock provisioned model ARN. Left out, a restated
+    /// bill keeps the names of the bill in force.
+    pub fee_models: Option<Vec<String>>,
     /// The first day the bill covers, `YYYY-MM-DD`.
     #[schema(example = "2026-03-01")]
     pub from: String,
@@ -897,6 +943,7 @@ impl BillInput {
                 .transpose()?,
             fee: part(self.fee.as_deref())?,
             extra_usage: part(self.extra_usage.as_deref())?,
+            fee_models: self.fee_models.map(fee_models).transpose()?,
             range,
             amount,
             exchange_rate,
@@ -1186,6 +1233,91 @@ pub(crate) async fn get_reconciliation(
     )
 }
 
+/// The models or deployments a bill's fixed fee was bought for.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct FeeModelsInput {
+    /// As messages name them, such as a Bedrock provisioned model ARN or
+    /// an Azure deployment; compared without case. An empty list names
+    /// none, which keeps the fee on no one.
+    #[schema(example = json!(["arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet"]))]
+    pub models: Vec<String>,
+}
+
+/// Name the models or deployments a metered bill's fixed fee, such as
+/// provisioned throughput, was bought for (ADR 0043). Reports then spread
+/// the fee over those models' messages only. Restates the bill with the
+/// same figures, lines and source. Org managers only.
+#[utoipa::path(
+    put,
+    path = "/bills/{id}/fee-models",
+    tag = "bills",
+    params(("id" = String, Path, description = "The id of the bill event in force")),
+    request_body = FeeModelsInput,
+    responses(
+        (status = OK, description = "The bill as it now stands", body = BillView),
+        (status = BAD_REQUEST, description = "The bill has no fixed fee on a metered contract, or the names are too many or too long", body = crate::error::ErrorBody),
+        (status = FORBIDDEN, description = "Only an org manager can change bills", body = crate::error::ErrorBody),
+        (status = NOT_FOUND, description = "No bill in force has this id", body = crate::error::ErrorBody),
+    ),
+)]
+pub(crate) async fn put_fee_models(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Json(input): Json<FeeModelsInput>,
+) -> Result<Json<BillView>, ApiError> {
+    caller.require_credential(&[CredentialKind::Session, CredentialKind::Service])?;
+    let person = caller.person()?;
+    require_org_manager(&state, &caller).await?;
+    let models = fee_models(input.models)?;
+    let log = Log::load(&state, caller.organization_id).await?;
+    let fold = log.fold(OffsetDateTime::now_utc())?;
+    let Some(current) = fold.bills().find(|bill| bill.id.as_str() == id).cloned() else {
+        return Err(ApiError::NotFound);
+    };
+    let bill = current.value;
+    let contract = fold.contract_of_bill(&bill);
+    let flat = fold
+        .contracts()
+        .get(&contract)
+        .map(|terms| terms.kind)
+        .or(bill.contract_kind)
+        == Some(ContractKind::Flat);
+    if flat || bill.fee.is_none() {
+        return Err(ApiError::BadRequest(
+            "Only a metered bill with a fixed fee, such as provisioned throughput, names models. \
+             A seat plan's fee follows its own messages; set fixed shares under Contracts instead."
+                .to_owned(),
+        ));
+    }
+    let details = details_of(&state, caller.organization_id, &id).await?;
+    let restated = NewBill {
+        provider: bill.provider,
+        contract: bill.contract,
+        contract_kind: bill.contract_kind,
+        fee: bill.fee,
+        extra_usage: bill.extra_usage,
+        fee_models: Some(models),
+        range: bill.range,
+        amount: bill.amount,
+        exchange_rate: details
+            .as_ref()
+            .filter(|details| details.exchange_rate_given)
+            .and_then(|details| details.exchange_rate),
+        source: details
+            .as_ref()
+            .map_or(BillSource::Manual, |details| details.source),
+        lines: details
+            .as_ref()
+            .map(|details| details.lines.clone())
+            .unwrap_or_default(),
+        recorded_by: Some(person),
+        is_final: details.as_ref().is_none_or(|details| details.is_final),
+    };
+    let recorded = record_bill(&state, caller.organization_id, restated).await??;
+    Ok(Json(recorded.bill))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1201,6 +1333,7 @@ mod tests {
             contract_kind: None,
             fee: None,
             extra_usage: None,
+            fee_models: None,
             provider: "anthropic".to_owned(),
             range: DateRange::new(date!(2026 - 03 - 01), date!(2026 - 03 - 31)).unwrap(),
             amount: usd(amount),
@@ -1239,6 +1372,7 @@ mod tests {
             contract_kind: None,
             fee: None,
             extra_usage: None,
+            fee_models: None,
         };
         let new = input
             .into_new_bill(TagValue::new("mara@example.com").unwrap())
@@ -1261,6 +1395,7 @@ mod tests {
             contract_kind: None,
             fee: None,
             extra_usage: None,
+            fee_models: None,
         };
         assert!(matches!(
             backwards.into_new_bill(TagValue::new("mara@example.com").unwrap()),
@@ -1283,6 +1418,7 @@ mod tests {
             contract_kind: Some("flat".to_owned()),
             fee: Some("100".to_owned()),
             extra_usage: Some("50".to_owned()),
+            fee_models: None,
         };
         let mara = TagValue::new("mara@example.com").unwrap();
         let new = input.clone().into_new_bill(mara.clone()).unwrap();

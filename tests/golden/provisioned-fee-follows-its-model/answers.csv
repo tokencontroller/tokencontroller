@@ -1,0 +1,13 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2027-01-05T00:00:00Z,cost,,2026-12-01,2026-12-31,,,12.30,
+2027-01-05T00:00:00Z,by,,2026-12-01,2026-12-31,person,mara,4.50,
+2027-01-05T00:00:00Z,by,,2026-12-01,2026-12-31,person,nadia,3.00,
+2027-01-05T00:00:00Z,by,,2026-12-01,2026-12-31,person,tom,4.80,
+2027-01-05T00:00:00Z,fees,,2026-12-01,2026-12-31,,ba,1380.00,unsplit; contract=azure_foundry
+2027-01-05T00:00:00Z,fees,,2026-12-01,2026-12-31,,bb,273.75,usage; contract=aws_bedrock;person=mara
+2027-01-05T00:00:00Z,fees,,2026-12-01,2026-12-31,,bb,91.25,usage; contract=aws_bedrock;person=tom
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,person,,1380.00,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,person,mara,273.75,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,person,tom,91.25,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,contract,aws_bedrock,365.00,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,contract,azure_foundry,1380.00,

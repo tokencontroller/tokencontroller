@@ -362,7 +362,10 @@ export function feeParts(db: Db): FeePart[] {
     } else {
       // Only the plan's own messages, unless it follows all usage; with none
       // the fee stays on the contract.
-      const own = all.filter((l) => l.day >= b.from && l.day <= b.to && l.nanos && (split === "all_usage" || l.contract?.key === b.contract));
+      // A provisioned fee only the messages of the models the bill names (ADR 0043).
+      const named = new Set((b.fee_models ?? []).map((name) => name.toLowerCase()));
+      const ofModel = (model: string) => kind === "flat" || named.has(model.toLowerCase());
+      const own = all.filter((l) => l.day >= b.from && l.day <= b.to && l.nanos && (split === "all_usage" || l.contract?.key === b.contract) && ofModel(l.message.model));
       for (const l of own) {
         const tags = { ...l.tags, contract: b.contract };
         const id = JSON.stringify(Object.entries(tags).sort());

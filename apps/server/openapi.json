@@ -844,6 +844,78 @@
         }
       }
     },
+    "/api/v1/bills/{id}/fee-models": {
+      "put": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "Name the models or deployments a metered bill's fixed fee, such as\nprovisioned throughput, was bought for (ADR 0043). Reports then spread\nthe fee over those models' messages only. Restates the bill with the\nsame figures, lines and source. Org managers only.",
+        "operationId": "put_fee_models",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The id of the bill event in force",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeeModelsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The bill as it now stands",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The bill has no fixed fee on a metered contract, or the names are too many or too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only an org manager can change bills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No bill in force has this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/contract-assignments": {
       "post": {
         "tags": [
@@ -5696,6 +5768,16 @@
             ],
             "description": "The fee part of a flat contract's bill, in `currency`."
           },
+          "fee_models": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "For a metered bill with a fixed fee, such as provisioned throughput:\nthe models or deployments the fee was bought for, as messages name\nthem, such as a Bedrock provisioned model ARN. Left out, a restated\nbill keeps the names of the bill in force."
+          },
           "from": {
             "type": "string",
             "description": "The first day the bill covers, `YYYY-MM-DD`.",
@@ -5740,6 +5822,7 @@
           "id",
           "provider",
           "contract",
+          "fee_models",
           "from",
           "to",
           "amount",
@@ -5796,6 +5879,16 @@
               "null"
             ],
             "description": "The fee part of a flat contract's bill, in `currency`."
+          },
+          "fee_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The models or deployments a metered bill's fixed fee, such as\nprovisioned throughput, was bought for, as messages name them.\nReports spread the fee over their messages only; with none named,\nor none of their messages in the range, it stays on no one.",
+            "example": [
+              "arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet"
+            ]
           },
           "final": {
             "type": "boolean",
@@ -6850,6 +6943,25 @@
           }
         ],
         "description": "Facts about the session. All optional. A fact with no field of its own\nis kept as a signal."
+      },
+      "FeeModelsInput": {
+        "type": "object",
+        "description": "The models or deployments a bill's fixed fee was bought for.",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "As messages name them, such as a Bedrock provisioned model ARN or\nan Azure deployment; compared without case. An empty list names\nnone, which keeps the fee on no one.",
+            "example": [
+              "arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet"
+            ]
+          }
+        }
       },
       "FeeSharesView": {
         "type": "object",
@@ -9643,7 +9755,7 @@
               "string",
               "null"
             ],
-            "description": "Flat, when the fee follows usage: the cost reports spread the fee\nover, the plan's own messages or, for a plan set to follow all\nusage, every message in the range. `null` for fixed shares and a\nmetered contract.",
+            "description": "When the fee follows usage: the cost reports spread the fee over.\nFlat: the plan's own messages or, for a plan set to follow all\nusage, every message in the range. Metered with a fixed fee: the\nmessages of the models it names. `null` for fixed shares and a\nbill with no fee.",
             "example": "400.00"
           },
           "invoiced": {
@@ -9925,7 +10037,7 @@
           },
           "thin_base": {
             "type": "boolean",
-            "description": "Whether a flat contract's `base` is above zero but under 5 % of\n`fee`, so a few small runs decide where the whole fee goes (ADR\n0040). Never for a metered contract's provisioned fee. The screen warns\nand points to all usage or fixed shares. `false` where `base` is\n`null`."
+            "description": "Whether `base` is above zero but under 5 % of `fee`, so a few small\nruns decide where the whole fee goes (ADR 0040), for a seat plan's\nfee and a provisioned fee alike (ADR 0043). The screen warns and\npoints to all usage or fixed shares, or to the provisioned models.\n`false` where `base` is `null`."
           }
         }
       },

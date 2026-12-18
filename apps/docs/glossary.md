@@ -205,7 +205,7 @@ _Avoid_: Unknown model
 The mark on cost under a flat contract. Reports show a subtotal per kind of contract, so cost paid per token and cost covered by a fee are never mixed up.
 
 **Seat plan fees**:
-A flat contract's fee for a bill's range, divided over the work done under that contract in the range by each tag value's share of its cost, by fixed shares set on the contract, or, for a chat-only plan set so, by each value's share of all usage in the range. A contract with no messages of its own in the range, such as idle seats or chat-only seats with neither set, leaves its fee on no client as unassigned overhead. A cloud bill's provisioned throughput is divided the same way over its metered contract's messages; with it, reports call the column fixed fees. Reports show it beside the cost, never in it.
+A flat contract's fee for a bill's range, divided over the work done under that contract in the range by each tag value's share of its cost, by fixed shares set on the contract, or, for a chat-only plan set so, by each value's share of all usage in the range. A contract with no messages of its own in the range, such as idle seats or chat-only seats with neither set, leaves its fee on no client as unassigned overhead. A cloud bill's provisioned throughput is divided the same way over the messages of the provisioned models the bill names, and stays unassigned without them; with it, reports call the column fixed fees. Reports show it beside the cost, never in it.
 _Also known as_: Cost allocation, overhead allocation (cost accounting)
 
 **Covered by the plan**:

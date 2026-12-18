@@ -1,0 +1,5 @@
+id,recorded_at,provider,model,kind,per_million,valid_from,source,contract
+p1,2026-01-01T00:00:00Z,aws_bedrock,eu.anthropic.claude-sonnet-4-5-20250929-v1:0,input,3.3,2025-01-01,managed,
+p2,2026-01-01T00:00:00Z,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet,input,3,2025-01-01,organization,
+p3,2026-01-01T00:00:00Z,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet,output,15,2025-01-01,organization,
+p4,2026-01-01T00:00:00Z,azure_foundry,claude-sonnet-4-5,input,3,2025-01-01,managed,

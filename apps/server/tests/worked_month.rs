@@ -510,17 +510,19 @@ async fn a_provisioned_throughput_fee_stands_beside_its_contracts_cost(pool: PgP
     let result: TestResult<()> = async {
         // The API bill restated with 100 of provisioned throughput: 370,
         // of which 270 on demand, as before (ADR 0043).
-        k.post(
-            &k.nadia,
-            "/bills",
-            json!({
-                "provider": "anthropic", "contract": "anthropic-api",
-                "from": "2026-03-01", "to": "2026-03-31",
-                "amount": "370.00", "fee": "100.00", "currency": "USD"
-            }),
-        )
-        .await?
-        .ok(StatusCode::CREATED)?;
+        let bill = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "anthropic", "contract": "anthropic-api",
+                    "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "370.00", "fee": "100.00", "currency": "USD"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(bill["fee_models"], json!([]));
         let report = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=contract"))
             .await?
@@ -532,25 +534,119 @@ async fn a_provisioned_throughput_fee_stands_beside_its_contracts_cost(pool: PgP
         assert_eq!(text(api, "unexplained_bills"), "20.00");
         let team = row(&report, Some("claude-team")).ok_or("claude-team")?;
         assert_eq!(text(team, "seat_fees"), "200.00");
-        let plans = report["seat_fee_plans"].as_array().ok_or("plans")?;
-        let provisioned = plans
-            .iter()
-            .find(|plan| plan["contract"] == "anthropic-api")
-            .ok_or("no plan for anthropic-api")?;
+        let plan = |report: &Value| -> TestResult<Value> {
+            Ok(report["seat_fee_plans"]
+                .as_array()
+                .ok_or("plans")?
+                .iter()
+                .find(|plan| plan["contract"] == "anthropic-api")
+                .ok_or("no plan for anthropic-api")?
+                .clone())
+        };
+        // No provisioned model named: the fee is on no one.
+        let provisioned = plan(&report)?;
         assert_eq!(provisioned["contract_kind"], "metered");
-        assert_eq!(provisioned["split"], "usage");
+        assert_eq!(provisioned["split"], "unsplit");
         assert_eq!(provisioned["fee"], "100.00");
-        assert_eq!(provisioned["thin_base"], false);
-        // By person it follows the contract's own messages: none of it is
-        // on no person.
+        let none_by_person = |report: &Value| -> String {
+            row(report, None).map_or_else(
+                || "0.00".to_owned(),
+                |none| text(none, "seat_fees").to_owned(),
+            )
+        };
+        let by_person = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=person"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(none_by_person(&by_person), "100.00");
+
+        // Named for the model the API messages use, it follows them.
+        let id = bill["id"].as_str().ok_or("id")?;
+        let named = k
+            .send(
+                &k.nadia,
+                Method::PUT,
+                &format!("/bills/{id}/fee-models"),
+                Some(json!({"models": [" Claude-Sonnet-4-5 ", "", "claude-sonnet-4-5"]})),
+            )
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(named["fee_models"], json!(["Claude-Sonnet-4-5"]));
+        assert_eq!(named["amount"], "370.00");
+        assert_eq!(named["reconciliation"]["fee_base"], "250.00");
+        assert_eq!(named["reconciliation"]["thin_base"], false);
         let by_person = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=person"))
             .await?
             .ok(StatusCode::OK)?;
         assert_eq!(text(&by_person, "seat_fees"), "300.00");
-        if let Some(none) = row(&by_person, None) {
-            assert_eq!(text(none, "seat_fees"), "0.00");
-        }
+        assert_eq!(none_by_person(&by_person), "0.00");
+        assert_eq!(plan(&by_person)?["split"], "usage");
+
+        // The same bill sent again keeps its names and changes nothing.
+        let again = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "anthropic", "contract": "anthropic-api",
+                    "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "370.00", "fee": "100.00", "currency": "USD"
+                }),
+            )
+            .await?;
+        assert_eq!(again.status, StatusCode::OK);
+        // A fee far above its models' messages rests on a thin base.
+        let large = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "anthropic", "contract": "anthropic-api",
+                    "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "9270.00", "fee": "9000.00", "currency": "USD"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(large["fee_models"], json!(["Claude-Sonnet-4-5"]));
+        assert_eq!(large["reconciliation"]["thin_base"], true);
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=person"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let provisioned = plan(&report)?;
+        assert_eq!(provisioned["base"], "250.00");
+        assert_eq!(provisioned["thin_base"], true);
+
+        // A seat plan's bill names no models.
+        let refused = k
+            .send(
+                &k.nadia,
+                Method::PUT,
+                &format!("/bills/{}/fee-models", seed::BILLS[2]),
+                Some(json!({"models": ["claude-sonnet-4-5"]})),
+            )
+            .await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        let missing = k
+            .send(
+                &k.nadia,
+                Method::PUT,
+                "/bills/bil_nothing/fee-models",
+                Some(json!({"models": []})),
+            )
+            .await?;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+        let forbidden = k
+            .send(
+                &k.mara,
+                Method::PUT,
+                &format!("/bills/{}/fee-models", large["id"].as_str().ok_or("id")?),
+                Some(json!({"models": []})),
+            )
+            .await?;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
         Ok(())
     }
     .await;

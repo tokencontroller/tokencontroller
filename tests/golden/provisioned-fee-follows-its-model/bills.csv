@@ -1,0 +1,3 @@
+id,recorded_at,provider,from,to,amount,contract,contract_kind,fee,extra_usage,fee_models
+bb,2027-01-02T00:00:00Z,aws_bedrock,2026-12-01,2026-12-31,368.30,,,365,3.30,arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet
+ba,2027-01-02T00:00:00Z,azure_foundry,2026-12-01,2026-12-31,1383.00,,,1380,3.00,kd-gpt-ptu

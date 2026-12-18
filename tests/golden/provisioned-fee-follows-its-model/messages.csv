@@ -1,0 +1,5 @@
+id,recorded_at,session,message,person,provider,model,at,input,output,cache_write,cache_read,cache_write_5m,cache_write_1h,kinds,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys,resource
+m1,2026-12-02T11:00:00Z,S1,1,mara,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet,2026-12-02T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+m2,2026-12-03T11:00:00Z,S2,1,tom,aws_bedrock,arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet,2026-12-03T10:00:00Z,500000,0,,,,,,claude-code,,,,,,
+m3,2026-12-04T11:00:00Z,S3,1,tom,aws_bedrock,eu.anthropic.claude-sonnet-4-5-20250929-v1:0,2026-12-04T10:00:00Z,1000000,0,,,,,,claude-code,,,,,,
+m4,2026-12-05T11:00:00Z,S4,1,nadia,azure_foundry,claude-sonnet-4-5,2026-12-05T10:00:00Z,1000000,0,,,,,,claude-code,,,,,,
