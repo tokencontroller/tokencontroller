@@ -7172,6 +7172,10 @@
         "type": "object",
         "description": "The same answer whether or not the address belongs to anyone.",
         "properties": {
+          "no_mail_server": {
+            "type": "boolean",
+            "description": "`true` when this instance has no mail server (`TC_SMTP_URL` is not\nset), so no mail was sent to anyone: the same for every address.\nThe first sign-up's link is then in the service's log, and\n`tokencontroller sign-in-link` prints one for anyone else."
+          },
           "poll_token": {
             "type": [
               "string",
@@ -10694,7 +10698,8 @@
             "description": "Ids that named a member, by member. Messages sent with an\norganization token for one person are not here: the token, not the\nagent, named them."
           },
           "currency": {
-            "type": "string"
+            "type": "string",
+            "description": "The currency of every cost: the organization's reporting currency\nat today's rate, or US dollars while that rate is not known."
           },
           "no_id": {
             "type": "array",

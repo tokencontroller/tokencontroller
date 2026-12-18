@@ -100,7 +100,7 @@ export function PriceTablePage(): ReactNode {
         }
       />
       <AddRowDialog open={adding} onOpenChange={setAdding} />
-      {naming ? <SameAsDialog key={`${naming.provider}/${naming.model}`} start={naming} onClose={() => setNaming(null)} /> : null}
+      {naming ? <SameAsDialog key={`${naming.provider}/${naming.model}`} start={naming} rows={table.data?.rows ?? []} onClose={() => setNaming(null)} /> : null}
       {missing.length ? (
         <Section title={`${String(missing.length)} messages without a cost`} flush hint="Count errors and models not priced yet have no cost, never zero. A bill's check shows them until the counts or the row arrive.">
           <DataTable
@@ -286,15 +286,24 @@ function AddRowDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
 
 // Docs: Price table > Names a cloud gives a model. Rows of your own for the
 // name, with every price the chosen model has had.
-function SameAsDialog({ start, onClose }: { start: { provider: string; model: string }; onClose: () => void }) {
+function SameAsDialog({ start, rows, onClose }: { start: { provider: string; model: string }; rows: readonly { provider: string; model: string }[]; onClose: () => void }) {
   const [provider, setProvider] = useState(start.provider);
   const [model, setModel] = useState(start.model);
   const [sameAs, setSameAs] = useState("");
+  // The table shows models as provider/model; the field takes the model
+  // alone, so a pasted "aws_bedrock/…" loses its provider.
+  const bare = (name: string) => {
+    const trimmed = name.trim();
+    const prefix = `${provider.trim()}/`;
+    return prefix !== "/" && trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+  };
+  // The provider's own models, without long prompt, tier and region names.
+  const models = [...new Set(rows.filter((r) => r.provider === provider.trim() && !r.model.includes("/")).map((r) => r.model))].sort();
   const save = useMutation({
-    mutationFn: () => api.priceAsModel({ provider: provider.trim(), model: model.trim(), same_as: sameAs.trim() }),
+    mutationFn: () => api.priceAsModel({ provider: provider.trim(), model: model.trim(), same_as: bare(sameAs) }),
     onSuccess: async (rows) => {
       await refreshAll();
-      notify("Name priced", `${model.trim()} as ${sameAs.trim()}, ${String(rows.length)} rows`);
+      notify("Name priced", `${model.trim()} as ${bare(sameAs)}, ${String(rows.length)} rows`);
       onClose();
     },
   });
@@ -321,9 +330,14 @@ function SameAsDialog({ start, onClose }: { start: { provider: string; model: st
         <Field label="Name the messages carry" className="sm:col-span-2">
           <Input className="font-mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder="arn:aws:bedrock:eu-central-1:…:application-inference-profile/…" />
         </Field>
-        <Field label="Priced as model" hint="A model of the same provider in the price table" className="sm:col-span-2">
-          <Input className="font-mono" value={sameAs} onChange={(e) => setSameAs(e.target.value)} placeholder="eu.anthropic.claude-sonnet-4-5-20250929-v1:0" />
+        <Field label="Priced as model" hint={`A model of ${provider.trim() || "the same provider"} in the price table: start typing to pick one`} className="sm:col-span-2">
+          <Input className="font-mono" list="same-as-models" value={sameAs} onChange={(e) => setSameAs(e.target.value)} placeholder="eu.anthropic.claude-sonnet-4-5-20250929-v1:0" />
         </Field>
+        <datalist id="same-as-models">
+          {models.map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
         <div className="sm:col-span-2">
           <FormError error={save.error} />
         </div>

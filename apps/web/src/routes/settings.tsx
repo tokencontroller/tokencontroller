@@ -103,13 +103,13 @@ function ApiTokens() {
   // An organization token for one person: their telemetry is theirs by the token.
   const [forPerson, setForPerson] = useState("");
   const people = usePeople();
-  const [created, setCreated] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ token: string; kind: ApiTokenKind } | null>(null);
   const [open, setOpen] = useState(false);
   const create = useMutation({
     mutationFn: () => api.createApiToken(kind, name, kind === "organization" && forPerson ? forPerson : undefined),
     onSuccess: async (t) => {
       await refreshAll();
-      setCreated(t.token);
+      setCreated({ token: t.token, kind });
       setName("");
       setForPerson("");
       setOpen(false);
@@ -128,7 +128,12 @@ function ApiTokens() {
         </span>
       }
     >
-      {created ? <div className="px-5 [&>*]:mb-3"><Note>Store it now; it is never shown again: <code className="break-all">{created}</code></Note></div> : null}
+      {created ? (
+        <div className="px-5 [&>*]:mb-3">
+          <Note>Store it now; it is never shown again: <code className="break-all">{created.token}</code></Note>
+          {created.kind === "organization" ? <ClaudeCodeSettings token={created.token} /> : null}
+        </div>
+      ) : null}
       {!tokens.data ? (
         <div className="px-5 pb-5"><Loading /></div>
       ) : (
@@ -141,7 +146,8 @@ function ApiTokens() {
           columns={[
             { key: "name", header: "Name", cell: (t) => <span className="font-medium">{t.name}</span> },
             { key: "kind", header: "Access", cell: (t) => <span className="inline-flex gap-1"><Badge>{t.kind}</Badge>{t.pins_person ? <Badge tone="accent">one person</Badge> : null}</span> },
-            { key: "person", header: "Person", cell: (t) => personName(t.person_id) },
+            // An organization token for everyone is nobody's: each message lands on the member the agent names.
+            { key: "person", header: "Person", cell: (t) => (t.kind === "organization" && !t.pins_person ? <span className="inline-flex flex-col items-end sm:items-start">Everyone<span className="text-caption text-muted">made by {personName(t.person_id)}</span></span> : personName(t.person_id)) },
             { key: "prefix", header: "Starts with", wide: true, cell: (t) => <span className="font-mono text-caption text-muted">{t.shown_prefix}</span> },
             { key: "used", header: "Last used", wide: true, cell: (t) => <span className="text-muted">{t.last_used_at ? formatDateTime(t.last_used_at) : "never"}</span> },
             { key: "act", header: "", align: "right", cell: (t) => <Button size="sm" variant="danger" onClick={() => revoke.mutate(t.id)}>Revoke</Button> },
@@ -179,6 +185,37 @@ function ApiTokens() {
         </form>
       </Dialog>
     </Section>
+  );
+}
+
+// Docs: Telemetry push, Claude Code. The managed settings with the new
+// organization token filled in, ready to paste under claude.ai
+// Organization settings > Claude Code > Managed settings, or into one
+// person's ~/.claude/settings.json to try it first.
+function ClaudeCodeSettings({ token }: { token: string }) {
+  const settings = JSON.stringify(
+    {
+      env: {
+        CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+        OTEL_METRICS_EXPORTER: "otlp",
+        OTEL_LOGS_EXPORTER: "otlp",
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+        OTEL_EXPORTER_OTLP_ENDPOINT: `${window.location.origin}/api/v1/ingest/otlp`,
+        OTEL_EXPORTER_OTLP_HEADERS: `Authorization=Bearer ${token}`,
+        OTEL_METRICS_INCLUDE_REPOSITORY: "true",
+      },
+    },
+    null,
+    2,
+  );
+  return (
+    <div className="rounded-md border border-line p-3" role="group" aria-label="Claude Code settings">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <span className="text-small text-muted">For Claude Code: paste this under claude.ai Organization settings, Claude Code, Managed settings. To try it first, put it in one person's ~/.claude/settings.json.</span>
+        <Button size="sm" onClick={() => void navigator.clipboard.writeText(settings).then(() => notify("Copied"))}>Copy</Button>
+      </div>
+      <pre className="overflow-x-auto rounded bg-hover p-3 font-mono text-caption">{settings}</pre>
+    </div>
   );
 }
 

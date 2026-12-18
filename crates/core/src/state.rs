@@ -1178,7 +1178,8 @@ impl State {
 
     /// `P(F, w)`: the accepted estimate for `F` spread over `w`, or the
     /// person's plan from shares when `F` is one person. `None` when
-    /// nothing is planned for `F`.
+    /// nothing is planned for `F`: for one person, when no share of theirs
+    /// in `w` is of a project with an accepted estimate.
     ///
     /// # Errors
     ///
@@ -1187,6 +1188,9 @@ impl State {
         if let Some(person) = filter.0.get(&TagName::person())
             && filter.0.len() == 1
         {
+            if !self.has_person_plan(person, window) {
+                return Ok(None);
+            }
             return self.person_plan(person, window).map(Some);
         }
         match self.accepted(&filter.0) {
@@ -1215,6 +1219,18 @@ impl State {
             total = total.checked_add(share.part_of(project_plan)?)?;
         }
         Ok(total)
+    }
+
+    /// Whether a share of `person` in `window` is of a project with an
+    /// accepted estimate: whether anything is planned for them.
+    fn has_person_plan(&self, person: &TagValue, window: DateRange) -> bool {
+        self.shares.iter().any(|share| {
+            let mut project = Tags::new();
+            project.insert(TagName::project(), share.project.clone());
+            share.person == *person
+                && share.days_in(window).is_some()
+                && self.accepted(&project).is_some()
+        })
     }
 
     /// The fractions of every project's shares in force on a date. A sum
@@ -1897,6 +1913,13 @@ mod tests {
             Some(usd("139.50"))
         );
         assert_eq!(state.person_plan(&key("tom"), march()).unwrap(), usd("0"));
+        // Nothing planned for Tom: no plan and no deviation, not a plan of
+        // zero against all his cost.
+        assert_eq!(state.plan(&filter(&["person=tom"]), march()).unwrap(), None);
+        assert_eq!(
+            state.deviation(&filter(&["person=tom"]), march()).unwrap(),
+            None
+        );
         let mara = state
             .deviation(&filter(&["person=mara"]), march())
             .unwrap()
@@ -1911,6 +1934,11 @@ mod tests {
         );
         let february = DateRange::new(date!(2026 - 02 - 01), date!(2026 - 02 - 28)).unwrap();
         assert_eq!(state.person_plan(&key("mara"), february).unwrap(), usd("0"));
+        // Her share starts in March: nothing planned in February.
+        assert_eq!(
+            state.plan(&filter(&["person=mara"]), february).unwrap(),
+            None
+        );
         assert_eq!(state.shares().len(), 1);
         let sums = state.share_sums(date!(2026 - 03 - 15));
         assert_eq!(sums.first().unwrap().basis_points, 6_000);
@@ -1932,6 +1960,7 @@ mod tests {
         ));
         let state = State::fold(&events, APRIL, Currency::USD).unwrap();
         assert_eq!(state.person_plan(&key("tom"), march()).unwrap(), usd("0"));
+        assert_eq!(state.plan(&filter(&["person=tom"]), march()).unwrap(), None);
     }
 
     #[test]

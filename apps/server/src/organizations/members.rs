@@ -909,10 +909,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_organization_that_sends_telemetry_invites_with_nothing_to_install() {
+    fn an_organization_that_sends_telemetry_invites_with_usually_nothing_to_install() {
         let (text, html) = invite_templates(true);
         for part in [text, html] {
-            assert!(part.contains("Nothing to install"));
+            assert!(part.contains("Usually nothing to install"));
+            assert!(part.contains("Once those settings reach your machine"));
+            assert!(part.contains("ask {{inviter}}"));
             assert!(!part.contains("brew"));
             assert!(!part.contains("tc connect"));
             assert!(part.contains("{{invite_url}}"));
@@ -921,7 +923,7 @@ mod tests {
         for part in [text, html] {
             assert!(part.contains("brew install tc"));
             assert!(part.contains("tc connect {{invite_url}}"));
-            assert!(!part.contains("Nothing to install"));
+            assert!(!part.contains("nothing to install"));
         }
     }
 
