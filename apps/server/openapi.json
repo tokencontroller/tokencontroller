@@ -10676,7 +10676,8 @@
             "description": "Ids that named a member, by member. Messages sent with an\norganization token for one person are not here: the token, not the\nagent, named them."
           },
           "currency": {
-            "type": "string"
+            "type": "string",
+            "description": "The currency of every cost: the organization's reporting currency\nat today's rate, or US dollars while that rate is not known."
           },
           "no_id": {
             "type": "array",

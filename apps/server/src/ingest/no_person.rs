@@ -83,6 +83,8 @@ pub struct NoIdSpend {
 /// spend that came with none, and the unchecked ids that named members.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TelemetryPeople {
+    /// The currency of every cost: the organization's reporting currency
+    /// at today's rate, or US dollars while that rate is not known.
     pub currency: String,
     /// Messages on _no person_.
     pub no_person_messages: u64,
@@ -205,27 +207,56 @@ pub(super) async fn telemetry_people(
             add_host(&mut entry.hosts, host);
         }
     }
-    let mut no_person: Vec<UnmatchedId> = unmatched
-        .into_values()
-        .map(|(mut id, cost)| {
-            id.cost = json::money(cost);
-            id.hosts.sort();
-            id
-        })
-        .collect();
-    no_person.sort_by(|a, b| b.messages.cmp(&a.messages).then_with(|| a.id.cmp(&b.id)));
+    let shown = shown_rate(&state, member.organization_id, currency).await?;
+    let out = |money: Money| -> Result<String, ApiError> {
+        shown.convert(money).map(json::money).map_err(money_error)
+    };
+    let no_person = ids_on_no_person(unmatched, &out)?;
     let mut claimed: Vec<ClaimedId> = claimed.into_values().collect();
     for id in &mut claimed {
         id.hosts.sort();
     }
     Ok(Json(TelemetryPeople {
-        currency: currency.code(),
+        currency: shown.to().code(),
         no_person_messages: total_messages,
-        no_person_cost: json::money(total_cost),
+        no_person_cost: out(total_cost)?,
         no_person,
-        no_id: no_id.finish(),
+        no_id: no_id.finish(&out)?,
         claimed,
     }))
+}
+
+/// The ids on _no person_ with their costs written by `out`, most messages
+/// first.
+fn ids_on_no_person(
+    unmatched: BTreeMap<(String, String), (UnmatchedId, Money)>,
+    out: &dyn Fn(Money) -> Result<String, ApiError>,
+) -> Result<Vec<UnmatchedId>, ApiError> {
+    let mut ids = Vec::with_capacity(unmatched.len());
+    for (mut id, cost) in unmatched.into_values() {
+        id.cost = out(cost)?;
+        id.hosts.sort();
+        ids.push(id);
+    }
+    ids.sort_by(|a, b| b.messages.cmp(&a.messages).then_with(|| a.id.cmp(&b.id)));
+    Ok(ids)
+}
+
+/// The rate costs are shown at: to the reporting currency at today's rate,
+/// as reports are, or the fold's own currency while that rate is missing,
+/// which the answer's `currency` then says.
+async fn shown_rate(
+    state: &AppState,
+    organization_id: uuid::Uuid,
+    currency: tokencontroller_core::Currency,
+) -> Result<tokencontroller_core::ExchangeRate, ApiError> {
+    let reporting = crate::organizations::reporting_currency(&state.db, organization_id).await?;
+    let today = OffsetDateTime::now_utc().date();
+    Ok(
+        crate::bills::rates::between(&state.db, currency, reporting, today)
+            .await?
+            .unwrap_or_else(|_| tokencontroller_core::ExchangeRate::identity(currency)),
+    )
 }
 
 /// Spend with no id, grouped by agent and machine, with its cost and the
@@ -273,23 +304,23 @@ impl NoIdGroups {
         Ok(())
     }
 
-    /// The groups, most messages first.
-    fn finish(self) -> Vec<NoIdSpend> {
-        let mut groups: Vec<NoIdSpend> = self
-            .0
-            .into_values()
-            .map(|(mut spend, cost, sessions)| {
-                spend.cost = cost.map(json::money).unwrap_or_default();
-                spend.sessions = u64::try_from(sessions.len()).unwrap_or(u64::MAX);
-                spend
-            })
-            .collect();
+    /// The groups, most messages first, with each cost written by `out`.
+    fn finish(
+        self,
+        out: &dyn Fn(Money) -> Result<String, ApiError>,
+    ) -> Result<Vec<NoIdSpend>, ApiError> {
+        let mut groups = Vec::with_capacity(self.0.len());
+        for (mut spend, cost, sessions) in self.0.into_values() {
+            spend.cost = cost.map(out).transpose()?.unwrap_or_default();
+            spend.sessions = u64::try_from(sessions.len()).unwrap_or(u64::MAX);
+            groups.push(spend);
+        }
         groups.sort_by(|a, b| {
             b.messages
                 .cmp(&a.messages)
                 .then_with(|| a.agent.cmp(&b.agent))
         });
-        groups
+        Ok(groups)
     }
 }
 
