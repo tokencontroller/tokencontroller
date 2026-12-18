@@ -149,3 +149,17 @@ test("a provisioned fee goes to the messages of the models named on the bill", a
   await expect(api.getByText("claude-sonnet-4-5")).toBeVisible();
   await expect(api.getByRole("button", { name: "Change" })).toBeVisible();
 });
+
+// Docs: Bills, Reconciliation. While the rate to the reporting currency is
+// missing, a check is shown in US dollars and says so.
+test("a check without a rate to the reporting currency says it is in US dollars", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.evaluate(async () => {
+    await fetch("/api/v1/organization", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ reporting_currency: "SEK" }) });
+  });
+  await page.reload();
+  const api = page.getByRole("group", { name: /^Anthropic API/ });
+  await expect(api.getByText("$270.00")).toBeVisible();
+  await expect(api.getByText(/Shown in USD: no USD to SEK rate for/)).toBeVisible();
+});

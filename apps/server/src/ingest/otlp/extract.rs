@@ -14,7 +14,9 @@ use time::OffsetDateTime;
 
 use super::fields::Fields;
 use super::harness::{self, Endpoint};
-use super::privacy::{body_carries_prompt_text, carries_prompt_text, without_prompt_text};
+use super::privacy::{
+    body_carries_prompt_text, carries_conversation_text, carries_prompt_text, without_prompt_text,
+};
 use tokencontroller_core::TokenKind;
 
 use crate::ingest::model::{
@@ -84,6 +86,15 @@ const WEB_SEARCH_TOOL: &str = "WebSearch";
 const WEB_SEARCH_SOURCE: &str = "web_search_tool";
 const WEB_SEARCH_PREFIX: &str = "web_search:";
 
+/// What a record lost to the content text rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Removed {
+    /// A prompt or a response, among anything else.
+    Conversation,
+    /// Only tool input or output, or system instructions.
+    ToolOrSystemText,
+}
+
 /// What an export request holds once content text was removed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
@@ -95,6 +106,10 @@ pub struct Extracted {
     /// Records that carried content text, which was removed before
     /// anything was read from them (ADR 0028).
     pub content_removed: u32,
+    /// Those of them whose text was a prompt or a response, which the
+    /// agent's prompt logging setting controls; the rest carried only tool
+    /// or system text.
+    pub conversation_removed: u32,
     /// Records of no agent harness, of another endpoint than their agent's
     /// model calls, streaming events, and model calls without a session or
     /// with token counts that cannot be read.
@@ -302,8 +317,11 @@ impl Extracted {
 
     fn add(&mut self, record: &Record<'_>) {
         let (outcome, removed) = record.outcome();
-        if removed {
+        if removed.is_some() {
             self.content_removed = self.content_removed.saturating_add(1);
+        }
+        if removed == Some(Removed::Conversation) {
+            self.conversation_removed = self.conversation_removed.saturating_add(1);
         }
         match outcome {
             Outcome::Message(message) => self.messages.push(*message),
@@ -392,14 +410,23 @@ impl<'a> Record<'a> {
 
     /// What the record is once its content text is removed, and whether
     /// it carried any.
-    fn outcome(&self) -> (Outcome, bool) {
-        let attribute_lists = [self.attributes]
-            .into_iter()
-            .chain(self.inner_attributes.iter().copied());
-        if carries_prompt_text(attribute_lists, self.body, &self.names) {
-            return (self.without_content_text(), true);
+    /// The record read, with what it lost: `None` when it carried no
+    /// content text, else whether that text was a prompt or a response.
+    fn outcome(&self) -> (Outcome, Option<Removed>) {
+        let attribute_lists = || {
+            [self.attributes]
+                .into_iter()
+                .chain(self.inner_attributes.iter().copied())
+        };
+        if carries_prompt_text(attribute_lists(), self.body, &self.names) {
+            let removed = if carries_conversation_text(attribute_lists(), self.body, &self.names) {
+                Removed::Conversation
+            } else {
+                Removed::ToolOrSystemText
+            };
+            return (self.without_content_text(), Some(removed));
         }
-        (self.read(), false)
+        (self.read(), None)
     }
 
     /// The record read from what carries no content text: the attributes

@@ -5,7 +5,8 @@
 //! shows what the telemetry receiver makes of a saved export request
 //! (`otlp-decode SIGNAL FILE`), for the agent harness checks, or reads an
 //! organization's stored telemetry again with this version
-//! (`reread ORGANIZATION_ID`).
+//! (`reread ORGANIZATION_ID`), or runs one background job now
+//! (`run-job NAME`).
 
 use std::io::{Read as _, Write as _};
 use std::process::ExitCode;
@@ -34,8 +35,14 @@ async fn main() -> ExitCode {
                 "usage: tokencontroller reread ORGANIZATION_ID"
             )),
         },
+        Some("run-job") => match args.next() {
+            Some(name) => run_job(&name).await,
+            None => Err(anyhow::anyhow!(
+                "usage: tokencontroller run-job NAME, such as exchange-rates"
+            )),
+        },
         Some(other) => Err(anyhow::anyhow!(
-            "unknown command {other:?}: use `serve` (the default), `seed`, `openapi`, `sign-in-link EMAIL`, `otlp-decode SIGNAL FILE` or `reread ORGANIZATION_ID`"
+            "unknown command {other:?}: use `serve` (the default), `seed`, `openapi`, `sign-in-link EMAIL`, `otlp-decode SIGNAL FILE`, `reread ORGANIZATION_ID` or `run-job NAME`"
         )),
     };
     match result {
@@ -56,6 +63,12 @@ async fn reread(organization: &str) -> anyhow::Result<()> {
         done.messages,
         done.activities
     )?;
+    Ok(())
+}
+
+async fn run_job(name: &str) -> anyhow::Result<()> {
+    let note = tokencontroller_server::run_job(name).await?;
+    writeln!(std::io::stdout().lock(), "{note}")?;
     Ok(())
 }
 

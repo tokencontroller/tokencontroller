@@ -63,7 +63,13 @@ services:
     volumes: ["./ca-bundle.pem:/etc/tokencontroller/ca-bundle.pem:ro"]
 ```
 
-The service reads the file at start. An empty or unreadable file stops every outside call with `No CA certificates were loaded from the system`. For a database whose certificate your company signed, add `?sslmode=verify-full&sslrootcert=/etc/tokencontroller/ca-bundle.pem` to `DATABASE_URL`.
+The service reads the file at start, and a job whose last run failed, such as the exchange rates, runs again at once after the restart; a failed job is also tried again every 10 minutes. To run one yourself and see its result:
+
+```sh
+docker compose exec tokencontroller tokencontroller run-job exchange-rates
+```
+
+It prints `exchange-rates ran and succeeded`, or the error, and `/api/v1/status` shows the job as up. Until the rates arrive, a bill check in an organization that reports in another currency than US dollars is shown in US dollars and says so. An empty or unreadable file stops every outside call with `No CA certificates were loaded from the system`. For a database whose certificate your company signed, add `?sslmode=verify-full&sslrootcert=/etc/tokencontroller/ca-bundle.pem` to `DATABASE_URL`.
 
 ## Commands {#commands}
 

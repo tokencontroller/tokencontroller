@@ -207,6 +207,27 @@ pub async fn sign_in_link(email: &str) -> anyhow::Result<String> {
     Ok(link)
 }
 
+/// Runs one background job now and waits for it, such as `exchange-rates`
+/// after a company certificate authority was set. Needs the same settings
+/// as the service.
+///
+/// # Errors
+///
+/// Fails if the configuration is incomplete, Postgres cannot be reached,
+/// the name is not a job of this instance, or the job fails.
+pub async fn run_job(name: &str) -> anyhow::Result<String> {
+    let config = Config::from_env()?;
+    let db = connect_and_migrate(&config.database_url).await?;
+    let state = AppState::new(
+        db.clone(),
+        config,
+        Arc::new(tokencontroller_core::NoExtension),
+    );
+    let result = jobs::run_now(&state, name).await;
+    db.close().await;
+    result
+}
+
 /// Reads an organization's stored telemetry again with this version of
 /// the reader, after a release that reads more of it. Needs the same
 /// settings as the service.

@@ -83,6 +83,26 @@ pub const PROMPT_TEXT_EVENTS: &[&str] = &[
     "gen_ai.content.completion",
 ];
 
+/// The names among [`PROMPT_TEXT_ATTRIBUTES`] that hold what a person
+/// typed or a model answered: what an agent's prompt logging setting
+/// switches off. Tool input and output and system instructions are content
+/// text too, and are removed the same way, but no such setting stops them,
+/// so their removal alone asks nothing of the sender.
+const CONVERSATION_ATTRIBUTES: &[&str] = &[
+    "gen_ai.input.messages",
+    "gen_ai.output.messages",
+    "gen_ai.prompt",
+    "gen_ai.completion",
+    "prompt",
+    "prompt_text",
+    "user_prompt",
+    "response",
+    "response.model_output",
+    "request_text",
+    "response_text",
+    "github.copilot.message",
+];
+
 /// What agent harnesses send in place of text they were told to keep back.
 const REDACTION_MARKERS: &[&str] = &["<REDACTED>", "[REDACTED]"];
 
@@ -99,6 +119,51 @@ pub(super) fn carries_prompt_text<'a>(
 ) -> bool {
     attribute_lists.into_iter().any(attributes_carry_text)
         || body_carries_prompt_text(body, event_names)
+}
+
+/// Whether a log record or span carries what a person typed or a model
+/// answered, as opposed to only tool or system text: what turning prompt
+/// logging off in the agent would stop.
+pub(super) fn carries_conversation_text<'a>(
+    attribute_lists: impl IntoIterator<Item = &'a [KeyValue]>,
+    body: Option<&AnyValue>,
+    event_names: &[&str],
+) -> bool {
+    attribute_lists
+        .into_iter()
+        .any(|attributes| attributes.iter().any(attribute_carries_conversation))
+        || body_carries_prompt_text(body, event_names)
+}
+
+fn attribute_carries_conversation(attribute: &KeyValue) -> bool {
+    let Some(value) = attribute
+        .value
+        .as_ref()
+        .and_then(|value| value.value.as_ref())
+    else {
+        return false;
+    };
+    let named = CONVERSATION_ATTRIBUTES.contains(&attribute.key.as_str())
+        || attribute.key.starts_with("gen_ai.completion.")
+        || attribute
+            .key
+            .strip_prefix("gen_ai.prompt.")
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|first| first.is_ascii_digit());
+    (named && holds_text(value))
+        || match value {
+            Value::KvlistValue(list) => list.values.iter().any(attribute_carries_conversation),
+            Value::ArrayValue(array) => array.values.iter().any(|item| {
+                matches!(&item.value, Some(Value::KvlistValue(list))
+                    if list.values.iter().any(attribute_carries_conversation))
+            }),
+            Value::StringValue(_)
+            | Value::BoolValue(_)
+            | Value::IntValue(_)
+            | Value::DoubleValue(_)
+            | Value::BytesValue(_)
+            | Value::StringValueStrindex(_) => false,
+        }
 }
 
 /// Whether a log body carries prompt text, as [`carries_prompt_text`] reads it.
