@@ -513,8 +513,11 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
   } else if (provisioned && b.fee !== null) {
     fee = b.fee;
     extra = b.extra_usage ?? b.amount - fee;
-    const beyond = messages - extra;
-    covered = Math.max(beyond, 0);
+    // Messages of the provisioned models the bill names ran on the capacity: covered, never on demand (core `Reconciliation::provisioned`).
+    const models = new Set((original.fee_models ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean));
+    const onModels = costOf(own.filter((l) => models.has(l.message.model.toLowerCase())));
+    const beyond = messages - onModels - extra;
+    covered = onModels + Math.max(beyond, 0);
     unexplained = b.amount - fee - extra + Math.max(-beyond, 0);
   }
   // What reports spread a fee over when it follows usage (core `fee_base`):
