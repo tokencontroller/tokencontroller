@@ -16,6 +16,8 @@ test("an organization token comes with Claude Code's settings", async ({ page })
   await expect(settings).toContainText('"CLAUDE_CODE_ENABLE_TELEMETRY": "1"');
   await expect(settings).toContainText('"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer tc_org_');
   await expect(settings).toContainText("/api/v1/ingest/otlp");
+  // On a cloud, Claude Code skips claude.ai's settings: the dialog says where they go instead.
+  await expect(settings).toContainText("On Bedrock, Agent Platform or Foundry, Claude Code skips claude.ai's settings");
   const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Claude Team telemetry" });
   await expect(row.getByText("Everyone").filter({ visible: true })).toBeVisible();
 });

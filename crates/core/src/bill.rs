@@ -181,14 +181,17 @@ impl Reconciliation {
     }
 
     /// Metered with a fixed fee of its own, such as a cloud's provisioned
-    /// throughput: the bill is the fee plus on-demand usage. The messages
-    /// beyond the on-demand usage ran on the provisioned capacity and are
-    /// what the fee covered. When the messages come to less than the
-    /// on-demand usage, the rest is what no message explains, as on any
-    /// metered bill, and nothing was covered: usage with no message behind
-    /// it, such as a batch job or another app on the same account, is never
-    /// "a message is wrong". Which messages ran on the capacity is not
-    /// known, so the two are netted.
+    /// throughput: the bill is the fee plus on-demand usage. `messages` is
+    /// the cost of all the bill's messages and the part of it of the
+    /// provisioned models the bill names (ADR 0043): those ran on the
+    /// capacity, so the fee covered them and they never count against the
+    /// on-demand usage. Of the other messages, those beyond the on-demand
+    /// usage ran on the capacity too and are covered. When the other
+    /// messages come to less than the on-demand usage, the rest is what no
+    /// message explains, as on any metered bill: usage with no message
+    /// behind it, such as a batch job or another app on the same account,
+    /// is never "a message is wrong". With no model named, which messages
+    /// ran on the capacity is not known, so the two are netted.
     ///
     /// # Errors
     ///
@@ -196,22 +199,24 @@ impl Reconciliation {
     pub fn provisioned(
         contract: TagValue,
         bill: Money,
-        messages: Money,
+        messages: (Money, Money),
         parts: (Money, Option<Money>),
         beside: (Money, Money),
     ) -> Result<Self, MoneyError> {
+        let (messages, provisioned) = messages;
         let (fee, extra) = parts;
         let extra = match extra {
             Some(extra) => extra,
             None => bill.checked_sub(fee)?,
         };
         let off = bill.checked_sub(fee)?.checked_sub(extra)?;
-        let beyond = messages.checked_sub(extra)?;
-        let (covered, short) = if beyond.nanos().is_negative() {
+        let beyond = messages.checked_sub(provisioned)?.checked_sub(extra)?;
+        let (beyond, short) = if beyond.nanos().is_negative() {
             (Money::zero(bill.currency()), beyond.checked_neg()?)
         } else {
             (beyond, Money::zero(bill.currency()))
         };
+        let covered = provisioned.checked_add(beyond)?;
         Ok(Self {
             contract,
             kind: ContractKind::Metered,
@@ -367,7 +372,7 @@ mod tests {
         let ran = Reconciliation::provisioned(
             key(),
             usd("110"),
-            usd("25"),
+            (usd("25"), usd("0")),
             (fee, Some(usd("10"))),
             beside,
         )
@@ -381,14 +386,26 @@ mod tests {
         assert_eq!(ran.contract_from_fallback, usd("2"));
         assert!(!ran.a_message_is_wrong());
         // Exactly the on-demand usage: nothing covered, nothing left.
-        let even =
-            Reconciliation::provisioned(key(), usd("110"), usd("10"), (fee, None), beside).unwrap();
+        let even = Reconciliation::provisioned(
+            key(),
+            usd("110"),
+            (usd("10"), usd("0")),
+            (fee, None),
+            beside,
+        )
+        .unwrap();
         assert_eq!(even.extra_usage, Some(usd("10")));
         assert_eq!(even.covered, Some(usd("0")));
         assert_eq!(even.unexplained, usd("0"));
         // No message at all: the on-demand usage is unexplained, not wrong.
-        let none =
-            Reconciliation::provisioned(key(), usd("110"), usd("0"), (fee, None), beside).unwrap();
+        let none = Reconciliation::provisioned(
+            key(),
+            usd("110"),
+            (usd("0"), usd("0")),
+            (fee, None),
+            beside,
+        )
+        .unwrap();
         assert_eq!(none.covered, Some(usd("0")));
         assert_eq!(none.unexplained, usd("10"));
         assert!(!none.a_message_is_wrong());
@@ -396,7 +413,7 @@ mod tests {
         let off = Reconciliation::provisioned(
             key(),
             usd("112"),
-            usd("4"),
+            (usd("4"), usd("0")),
             (fee, Some(usd("10"))),
             beside,
         )
@@ -405,7 +422,7 @@ mod tests {
         let over = Reconciliation::provisioned(
             key(),
             usd("105"),
-            usd("40"),
+            (usd("40"), usd("0")),
             (fee, Some(usd("10"))),
             beside,
         )
@@ -413,6 +430,37 @@ mod tests {
         assert_eq!(over.unexplained, usd("-5"));
         assert_eq!(over.covered, Some(usd("30")));
         assert!(over.a_message_is_wrong());
+    }
+
+    #[test]
+    fn messages_of_the_named_provisioned_models_are_covered_by_the_fee() {
+        let beside = (usd("0"), usd("0"));
+        let fee = usd("872");
+        // 3.71 of messages, 0.33 of them of the provisioned model: only
+        // 3.38 counts against 115 of on-demand usage.
+        let check = Reconciliation::provisioned(
+            key(),
+            usd("987"),
+            (usd("3.71"), usd("0.33")),
+            (fee, Some(usd("115"))),
+            beside,
+        )
+        .unwrap();
+        assert_eq!(check.messages, usd("3.71"));
+        assert_eq!(check.covered, Some(usd("0.33")));
+        assert_eq!(check.unexplained, usd("111.62"));
+        assert!(!check.a_message_is_wrong());
+        // Other messages beyond the on-demand usage ran on the capacity too.
+        let beyond = Reconciliation::provisioned(
+            key(),
+            usd("110"),
+            (usd("30"), usd("5")),
+            (usd("100"), Some(usd("10"))),
+            beside,
+        )
+        .unwrap();
+        assert_eq!(beyond.covered, Some(usd("20")));
+        assert_eq!(beyond.unexplained, usd("0"));
     }
 
     #[test]

@@ -123,7 +123,10 @@ fn fee_of(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Money> {
 /// The models a metered bill's own fee bought capacity for, as messages
 /// name them, compared without case. `None` for a flat contract's fee,
 /// which follows all of its contract's messages.
-fn provisioned_models(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Vec<String>> {
+pub(crate) fn provisioned_models(
+    bill: &Bill,
+    terms: Option<&ContractTerms>,
+) -> Option<Vec<String>> {
     let kind = terms
         .map(|terms| terms.kind)
         .or(bill.contract_kind)
