@@ -1562,6 +1562,16 @@ async fn a_token_for_one_person_puts_everything_on_them_whatever_the_agent_claim
     .await
     .unwrap();
     assert_eq!(people["claimed"], json!([]));
+    // People shows the id that named someone else beside the token's
+    // person, so a shared token or copied settings file stands out.
+    let mismatches = people["token_mismatches"].as_array().unwrap();
+    assert_eq!(mismatches.len(), 1, "{people}");
+    let mismatch = &mismatches[0];
+    assert_eq!(mismatch["person"], "bruno@acme.example");
+    assert_eq!(mismatch["attribute"], "user.email");
+    assert_eq!(mismatch["id"], "ana.silva@acme.example");
+    assert_eq!(mismatch["names"], "ana.silva@acme.example");
+    assert_eq!(mismatch["messages"], 1);
 }
 
 /// Posts a token entries body with the `Content-Type` given, or none.

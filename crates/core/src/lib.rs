@@ -97,7 +97,7 @@ pub use contract::{ContractAssignment, ContractBy, ContractKind, ContractTerms, 
 pub use estimate::{Accept, BASIS_POINTS, Band, Distribution, DistributionError, Estimate};
 pub use event::{DateRange, Event, EventId, EventIdError, RangeError, Record};
 pub use extension::{Extension, NoExtension};
-pub use fees::{FeeShare, FeeSplitBy, THIN_BASE_PERCENT, thin_base};
+pub use fees::{FeePays, FeeShare, FeeSplitBy, THIN_BASE_PERCENT, thin_base};
 pub use message::{
     BUILT_ID_PREFIX, COMPLETION_WINDOW_SIGNAL, IdError, LITELLM_ROUTES, Message, MessageId,
     ModelRef, REGION_SIGNAL, SERVICE_TIER_SIGNAL, SessionFacts, SessionId, Signals, litellm_route,

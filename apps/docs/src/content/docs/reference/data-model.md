@@ -39,6 +39,8 @@ Added by anyone or any source, never changed. A wrong one is reversed.
 
 A signal is a name and a value that came with a message and may help to assign it: the branch, the repository, the pull request title, how the agent was signed in, the agent's own cost figure, any attribute an OpenTelemetry exporter sent. The list is open; a sender can add any name. [Rules](/attribute/rules) read signals to put tags on.
 
+Telemetry adds one signal of its own, `person_by`: how the message found its person, `token` for an organization token for one person or the name of the attribute whose id named the member (see [How a message found its person](/reference/api/messages#person-by)).
+
 A signal named like a tag, such as `project`, is the sender's own assignment. It runs before the organization's rules, wins over them, and counts under that tag value at once, even a new one. A new value is listed until someone with assign records it.
 
 ### Token kinds {#token-kinds}

@@ -278,7 +278,7 @@ function ClaudeCodeSettings({ token }: { token: string }) {
       <pre className="overflow-x-auto rounded bg-hover p-3 font-mono text-caption">{settings}</pre>
       {/* Claude Code skips claude.ai's managed settings when it runs on a cloud (docs: Telemetry push, sending the person's email). */}
       <p className="mt-2 text-small text-muted">
-        On Bedrock, Agent Platform or Foundry, Claude Code skips claude.ai&apos;s settings: put this in a managed settings file on each machine instead, with the person&apos;s <code className="font-mono">enduser.id</code> in <code className="font-mono">OTEL_RESOURCE_ATTRIBUTES</code>.{" "}
+        On Bedrock, Agent Platform or Foundry, Claude Code skips claude.ai&apos;s settings: put this in a managed settings file on each machine instead, with the person&apos;s <code className="font-mono">enduser.id</code> in <code className="font-mono">OTEL_RESOURCE_ATTRIBUTES</code>, and on a regional Agent Platform endpoint or an Azure Data Zone also <code className="font-mono">cloud.region</code>, such as <code className="font-mono">enduser.id=…,cloud.region=eu</code>, or messages get the global price.{" "}
         <a className="text-accent hover:underline" href="https://docs.tokencontroller.com/collect/telemetry/#send-email" target="_blank" rel="noreferrer">How</a>
       </p>
     </div>

@@ -60,7 +60,9 @@ pub struct BillCsvBill {
     pub currency: String,
     #[schema(example = "0.9214")]
     pub exchange_rate: Option<String>,
-    /// How many lines a cloud's export was summed from.
+    /// How many usage lines a cloud's export was summed from, rows of the
+    /// same day, account and item added together. Credits and discounts
+    /// come off beside them and are not lines.
     pub lines: usize,
     /// The contract the bill goes to: the one the file names, else the
     /// provider's only contract of its kind.

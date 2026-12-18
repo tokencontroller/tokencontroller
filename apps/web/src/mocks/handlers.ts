@@ -372,18 +372,24 @@ function besideCost(me: Member, db: Db, all: { on: string; tags: Tags; nanos: nu
  * bill's extra usage. Zero for every other line.
  */
 function paidByFees(db: Db, w: { from: string; to: string }) {
+  // Mirrors core `FeePays`: a provisioned model's message the bill names is paid whole; the others carry their part of what the bill charged as usage.
+  const all = lines(db);
   const bills = db.bills.flatMap((b) => {
     if (b.from < w.from || b.from > w.to) return [];
     const check = reconciliationOf(db, b);
-    if (!check || check.contract_kind !== "flat" || check.fee === null) return [];
+    if (!check || check.fee === null || check.covered === null) return [];
+    const models = new Set(check.contract_kind === "flat" ? [] : (b.fee_models ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean));
+    const own = all.filter((l) => l.contract?.key === b.contract && l.day >= b.from && l.day <= b.to);
     const messages = parseDec(check.messages);
-    const extra = check.extra_usage === null ? 0 : parseDec(check.extra_usage);
-    return [{ contract: b.contract, from: b.from, to: b.to, keep: messages ? extra / messages : 0 }];
+    const others = messages - costOf(own.filter((l) => models.has(l.message.model.toLowerCase())));
+    const charged = messages - parseDec(check.covered);
+    return [{ contract: b.contract, from: b.from, to: b.to, models, keep: others ? charged / others : 0 }];
   });
   return (l: ReturnType<typeof lines>[number]) => {
     const bill = bills.find((b) => l.contract?.key === b.contract && l.day >= b.from && l.day <= b.to);
-    if (!bill || db.contracts.find((c) => c.key === bill.contract)?.kind !== "flat") return 0;
+    if (!bill) return 0;
     const cost = costOf([l]);
+    if (bill.models.has(l.message.model.toLowerCase())) return cost;
     return Math.round(cost - cost * bill.keep);
   };
 }
@@ -919,7 +925,7 @@ export const handlers = [
       .filter(({ view }) => !unassigned || view.assigned_by === "default")
       .sort((a, b) => b.s.started_at.localeCompare(a.s.started_at))
       .map(({ view }) => view);
-    return HttpResponse.json({ as_of: now(), sessions });
+    return HttpResponse.json({ as_of: now(), currency: "USD", sessions });
   })),
   http.get(`${API}/messages`, member(({ db, me, url }) => {
     const one = url.searchParams.get("session_id");
@@ -957,7 +963,7 @@ export const handlers = [
         });
       })
       .filter((m) => m.parts.some((p) => canSee(db, me, p.tags)));
-    return HttpResponse.json({ as_of: now(), messages });
+    return HttpResponse.json({ as_of: now(), currency: "USD", messages });
   })),
   http.post(`${API}/splits`, member(async ({ db, me, request }) => {
     const body = (await request.json()) as { session_id: string; parts: { fraction?: string | null; tags?: Tags }[] };

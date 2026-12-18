@@ -168,6 +168,10 @@ pub struct MessageList {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub as_of: OffsetDateTime,
+    /// The currency of every `cost`: the price table's, US dollars. Reports
+    /// show the same figures in the reporting currency.
+    #[schema(example = "USD")]
+    pub currency: String,
     pub messages: Vec<MessageView>,
 }
 
@@ -177,6 +181,10 @@ pub struct SessionList {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub as_of: OffsetDateTime,
+    /// The currency of every `cost`: the price table's, US dollars. Reports
+    /// show the same figures in the reporting currency.
+    #[schema(example = "USD")]
+    pub currency: String,
     pub sessions: Vec<SessionView>,
 }
 
@@ -556,6 +564,7 @@ async fn list_messages(
     let person = member.person()?;
     Ok(Json(MessageList {
         as_of: fold.as_of(),
+        currency: fold.currency().code(),
         messages: message_views(&fold, &person, &filter, window, &query),
     }))
 }
@@ -581,6 +590,7 @@ async fn list_sessions(
     let person = member.person()?;
     Ok(Json(SessionList {
         as_of: fold.as_of(),
+        currency: fold.currency().code(),
         sessions: session_views(&fold, &person, &filter, window, &query),
     }))
 }

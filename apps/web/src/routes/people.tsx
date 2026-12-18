@@ -251,6 +251,7 @@ function TelemetryIds() {
     <>
       <NoPerson data={telemetry.data} />
       <Claims data={telemetry.data} />
+      <TokenMismatches data={telemetry.data} />
     </>
   );
 }
@@ -337,6 +338,33 @@ function ThisIs({ unmatched }: { unmatched: UnmatchedId }) {
       <Button size="sm" variant="primary" disabled={!chosen || save.isPending} onClick={() => save.mutate()}>{chosen ? `This is ${displayName(chosen)}` : "This is…"}</Button>
       {save.error ? <FormError error={save.error} /> : null}
     </span>
+  );
+}
+
+// Docs: People, a token for one person whose agent named someone else. The
+// token decides; the id points at a shared token or a copied settings file.
+function TokenMismatches({ data }: { data: TelemetryPeople }) {
+  const personName = usePersonName();
+  if (!data.token_mismatches.length) return null;
+  return (
+    <Section
+      title="Tokens for one person that named someone else"
+      flush
+      hint="These messages came with an organization token made for one person, so they stay on that person, but the agent sent another member's id. Check whether the token or the settings file was copied to someone else's machine."
+    >
+      <DataTable
+        caption="Tokens for one person that named someone else"
+        stack
+        rows={data.token_mismatches}
+        rowKey={(m) => `${m.person}:${m.attribute}=${m.id}`}
+        columns={[
+          { key: "person", header: "Token's person", cell: (m) => <span className="font-medium">{personName(m.person)}</span> },
+          { key: "id", header: "Id the agent sent", cell: (m) => <span className="inline-flex flex-col items-end sm:items-start"><span>{m.id}</span><span className="text-caption text-muted">{`${m.attribute}, names ${personName(m.names)}`}</span></span> },
+          { key: "messages", header: "Messages", align: "right", wide: true, cell: (m) => m.messages },
+          { key: "hosts", header: "Machines", cell: (m) => <span className="inline-flex items-center gap-2"><Badge tone="exception">check</Badge><span className="text-ink-soft">{m.hosts.length ? `${String(m.hosts.length)}: ${m.hosts.join(", ")}` : "not named"}</span></span> },
+        ]}
+      />
+    </Section>
   );
 }
 
