@@ -208,6 +208,17 @@ pub struct ReconciliationView {
     pub count_errors: usize,
     /// Models in the range with no price row, as `provider/model`.
     pub not_priced_models: Vec<String>,
+    /// Flat, when the fee follows usage: the cost reports spread the fee
+    /// over, the plan's own messages or, for a plan set to follow all
+    /// usage, every message in the range. `null` for fixed shares and a
+    /// metered contract.
+    #[schema(example = "400.00")]
+    pub fee_base: Option<String>,
+    /// Whether the fee rests on a thin base: `fee_base` is above zero but
+    /// under 5 % of the fee, so a few small runs decide where the whole fee
+    /// goes (ADR 0040). The screen then points to all usage or fixed
+    /// shares.
+    pub thin_base: bool,
 }
 
 /// A bill as the API shows it.
@@ -633,6 +644,11 @@ async fn reconcile(
     let reconciliation = fold
         .reconcile(&in_core)
         .map_err(|error| ApiError::Internal(error.into()))?;
+    let fee_base = fee_base(fold, &reconciliation, bill.range)?;
+    let thin_base = match (reconciliation.fee, fee_base) {
+        (Some(fee), Some(base)) => tokencontroller_core::thin_base(fee, base),
+        _ => false,
+    };
     Ok(Some(ReconciliationView {
         currency: shown.to().code(),
         invoiced: format_amount(bill.amount),
@@ -657,7 +673,37 @@ async fn reconcile(
                 None => model.model.clone(),
             })
             .collect(),
+        fee_base: fee_base.map(out).transpose()?,
+        thin_base,
     }))
+}
+
+/// The cost a flat contract's fee is spread over in reports when it
+/// follows usage: its own messages, or all messages in the range for a
+/// plan set to follow all usage. `None` for fixed shares and a metered
+/// contract.
+fn fee_base(
+    fold: &tokencontroller_core::State,
+    reconciliation: &tokencontroller_core::Reconciliation,
+    range: DateRange,
+) -> Result<Option<Money>, ApiError> {
+    if reconciliation.kind != ContractKind::Flat {
+        return Ok(None);
+    }
+    let terms = fold.contracts().get(&reconciliation.contract);
+    if terms.is_some_and(|terms| terms.fee_shares.is_some()) {
+        return Ok(None);
+    }
+    if terms.is_some_and(|terms| terms.fee_follows_all_usage) {
+        let all = fold
+            .cost(
+                &tokencontroller_core::Filter(tokencontroller_core::Tags::new()),
+                range,
+            )
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        return Ok(Some(all.amount));
+    }
+    Ok(Some(reconciliation.messages))
 }
 
 /// The id of the reversal that reversed `id`, if any was recorded by

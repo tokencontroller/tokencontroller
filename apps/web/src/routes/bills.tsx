@@ -63,14 +63,14 @@ export function BillsPage(): ReactNode {
       ) : rows.length || waiting.length ? (
         <>
           {waiting.map((b) => <Waiting key={b.id} bill={b} title={titleOf(b.contract)} />)}
-          {rows.map((r) => <Check key={r.bill_id} row={r} title={titleOf(r.contract)} />)}
+          {rows.map((r) => <Check key={r.bill_id} row={r} title={titleOf(r.contract)} allUsage={contracts.data?.find((c) => c.key === r.contract)?.fee_follows_all_usage ?? false} />)}
         </>
       ) : (
         <Section title="Checks">
           <Empty title="No bills yet." action={<Button size="sm" onClick={() => setAdding(true)}>Add a bill</Button>} />
         </Section>
       )}
-      <Contracts contracts={contracts.data} bills={bills.data ?? []} error={contracts.error} />
+      <Contracts contracts={contracts.data} bills={bills.data ?? []} checks={rows} error={contracts.error} />
       <Connections />
     </>
   );
@@ -88,16 +88,37 @@ function feeOf(c: Contract, bills: Bill[]): ReactNode {
 }
 
 /** How a seat plan's fee is divided over clients: by its own messages, by all usage, or by fixed shares. */
-function feeSplitText(c: Contract): ReactNode {
+function feeSplitText(c: Contract, latest: Reconciliation | undefined): ReactNode {
   if (c.kind !== "flat") return null;
   const shares = c.fee_shares;
-  if (c.fee_follows_all_usage && !shares) return <span className="text-muted">by all usage</span>;
-  if (!shares) return <span className="text-muted">by its own messages</span>;
-  return Object.entries(shares.percents).map(([key, percent]) => `${key} ${String(percent)} %`).join(", ");
+  const thin = latest?.thin_base ? <> <Badge tone="exception">thin base</Badge></> : null;
+  if (c.fee_follows_all_usage && !shares) return <span className="text-muted">by all usage{thin}</span>;
+  if (!shares) return <span className="text-muted">by its own messages{thin}</span>;
+  const parts = Object.entries(shares.percents).map(([key, percent]) => `${key} ${String(percent)} %`);
+  if (shares.unassigned) parts.push(`no ${shares.by} ${String(shares.unassigned)} %`);
+  return parts.join(", ");
+}
+
+/** The latest check of a contract, the one its fee split was last measured on. */
+function latestCheck(checks: Reconciliation[], key: string): Reconciliation | undefined {
+  return checks.filter((r) => r.contract === key).toSorted((a, b) => b.to.localeCompare(a.to))[0];
+}
+
+/**
+ * The warning beside a fee that rests on a thin base: the usage it is spread
+ * over cost under 5 % of the fee (ADR 0040), so a few small runs decide
+ * where the whole fee goes.
+ */
+export function ThinBase({ fee, base, currency, all, here = false }: { fee: string | null | undefined; base: string | null | undefined; currency: string; all: boolean; here?: boolean }) {
+  return (
+    <Note tone="exception">
+      The fee of <Amount value={fee ?? null} currency={currency} /> goes to clients by only <Amount value={base ?? null} currency={currency} /> of {all ? "usage" : "this plan's own messages"}, under 5 % of the fee. A few small runs decide where all of it goes. If most seats are used for chat, choose {all ? "" : "All usage or "}Fixed shares{here ? " above" : " under Contracts, Change"}.
+    </Note>
+  );
 }
 
 /** Every contract of the organization: from its bills, its values of `contract` and its rules. */
-function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefined; bills: Bill[]; error: Error | null }) {
+function Contracts({ contracts, bills, checks, error }: { contracts: Contract[] | undefined; bills: Bill[]; checks: Reconciliation[]; error: Error | null }) {
   const [editing, setEditing] = useState<Contract | null>(null);
   return (
     <Section title="Contracts" flush hint="Each bill and each message is under one contract. A new contract comes with a bill, a value of contract under Tags, or a rule.">
@@ -116,12 +137,12 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
             { key: "provider", header: "Provider", cell: (c) => c.provider },
             { key: "kind", header: "Kind", cell: (c) => <KindBadge kind={c.kind} fee={false} /> },
             { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
-            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c) },
+            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c, latestCheck(checks, c.key)) },
             { key: "edit", header: "", align: "right", cell: (c) => (c.kind === "flat" ? <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>Change</Button> : null) },
           ]}
         />
       )}
-      {editing ? <FeeSplitDialog key={editing.key} contract={editing} onClose={() => setEditing(null)} /> : null}
+      {editing ? <FeeSplitDialog key={editing.key} contract={editing} latest={latestCheck(checks, editing.key)} onClose={() => setEditing(null)} /> : null}
     </Section>
   );
 }
@@ -130,14 +151,17 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
 // client by its share of the cost of the plan's own messages that month,
 // unless the contract sets fixed shares that add up to 100, or follows all
 // usage (a chat-only plan's choice).
-function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose: () => void }) {
+function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; latest: Reconciliation | undefined; onClose: () => void }) {
   const tags = useTags();
-  const [mode, setMode] = useState<"use" | "all" | "fixed">(c.fee_shares ? "fixed" : c.fee_follows_all_usage ? "all" : "use");
+  const saved = c.fee_shares ? "fixed" : c.fee_follows_all_usage ? "all" : "use";
+  const [mode, setMode] = useState<"use" | "all" | "fixed">(saved);
   const [by, setBy] = useState(c.fee_shares?.by ?? "client");
   const [percents, setPercents] = useState<Record<string, string>>(Object.fromEntries(Object.entries(c.fee_shares?.percents ?? {}).map(([k, p]) => [k, String(p)])));
+  // The share kept on no value of `by`, such as internal work on no client.
+  const [unassigned, setUnassigned] = useState(c.fee_shares?.unassigned ? String(c.fee_shares.unassigned) : "");
   const values = tags.data?.find((n) => n.name === by)?.values ?? [];
   const chosen = Object.entries(percents).filter(([key, p]) => p.trim() !== "" && Number(p) !== 0 && values.some((v) => v.key === key));
-  const total = chosen.reduce((sum, [, p]) => sum + Number(p), 0);
+  const total = chosen.reduce((sum, [, p]) => sum + Number(p), Number(unassigned || "0"));
   const save = useMutation({
     mutationFn: () =>
       api.addTagValue("contract", {
@@ -147,7 +171,7 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
           provider: c.provider,
           kind: c.kind,
           ...(c.fee ? { fee: c.fee } : {}),
-          ...(mode === "fixed" ? { fee_shares: { by, percents: Object.fromEntries(chosen.map(([key, p]) => [key, Number(p)])) } } : {}),
+          ...(mode === "fixed" ? { fee_shares: { by, percents: Object.fromEntries(chosen.map(([key, p]) => [key, Number(p)])), unassigned: Number(unassigned || "0") } } : {}),
           ...(mode === "all" ? { fee_follows_all_usage: true } : {}),
         },
       }),
@@ -164,7 +188,7 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
         {mode === "fixed" ? (
           <>
             <Field label="Shares of">
-              <Select value={by} onChange={(e) => { setBy(e.target.value); setPercents({}); }}>
+              <Select value={by} onChange={(e) => { setBy(e.target.value); setPercents({}); setUnassigned(""); }}>
                 {(tags.data ?? []).filter((n) => n.name !== "contract").map((n) => <option key={n.name} value={n.name}>{n.name}</option>)}
               </Select>
             </Field>
@@ -176,6 +200,10 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
                     <Input aria-label={`Percent for ${v.key}`} inputMode="numeric" value={percents[v.key] ?? ""} placeholder="0" onChange={(e) => setPercents({ ...percents, [v.key]: e.target.value.replace(/[^0-9]/g, "") })} />
                   </label>
                 ))}
+                <label className="grid grid-cols-[1fr_6rem] items-center gap-3 border-t border-line pt-2 text-body">
+                  <span>No {by} (internal) <span className="block text-caption text-muted">Kept on no {by}, such as your own work</span></span>
+                  <Input aria-label={`Percent for no ${by}`} inputMode="numeric" value={unassigned} placeholder="0" onChange={(e) => setUnassigned(e.target.value.replace(/[^0-9]/g, ""))} />
+                </label>
                 <div className={`flex justify-between text-small ${total === 100 ? "text-muted" : "text-exception"}`}>
                   <span>Total</span>
                   <span className="num">{total} %</span>
@@ -185,7 +213,9 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
               <Empty title={`No values of ${by} yet.`} />
             )}
           </>
-        ) : mode === "all" ? (
+        ) : null}
+        {mode === saved && mode !== "fixed" && latest?.thin_base ? <ThinBase fee={latest.fee} base={latest.fee_base} currency={latest.currency} all={mode === "all"} here /> : null}
+        {mode === "fixed" ? null : mode === "all" ? (
           <p className="text-small text-muted">For a chat-only plan, whose seats send no messages the service sees. Each month, each client gets the part of the fee that matches its part of the cost of all messages, under any contract.</p>
         ) : (
           <p className="text-small text-muted">Each month, each client gets the part of the fee that matches its part of the cost of this plan's own messages. A month with none leaves the fee on no client, as unassigned overhead.</p>
@@ -218,7 +248,7 @@ function KindBadge({ kind, fee }: { kind: string; fee: boolean }) {
 }
 
 /** One bill's check under its contract: three to five figures, then what stands beside it. */
-function Check({ row: r, title }: { row: Reconciliation; title: string }) {
+function Check({ row: r, title, allUsage }: { row: Reconciliation; title: string; allUsage: boolean }) {
   const flat = r.contract_kind === "flat";
   // A metered bill with a fixed fee, such as a cloud's provisioned throughput.
   const provisioned = !flat && r.fee !== null && r.fee !== undefined;
@@ -257,6 +287,7 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
             </>
           )}
         </div>
+        {r.thin_base ? <div className="mt-4 [&>*]:mb-0"><ThinBase fee={r.fee} base={r.fee_base} currency={r.currency} all={allUsage} /></div> : null}
         {/* The two lines beside every check, 0.00 included, so a check cannot balance by leaving messages out. */}
         <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-small">
           {flat || provisioned ? (

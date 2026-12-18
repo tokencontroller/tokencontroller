@@ -1,6 +1,7 @@
 //! The `tokencontroller` program: runs the service (`serve`, the default),
 //! loads the example organization (`seed`), prints the OpenAPI document
-//! (`openapi`), prints a sign-in link for a member (`sign-in-link EMAIL`), or
+//! (`openapi`), prints a sign-in link for a member or a pending sign-up
+//! (`sign-in-link EMAIL`), or
 //! shows what the telemetry receiver makes of a saved export request
 //! (`otlp-decode SIGNAL FILE`), for the agent harness checks, or reads an
 //! organization's stored telemetry again with this version

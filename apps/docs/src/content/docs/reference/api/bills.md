@@ -81,7 +81,9 @@ Authorization: Bearer tc_svc_…
     "contract_from_fallback": "0.00",
     "a_message_is_wrong": false,
     "count_errors": 0,
-    "not_priced_models": []
+    "not_priced_models": [],
+    "fee_base": "400.00",
+    "thin_base": false
   }
 }
 ```
@@ -123,7 +125,8 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
     "bill": "270.00", "messages": "250.00", "unexplained": "20.00",
     "fee": null, "extra_usage": null, "covered": null,
     "same_provider_no_contract": "0.00", "contract_from_fallback": "0.00",
-    "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": []
+    "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": [],
+    "fee_base": null, "thin_base": false
   },
   {
     "bill_id": "bil_b20c…", "provider": "openai", "from": "2026-03-01", "to": "2026-03-31", "final": true,
@@ -131,7 +134,8 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
     "bill": "300.00", "messages": "300.00", "unexplained": "0.00",
     "fee": null, "extra_usage": null, "covered": null,
     "same_provider_no_contract": "0.00", "contract_from_fallback": "300.00",
-    "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": []
+    "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": [],
+    "fee_base": null, "thin_base": false
   },
   {
     "bill_id": "bil_9d2f…", "provider": "anthropic", "from": "2026-03-01", "to": "2026-03-31", "final": true,
@@ -139,14 +143,15 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
     "bill": "250.00", "messages": "400.00", "unexplained": "0.00",
     "fee": "200.00", "extra_usage": "50.00", "covered": "350.00",
     "same_provider_no_contract": "0.00", "contract_from_fallback": "0.00",
-    "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": []
+    "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": [],
+    "fee_base": "400.00", "thin_base": false
   }
 ]
 ```
 
 For a metered contract, `bill` = `messages` + `unexplained`: 270 = 250 + 20. A negative `unexplained` sets `a_message_is_wrong`: a wrong count, a wrong model, a price row too high, or a message under the wrong contract. For a flat contract, `bill` = `fee` + `extra_usage` + `unexplained`, and `covered` = `messages` − `extra_usage` is what the plan was worth: 400 − 50 = 350. `fee` comes from the bill, or from the contract for a whole month; `extra_usage` from the bill, or as the bill less the fee; `covered` is `null` while the fee is not known. A flat check says a message is wrong when `covered` is below zero. A metered contract's bill that gives a `fee`, such as a cloud's [provisioned throughput](/account/bills#provisioned), is checked as `fee` plus on-demand usage in `extra_usage` and keeps `contract_kind` `metered`: `covered` is `messages` − `extra_usage` and never below zero, and on-demand usage beyond every message is `unexplained`, not a wrong message.
 
-Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
+Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `fee_base` is, for a flat contract whose fee follows usage, the cost reports spread the fee over: its own messages, or all messages in the range when it follows all usage; `null` for fixed shares and a metered contract. `thin_base` is `true` when `fee_base` is above zero but under 5 % of `fee` ([Seat plans and clients](/account/bills#seat-fees)). `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
 
 ## Contracts {#contracts}
 
@@ -162,7 +167,7 @@ GET /api/v1/contracts?as_of=2026-04-05
 ]
 ```
 
-`kind` is `metered` (paid per token) or `flat` (a fee, such as a seat plan). `fee` is the fee per calendar month of a flat contract in US dollars, when known. `fee_shares` is `null` while the fee goes to clients by the cost of the plan's own messages, else the fixed shares someone set, such as `{"by": "client", "percents": {"acme": 60, "globex": 40}}`. `fee_follows_all_usage` is `true` when the fee follows the cost of all messages instead, the choice for a chat-only plan; see [Seat plans and clients](/account/bills#seat-fees). `openai-api` came with its bill, so it has no title and nobody set it up. A shipped sign-in rule creates a contract too, such as `anthropic-6f1e2a3b`, the first time an agent reports the Anthropic organization it was signed in to. `signed_in` is `true` for such a sign-in's own contract while no bill is for it: the fallback never gives it, so messages sent with an API key do not land on it.
+`kind` is `metered` (paid per token) or `flat` (a fee, such as a seat plan). `fee` is the fee per calendar month of a flat contract in US dollars, when known. `fee_shares` is `null` while the fee goes to clients by the cost of the plan's own messages, else the fixed shares someone set, such as `{"by": "client", "percents": {"acme": 60, "globex": 40}, "unassigned": 0}`; `unassigned` is the percent kept on no value, such as internal work on no client. `fee_follows_all_usage` is `true` when the fee follows the cost of all messages instead, the choice for a chat-only plan; see [Seat plans and clients](/account/bills#seat-fees). `openai-api` came with its bill, so it has no title and nobody set it up. A shipped sign-in rule creates a contract too, such as `anthropic-6f1e2a3b`, the first time an agent reports the Anthropic organization it was signed in to. `signed_in` is `true` for such a sign-in's own contract while no bill is for it: the fallback never gives it, so messages sent with an API key do not land on it.
 
 ### Send a sign-in's contract to another {#send-sign-in}
 
@@ -181,7 +186,7 @@ POST /api/v1/tags/contract/values
 { "key": "claude-team", "title": "Claude Team plan", "contract": { "provider": "anthropic", "kind": "flat", "fee": "200" } }
 ```
 
-`201` with the [tag value](/reference/api/tags#tags), whose `contract` holds the terms. A new contract needs `provider` and `kind`; only a flat contract has a fee and `fee_shares`. Fixed shares name values on record of one tag or attribute name, each above 0, adding up to 100. Send `"fee_follows_all_usage": true` to have a flat contract's fee follow all usage; it cannot go with `fee_shares`. Terms sent without either divide the fee by the plan's own messages again. Sent again without `contract`, the terms stay as they were. A [price row](/reference/api/organization#price-table) may belong to one contract and wins there. A message gets its contract [by hand, from the sender, by a rule, from a project default or from the fallback](/reference/data-model#contract); set it by hand with [`POST /contract-assignments`](/reference/api/messages#contract-assignments).
+`201` with the [tag value](/reference/api/tags#tags), whose `contract` holds the terms. A new contract needs `provider` and `kind`; only a flat contract has a fee and `fee_shares`. Fixed shares name values on record of one tag or attribute name, each above 0, and may keep a percent on no value in `unassigned` (default 0); together they add up to 100. Send `"fee_follows_all_usage": true` to have a flat contract's fee follow all usage; it cannot go with `fee_shares`. Terms sent without either divide the fee by the plan's own messages again. Sent again without `contract`, the terms stay as they were. A [price row](/reference/api/organization#price-table) may belong to one contract and wins there. A message gets its contract [by hand, from the sender, by a rule, from a project default or from the fallback](/reference/data-model#contract); set it by hand with [`POST /contract-assignments`](/reference/api/messages#contract-assignments).
 
 ## Bill connections {#connections}
 

@@ -800,21 +800,28 @@ fn terms(provider: &str, kind: &str, fee: &str) -> Outcome<ContractTerms> {
     })
 }
 
-/// Fixed shares of a fee, such as `client acme=25;globex=75`.
+/// Fixed shares of a fee, such as `client acme=25;globex=75`, with
+/// `(none)` for the share on no value, such as `client acme=70;(none)=30`.
 fn fee_shares(text: &str) -> Outcome<FeeShares> {
     let (by, values) = text
         .split_once(' ')
         .ok_or_else(|| format!("{text} is not name value=percent;..."))?;
     let mut percents = BTreeMap::new();
+    let mut unassigned = 0;
     for pair in values.split(';') {
         let (key, percent) = pair
             .split_once('=')
             .ok_or_else(|| format!("{pair} is not value=percent"))?;
-        percents.insert(value(key)?, number(percent)?);
+        if key == "(none)" {
+            unassigned = number(percent)?;
+        } else {
+            percents.insert(value(key)?, number(percent)?);
+        }
     }
     Ok(FeeShares {
         by: name(by)?,
         percents,
+        unassigned,
     })
 }
 

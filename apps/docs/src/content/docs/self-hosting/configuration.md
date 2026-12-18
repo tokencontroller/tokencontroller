@@ -13,7 +13,7 @@ The service reads its settings from environment variables. It refuses to start w
 | `TC_DATABASE_POOL_SIZE` | The most database connections one copy of the service opens, from 1 to 100. The default is 10. When you run several copies, keep their sum under your database's connection limit. |
 | `TC_PUBLIC_URL` | The address people and local tools use, starting with `https://` or `http://`. Required. |
 | `TC_SECRET_KEY` | A random string of at least 32 characters for signing sessions and tokens, such as from `openssl rand -hex 32`. Required. |
-| `TC_SMTP_URL` | The mail server for sign-in links, invites and reminders, such as `smtps://user:password@smtp.example.com:465`. Required for magic links. |
+| `TC_SMTP_URL` | The mail server for sign-in links, invites and reminders, such as `smtps://user:password@smtp.example.com:465`. Without it, the instance sends no mail; see [Sign-in without mail](#sign-in-without-mail). |
 | `TC_SMTP_FROM` | The sender of that mail, such as `Token Controller <tc@example.com>`. Without it, mail comes from `noreply@` and the host of `TC_PUBLIC_URL`. |
 | `TC_PRICE_TABLE` | Optional. The path of your own [price table](/reference/pricing-tables#file) file, a CSV with provider, model, kind, price per million and valid from. Its rows come on top of the built-in table: a row with the same provider, model, kind and valid-from date replaces the built-in one, and a later valid-from date takes over from that day. The file is read at start and again every 15 minutes, so a changed file needs no restart. The service refuses to start on a file it cannot read. See [Price table](#price-table). |
 | `TC_RATES_REFRESH` | `on` (the default) or `off`. `off` stops the daily exchange rate refresh, for instances without internet access. Bills in another currency then need their exchange rate. |
@@ -23,12 +23,49 @@ The service reads its settings from environment variables. It refuses to start w
 | `SENTRY_DSN` | A Sentry project to send the service's errors to. Without it, the service reports errors nowhere. Only errors go: no request bodies, no personal data, no performance samples. |
 | `SENTRY_ENVIRONMENT` | The environment name Sentry shows, such as `production`. Optional. |
 | `RUST_LOG` | How much the service logs, such as `info` (the default) or `debug`. |
+| `SSL_CERT_FILE` | A PEM file of the certificate authorities the service trusts for its outgoing HTTPS and SMTP, in place of the image's own. Set it behind a TLS-inspecting proxy; see [A company certificate authority](#company-ca). |
 
-Without a mail server, someone with access to the container can still sign a member in. This prints a sign-in link that works once and for 15 minutes:
+## Sign-in without mail {#sign-in-without-mail}
+
+You can try an instance before it has a mail server. Leave `TC_SMTP_URL` out, start the service and sign up at `/signup`. The page then says that no email was sent, and the service's log has the link for the first organization:
+
+```sh
+docker compose logs tokencontroller | grep "no organization yet"
+```
+
+```text
+WARN no mail server (TC_SMTP_URL) and no organization yet: to create "Alpenwerk" as markus@alpenwerk.example, open https://tc.example.com/api/v1/sign-in/link?token=tc_link_… within 15 minutes
+```
+
+The log shows a link only while `TC_SMTP_URL` is unset and the instance has no organization yet. With a mail server, or once the first organization exists, links go by email only.
+
+For anyone else, or when the mail server does not deliver, someone with access to the container prints a link that works once and for 15 minutes. For a member it signs in; for an address that signed up in the last day and is no member yet, it creates the organization with the answers from the sign-up form:
 
 ```sh
 docker compose exec tokencontroller tokencontroller sign-in-link ana@example.com
 ```
+
+When mail does not arrive, the log says why, such as `could not send mail … failed to lookup address`.
+
+## A company certificate authority {#company-ca}
+
+Behind a proxy that inspects TLS, outside calls such as the daily exchange rates, bill pulls and the mail server fail with `invalid peer certificate: UnknownIssuer`. Give the service a file with the public certificate authorities and your company's, and point `SSL_CERT_FILE` at it. The file replaces the image's own list, so start from your host's:
+
+```sh
+cat /etc/ssl/certs/ca-certificates.crt company-ca.pem > ca-bundle.pem
+```
+
+```yaml
+services:
+  tokencontroller:
+    environment:
+      SSL_CERT_FILE: /etc/tokencontroller/ca-bundle.pem
+    volumes: ["./ca-bundle.pem:/etc/tokencontroller/ca-bundle.pem:ro"]
+```
+
+The service reads the file at start. An empty or unreadable file stops every outside call with `No CA certificates were loaded from the system`. For a database whose certificate your company signed, add `?sslmode=verify-full&sslrootcert=/etc/tokencontroller/ca-bundle.pem` to `DATABASE_URL`.
+
+## Commands {#commands}
 
 Every usage endpoint stores what it received for 400 days. After an upgrade whose release notes say it reads more of the telemetry, you may read an organization's stored OpenTelemetry records again. It adds only the model calls and activities not on record yet:
 
