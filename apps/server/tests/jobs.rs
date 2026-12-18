@@ -166,3 +166,90 @@ async fn a_job_is_due_again_once_its_interval_has_passed(pool: PgPool) {
     );
     assert_eq!(runs.load(Ordering::SeqCst), 2);
 }
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_failed_run_is_tried_again_after_the_retry_time(pool: PgPool) {
+    let state = state(pool.clone());
+    let runs = Arc::new(AtomicU32::new(0));
+    let failing = counting_job("hourly-flaky", Arc::clone(&runs), true);
+    assert_eq!(
+        jobs::run_if_due(&state, &failing).await.unwrap(),
+        Attempt::Ran { succeeded: false }
+    );
+    // Within the retry time it waits; after it, it runs although its hour
+    // has not passed.
+    sqlx::query(
+        "UPDATE job_runs SET last_started_at = now() - interval '9 minutes' WHERE job = 'hourly-flaky'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        jobs::run_if_due(&state, &failing).await.unwrap(),
+        Attempt::NotDue
+    );
+    sqlx::query(
+        "UPDATE job_runs SET last_started_at = now() - interval '11 minutes' WHERE job = 'hourly-flaky'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let working = counting_job("hourly-flaky", Arc::clone(&runs), false);
+    assert_eq!(
+        jobs::run_if_due(&state, &working).await.unwrap(),
+        Attempt::Ran { succeeded: true }
+    );
+    // A run that succeeded waits its whole interval again.
+    sqlx::query(
+        "UPDATE job_runs SET last_started_at = now() - interval '11 minutes' WHERE job = 'hourly-flaky'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        jobs::run_if_due(&state, &working).await.unwrap(),
+        Attempt::NotDue
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    assert_eq!(jobs::RETRY_AFTER, Duration::from_mins(10));
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_start_retries_the_jobs_that_failed(pool: PgPool) {
+    let state = state(pool.clone());
+    let runs = Arc::new(AtomicU32::new(0));
+    let failing = counting_job("broken", Arc::clone(&runs), true);
+    let fine = counting_job("fine", Arc::clone(&runs), false);
+    jobs::run_if_due(&state, &failing).await.unwrap();
+    jobs::run_if_due(&state, &fine).await.unwrap();
+    assert_eq!(
+        jobs::retry_failed(&pool, &["broken", "fine", "unknown"])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        jobs::run_if_due(&state, &failing).await.unwrap(),
+        Attempt::Ran { succeeded: false }
+    );
+    assert_eq!(
+        jobs::run_if_due(&state, &fine).await.unwrap(),
+        Attempt::NotDue
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_standard_job_runs_now_on_request(pool: PgPool) {
+    let state = state(pool.clone());
+    // The rates job is off in this configuration, so it is not a job here.
+    let off = jobs::run_now(&state, "exchange-rates").await.unwrap_err();
+    assert!(off.to_string().contains("TC_RATES_REFRESH is off"), "{off}");
+    let unknown = jobs::run_now(&state, "nothing").await.unwrap_err();
+    assert!(unknown.to_string().contains("price-table"), "{unknown}");
+    // The received records job needs nothing outside the database.
+    let note = jobs::run_now(&state, "received-records").await.unwrap();
+    assert_eq!(note, "received-records ran and succeeded");
+    let beat = jobs::runs(&pool).await.unwrap();
+    assert_eq!(beat.len(), 1);
+    assert_eq!(beat[0].runs, 1);
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_runs SET requested_at = now()\n         WHERE job = ANY($1) AND failures_in_a_row > 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "97752e67ac7c36de97b057c60fd70b97f911386785bf4568fc8b48ceec0d48f6"
+}

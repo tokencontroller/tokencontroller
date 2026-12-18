@@ -2,8 +2,8 @@
 //! per job (ADR 0002).
 //!
 //! Every replica runs the same loop. Each tick it looks for jobs that are due
-//! (their interval has passed since the last start, or someone asked for a
-//! run now), takes the job's advisory lock without waiting, checks again that
+//! (their interval has passed since the last start, a failed run's retry
+//! time has passed, or someone asked for a run now), takes the job's advisory lock without waiting, checks again that
 //! the job is still due, runs it and writes the heartbeat. A replica that
 //! does not get the lock skips the job, so each run happens once.
 //!
@@ -35,6 +35,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
 
 /// How often each replica looks for due jobs.
 pub const TICK: Duration = Duration::from_secs(15);
+
+/// How soon a failed run is tried again, or the job's interval when that is
+/// shorter. A job that failed on a setting fixed since, such as a company
+/// certificate authority, then recovers within minutes instead of at its
+/// next interval.
+pub const RETRY_AFTER: Duration = Duration::from_mins(10);
 
 /// The longest one run may take before it counts as failed, so one stuck
 /// job never holds up the others.
@@ -200,19 +206,25 @@ pub fn lock_key(job: &str) -> i64 {
     i64::from_be_bytes(first)
 }
 
-/// Whether a job is due: never started, asked for, or its interval has
-/// passed since the last start.
+/// Whether a job is due: never started, asked for, its interval has
+/// passed since the last start, or its last run failed and [`RETRY_AFTER`]
+/// has passed.
 async fn is_due(connection: &mut sqlx::PgConnection, job: &Job) -> anyhow::Result<bool> {
     let every_ms = i64::try_from(job.every.as_millis()).context("job interval is too long")?;
+    let retry_ms = i64::try_from(job.every.min(RETRY_AFTER).as_millis())
+        .context("job interval is too long")?;
     let due = sqlx::query_scalar!(
         r#"SELECT COALESCE((
              SELECT last_started_at IS NULL
                  OR COALESCE(requested_at >= last_started_at, false)
                  OR last_started_at <= now() - make_interval(secs => $2::bigint / 1000.0)
+                 OR (failures_in_a_row > 0
+                     AND last_started_at <= now() - make_interval(secs => $3::bigint / 1000.0))
              FROM job_runs WHERE job = $1
            ), true) AS "due!""#,
         job.name,
-        every_ms
+        every_ms,
+        retry_ms
     )
     .fetch_one(&mut *connection)
     .await?;
@@ -308,11 +320,77 @@ async fn run_locked(
     Ok(Attempt::Ran { succeeded })
 }
 
+/// Asks for a run now of each of `jobs` whose last run failed, so a start
+/// after a fixed setting retries them at the first tick.
+///
+/// # Errors
+///
+/// Fails if the query fails.
+pub async fn retry_failed(db: &PgPool, jobs: &[&str]) -> Result<u64, sqlx::Error> {
+    let names: Vec<String> = jobs.iter().map(|name| (*name).to_owned()).collect();
+    let asked = sqlx::query!(
+        "UPDATE job_runs SET requested_at = now()
+         WHERE job = ANY($1) AND failures_in_a_row > 0",
+        &names
+    )
+    .execute(db)
+    .await?;
+    Ok(asked.rows_affected())
+}
+
+/// Runs `name`, one of the [`standard`] jobs, now and waits for it: for
+/// `tokencontroller run-job`, after a setting it needs was fixed. Returns
+/// the job's note, or its error. Another replica's run in progress is
+/// left alone.
+///
+/// # Errors
+///
+/// Fails for a name that is not a job of this instance, if the database
+/// fails, or with the job's own error.
+pub async fn run_now(state: &AppState, name: &str) -> anyhow::Result<String> {
+    let jobs = standard(&state.config);
+    let Some(job) = jobs.iter().find(|job| job.name == name) else {
+        let names: Vec<&str> = jobs.iter().map(|job| job.name).collect();
+        let off = if name == crate::bills::ecb::JOB {
+            " (TC_RATES_REFRESH is off)"
+        } else {
+            ""
+        };
+        anyhow::bail!(
+            "{name:?} is not a job of this instance{off}: use one of {}",
+            names.join(", ")
+        );
+    };
+    request_now(&state.db, job.name).await?;
+    match run_if_due(state, job).await? {
+        Attempt::Ran { succeeded: true } => Ok(format!("{name} ran and succeeded")),
+        Attempt::Ran { succeeded: false } => {
+            let error = runs(&state.db)
+                .await?
+                .into_iter()
+                .find(|run| run.job == job.name)
+                .and_then(|run| run.last_error)
+                .unwrap_or_default();
+            anyhow::bail!("{name} failed: {error}")
+        }
+        Attempt::Locked | Attempt::NotDue => Ok(format!(
+            "{name} is running in the service now; its result shows on /api/v1/status when it ends"
+        )),
+    }
+}
+
 /// Runs `jobs` in the background for as long as the service runs: one tick
-/// every [`TICK`], each due job in turn.
+/// every [`TICK`], each due job in turn. Jobs whose last run failed are
+/// tried again at the first tick.
 #[must_use]
 pub fn spawn(state: AppState, jobs: Vec<Job>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let names: Vec<&str> = jobs.iter().map(|job| job.name).collect();
+        match retry_failed(&state.db, &names).await {
+            Ok(0) => {}
+            Ok(asked) => tracing::info!("{asked} jobs that failed last time run again now"),
+            Err(error) => tracing::warn!("could not ask failed jobs to run again: {error}"),
+        }
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
