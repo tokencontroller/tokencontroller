@@ -41,6 +41,47 @@ pub enum MemberStatus {
     Removed,
 }
 
+/// How an invite tells the person to send their agents' usage, which the
+/// org manager picks when they invite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteSetup {
+    /// The organization pushes telemetry from managed settings: nothing to
+    /// install.
+    Telemetry,
+    /// Install tc and the Claude Code mod, and connect tc with the invite.
+    Install,
+}
+
+impl InviteSetup {
+    /// The word kept on the invite.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Telemetry => "telemetry",
+            Self::Install => "install",
+        }
+    }
+
+    /// The setup a kept word names.
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "telemetry" => Some(Self::Telemetry),
+            "install" => Some(Self::Install),
+            _ => None,
+        }
+    }
+
+    /// What an invite says when the org manager picked nothing: telemetry
+    /// when the organization sends it (`sends_telemetry`), else install.
+    const fn default_for(sends_telemetry: bool) -> Self {
+        if sends_telemetry {
+            Self::Telemetry
+        } else {
+            Self::Install
+        }
+    }
+}
+
 /// A member as the API shows them.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct MemberView {
@@ -65,6 +106,12 @@ pub struct MemberView {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub invited_at: OffsetDateTime,
+    /// When their invite was last mailed. `null` when it never was, such
+    /// as after an import without invites or on a service with no mail
+    /// server: People offers to send it.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub invite_sent_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub joined_at: Option<OffsetDateTime>,
@@ -88,6 +135,11 @@ pub struct NewMember {
     #[serde(default)]
     #[schema(value_type = Vec<TagsSchema>)]
     pub filters: Vec<BTreeMap<String, String>>,
+    /// How the invite tells them to send usage. Default: `telemetry` when
+    /// the organization sends telemetry (`sends_telemetry` on the
+    /// organization), else `install`.
+    #[serde(default)]
+    pub setup: Option<InviteSetup>,
 }
 
 const fn agent_manager() -> Role {
@@ -139,7 +191,8 @@ pub(super) async fn list(
     include_removed: bool,
 ) -> Result<Vec<MemberView>, ApiError> {
     let rows = sqlx::query!(
-        r#"SELECT id, email, name, invited_at, joined_at, removed_at
+        r#"SELECT id, email, name, invited_at, joined_at, removed_at,
+                  (SELECT max(i.sent_at) FROM invites i WHERE i.person_id = people.id) AS invite_sent_at
            FROM people
            WHERE organization_id = $1
              AND ($2::uuid IS NULL OR id = $2)
@@ -176,6 +229,7 @@ pub(super) async fn list(
                 name: row.name,
                 status,
                 invited_at: row.invited_at,
+                invite_sent_at: row.invite_sent_at,
                 joined_at: row.joined_at,
             })
         })
@@ -450,14 +504,13 @@ pub(super) async fn invite_member(
         "member.invited",
         Some(person_id),
     );
-    let invite_url = invite_url(&state.config, &code);
-    send_invite(&state, member.person_id, person_id, &invite_url).await?;
+    send_invite(&state, member.person_id, person_id, &code, request.setup).await?;
     let invited = super::member(&state, member.organization_id, person_id).await?;
     Ok((
         StatusCode::CREATED,
         Json(Invited {
             member: invited,
-            invite_url,
+            invite_url: invite_url(&state.config, &code),
             no_mail_server: state.config.smtp_url.is_none(),
         }),
     ))
@@ -497,16 +550,14 @@ pub(super) async fn resend_invite(
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let invite_url = invite_url(&state.config, &code);
-    send_invite(&state, member.person_id, id, &invite_url).await?;
+    send_invite(&state, member.person_id, id, &code, None).await?;
     Ok(Json(Invited {
-        member: invited,
-        invite_url,
+        member: super::member(&state, member.organization_id, id).await?,
+        invite_url: invite_url(&state.config, &code),
         no_mail_server: state.config.smtp_url.is_none(),
     }))
 }
 
-/// The invite mail's text and HTML: with nothing to install when the
 /// The role as an invite names it, with what it lets the person do.
 const fn role_in_mail(role: Role) -> &'static str {
     match role {
@@ -520,12 +571,12 @@ const fn role_in_mail(role: Role) -> &'static str {
     }
 }
 
-/// organization sends telemetry, else with the steps to connect agents.
-const fn invite_templates(sends_telemetry: bool) -> (&'static str, &'static str) {
-    if sends_telemetry {
-        (INVITE_TELEMETRY_TEXT, INVITE_TELEMETRY_HTML)
-    } else {
-        (INVITE_TEXT, INVITE_HTML)
+/// The invite mail's text and HTML: with nothing to install for
+/// telemetry, else with the steps to connect agents.
+const fn invite_templates(setup: InviteSetup) -> (&'static str, &'static str) {
+    match setup {
+        InviteSetup::Telemetry => (INVITE_TELEMETRY_TEXT, INVITE_TELEMETRY_HTML),
+        InviteSetup::Install => (INVITE_TEXT, INVITE_HTML),
     }
 }
 
@@ -533,34 +584,48 @@ pub(super) fn invite_url(config: &Config, code: &str) -> String {
     format!("{}/i/{code}", config.public_url)
 }
 
+/// Mails the invite `code` to a member who has not signed in, with the
+/// steps `setup` names; without one, the steps the invite was last sent
+/// with, else the organization's default. Keeps the setup on the invite,
+/// and when the mail went out, the time. Returns whether it went out: a
+/// failed mail is logged, not refused, as the invite exists either way.
 pub(super) async fn send_invite(
     state: &AppState,
     inviter_id: Uuid,
     person_id: Uuid,
-    invite_url: &str,
-) -> Result<(), ApiError> {
+    code: &str,
+    setup: Option<InviteSetup>,
+) -> Result<bool, ApiError> {
     let row = sqlx::query!(
         r#"SELECT p.email, p.organization_id, o.name AS organization,
-                  (SELECT coalesce(nullif(i.name, ''), i.email) FROM people i WHERE i.id = $2) AS "inviter!"
+                  (SELECT coalesce(nullif(i.name, ''), i.email) FROM people i WHERE i.id = $2) AS "inviter!",
+                  (SELECT v.setup FROM invites v WHERE v.code = $3) AS kept_setup
            FROM people p JOIN organizations o ON o.id = p.organization_id
            WHERE p.id = $1"#,
         person_id,
-        inviter_id
+        inviter_id,
+        code
     )
     .fetch_one(&state.db)
     .await?;
+    let setup = match setup.or_else(|| row.kept_setup.as_deref().and_then(InviteSetup::parse)) {
+        Some(setup) => setup,
+        None => {
+            InviteSetup::default_for(super::sends_telemetry(&state.db, row.organization_id).await?)
+        }
+    };
     let log = Log::load_grants(&state.db, row.organization_id).await?;
     let role = role_in_mail(grants::role_of(&log, person_id));
-    let sends_telemetry = super::sends_telemetry(&state.db, row.organization_id).await?;
-    let (text, html) = invite_templates(sends_telemetry);
+    let (text, html) = invite_templates(setup);
     let logo = mail::logo_url(&state.config.public_url);
+    let url = invite_url(&state.config, code);
     let values = [
         ("logo_url", logo.as_str()),
         ("email", row.email.as_str()),
         ("organization", row.organization.as_str()),
         ("inviter", row.inviter.as_str()),
         ("role", role),
-        ("invite_url", invite_url),
+        ("invite_url", url.as_str()),
         ("host", mail::host_of(&state.config.public_url)),
     ];
     let invite = Mail {
@@ -570,11 +635,116 @@ pub(super) async fn send_invite(
         text: render(text, &values, false),
         html: render(html, &values, true),
     };
-    // The invite exists either way; an org manager can send it again.
-    if let Err(error) = mail::send(&state.db, &state.config, invite).await {
-        tracing::warn!("invite mail failed: {error:#}");
+    let sent = match mail::send(&state.db, &state.config, invite).await {
+        Ok(delivery) => delivery == mail::Delivery::Sent,
+        Err(error) => {
+            tracing::warn!("invite mail failed: {error:#}");
+            false
+        }
+    };
+    sqlx::query!(
+        r#"UPDATE invites SET setup = $2,
+                  sent_at = CASE WHEN $3 THEN now() ELSE sent_at END
+           WHERE code = $1"#,
+        code,
+        setup.as_str(),
+        sent
+    )
+    .execute(&state.db)
+    .await?;
+    Ok(sent)
+}
+
+/// Which invites to send at once.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct UnsentInvites {
+    /// How the invites tell people to send usage. Default: `telemetry`
+    /// when the organization sends telemetry, else `install`.
+    #[serde(default)]
+    pub setup: Option<InviteSetup>,
+}
+
+/// What sending the invites nobody was sent yet did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvitesSent {
+    /// Invites mailed.
+    pub sent: usize,
+    /// Invites that were due and did not go out: the mail server refused
+    /// them, or there is none.
+    pub not_sent: usize,
+    /// Whether this service has no mail server (`TC_SMTP_URL`), so nothing
+    /// was sent; each person's link is under Send again on People.
+    pub no_mail_server: bool,
+}
+
+/// Mail the invite of everyone invited who was never sent one, such as the
+/// people of an import without invites. Org managers only.
+#[utoipa::path(
+    post,
+    path = "/members/invites",
+    tag = "members",
+    request_body = UnsentInvites,
+    responses(
+        (status = OK, body = InvitesSent),
+        (status = FORBIDDEN, body = crate::error::ErrorBody),
+    ),
+)]
+pub(super) async fn send_unsent_invites(
+    State(state): State<AppState>,
+    member: Member,
+    Json(request): Json<UnsentInvites>,
+) -> Result<Json<InvitesSent>, ApiError> {
+    member.require_session()?;
+    member.require_role(Role::OrgManager)?;
+    Ok(Json(
+        send_unsent(
+            &state,
+            member.person_id,
+            member.organization_id,
+            None,
+            request.setup,
+        )
+        .await?,
+    ))
+}
+
+/// Mails the latest invite of each member who has not signed in and was
+/// never sent one, among `only` when given, with the steps `setup` names.
+pub(super) async fn send_unsent(
+    state: &AppState,
+    inviter_id: Uuid,
+    organization_id: Uuid,
+    only: Option<&[Uuid]>,
+    setup: Option<InviteSetup>,
+) -> Result<InvitesSent, ApiError> {
+    let due = sqlx::query!(
+        r#"SELECT p.id,
+                  (SELECT i.code FROM invites i WHERE i.person_id = p.id
+                   ORDER BY i.created_at DESC LIMIT 1) AS code
+           FROM people p
+           WHERE p.organization_id = $1 AND p.joined_at IS NULL AND p.removed_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.person_id = p.id AND i.sent_at IS NOT NULL)
+             AND ($2::uuid[] IS NULL OR p.id = ANY($2))
+           ORDER BY p.email"#,
+        organization_id,
+        only
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut answer = InvitesSent {
+        sent: 0,
+        not_sent: 0,
+        no_mail_server: state.config.smtp_url.is_none(),
+    };
+    for row in due {
+        let Some(code) = row.code else { continue };
+        if !answer.no_mail_server && send_invite(state, inviter_id, row.id, &code, setup).await? {
+            answer.sent = answer.sent.saturating_add(1);
+        } else {
+            answer.not_sent = answer.not_sent.saturating_add(1);
+        }
     }
-    Ok(())
+    Ok(answer)
 }
 
 /// Change a member's name, email, role, filters or other ids. A new role or
@@ -927,22 +1097,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_organization_that_sends_telemetry_invites_with_usually_nothing_to_install() {
-        let (text, html) = invite_templates(true);
+    fn a_telemetry_invite_says_nothing_to_install() {
+        let (text, html) = invite_templates(InviteSetup::Telemetry);
         for part in [text, html] {
-            assert!(part.contains("Usually nothing to install"));
+            assert!(part.contains("Nothing to install"));
             assert!(part.contains("Once those settings reach your machine"));
             assert!(part.contains("ask {{inviter}}"));
             assert!(!part.contains("brew"));
             assert!(!part.contains("tc connect"));
             assert!(part.contains("{{invite_url}}"));
         }
-        let (text, html) = invite_templates(false);
+        let (text, html) = invite_templates(InviteSetup::Install);
         for part in [text, html] {
             assert!(part.contains("brew install tc"));
             assert!(part.contains("tc connect {{invite_url}}"));
-            assert!(!part.contains("nothing to install"));
+            assert!(!part.to_lowercase().contains("nothing to install"));
         }
+    }
+
+    #[test]
+    fn an_invite_defaults_to_what_the_organization_has_set_up() {
+        assert_eq!(InviteSetup::default_for(true), InviteSetup::Telemetry);
+        assert_eq!(InviteSetup::default_for(false), InviteSetup::Install);
+        for setup in [InviteSetup::Telemetry, InviteSetup::Install] {
+            assert_eq!(InviteSetup::parse(setup.as_str()), Some(setup));
+        }
+        assert_eq!(InviteSetup::parse("brew"), None);
+        let request: NewMember =
+            serde_json::from_str(r#"{"email": "tom@kestrel.example", "setup": "telemetry"}"#)
+                .unwrap();
+        assert_eq!(request.setup, Some(InviteSetup::Telemetry));
     }
 
     #[test]
@@ -959,5 +1143,6 @@ mod tests {
         assert_eq!(request.role, Role::AgentManager);
         assert!(request.filters.is_empty());
         assert!(request.attributes.is_none());
+        assert!(request.setup.is_none());
     }
 }

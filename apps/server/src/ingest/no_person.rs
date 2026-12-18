@@ -37,6 +37,9 @@ pub struct UnmatchedId {
     pub messages: u64,
     /// Their cost, in `currency`; messages not priced yet add nothing.
     pub cost: String,
+    /// Those of them with no cost figure: not priced yet, or a count
+    /// error. When it is all of them, `cost` is no figure either.
+    pub not_priced: u64,
     /// The machines they came from, where the agent named one.
     pub hosts: Vec<String>,
     /// The other ids those messages carried, as `attribute=id`, looked up
@@ -109,6 +112,9 @@ pub struct NoIdSpend {
     pub sessions: u64,
     /// Their cost, in `currency`; messages not priced yet add nothing.
     pub cost: String,
+    /// Those of them with no cost figure: not priced yet, or a count
+    /// error.
+    pub not_priced: u64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_at: OffsetDateTime,
@@ -127,6 +133,9 @@ pub struct TelemetryPeople {
     pub no_person_messages: u64,
     /// Their cost.
     pub no_person_cost: String,
+    /// Those of them with no cost figure: not priced yet, or a count
+    /// error. They add nothing to `no_person_cost`.
+    pub no_person_not_priced: u64,
     /// The first id each of those messages carries, in lookup order, most
     /// messages first. A message counts once, under its first id; its
     /// other ids are in `also`.
@@ -175,13 +184,15 @@ pub(super) async fn telemetry_people(
     let fold = log.fold(OffsetDateTime::now_utc())?;
     access::require_org_manager(&fold, &member.person()?)?;
     let currency = fold.currency();
-    let costs: BTreeMap<_, Money> = fold
+    // A message with no cost figure (not priced yet, a count error) adds
+    // nothing and is counted as not priced, never shown as zero.
+    let costs: BTreeMap<_, Option<Money>> = fold
         .message_costs()
         .iter()
         .map(|line| {
             (
                 (line.session_id.clone(), line.message_id.clone()),
-                line.cost.amount_or_zero(currency),
+                line.cost.amount,
             )
         })
         .collect();
@@ -189,6 +200,7 @@ pub(super) async fn telemetry_people(
     let shown = Shown::of(&state, member.organization_id, &fold).await?;
 
     let mut total_messages: u64 = 0;
+    let mut total_not_priced: u64 = 0;
     let mut total_cost = Money::zero(shown.0.to);
     let mut unmatched = Unmatched::new();
     let mut claimed = Claims::new();
@@ -208,13 +220,16 @@ pub(super) async fn telemetry_people(
         let resource = &message.signals.resource;
         let host = resource.get(HOST);
         if message.person.as_str() == NO_PERSON {
-            let cost = costs
-                .get(&message.key())
-                .copied()
-                .unwrap_or_else(|| Money::zero(currency));
-            let cost = shown.convert(message.at, cost).map_err(money_error)?;
+            let priced = costs.get(&message.key()).copied().flatten();
+            let cost = Priced {
+                money: shown
+                    .convert(message.at, priced.unwrap_or_else(|| Money::zero(currency)))
+                    .map_err(money_error)?,
+                not_priced: u64::from(priced.is_none()),
+            };
             total_messages = total_messages.saturating_add(1);
-            total_cost = total_cost.checked_add(cost).map_err(money_error)?;
+            total_not_priced = total_not_priced.saturating_add(cost.not_priced);
+            total_cost = total_cost.checked_add(cost.money).map_err(money_error)?;
             let ids = ids_of(resource);
             if ids.is_empty() {
                 no_id.add(message, host, cost).map_err(money_error)?;
@@ -249,6 +264,7 @@ pub(super) async fn telemetry_people(
         currency: shown.0.to.code(),
         no_person_messages: total_messages,
         no_person_cost: out(total_cost)?,
+        no_person_not_priced: total_not_priced,
         no_person,
         no_id: no_id.finish(&out)?,
         claimed,
@@ -336,6 +352,13 @@ fn other_member<'p, 'r>(
     })
 }
 
+/// One message's cost as shown, and 1 when it has no figure.
+#[derive(Clone, Copy)]
+struct Priced {
+    money: Money,
+    not_priced: u64,
+}
+
 /// The ids on _no person_ so far, by attribute and id, with their cost.
 type Unmatched = BTreeMap<(String, String), (UnmatchedId, Money)>;
 
@@ -346,7 +369,7 @@ fn add_unmatched(
     ids: &[PersonId],
     message: &tokencontroller_core::Message,
     host: Option<&String>,
-    cost: Money,
+    cost: Priced,
 ) -> Result<(), tokencontroller_core::MoneyError> {
     let Some((first, others)) = ids.split_first() else {
         return Ok(());
@@ -360,16 +383,18 @@ fn add_unmatched(
                     id: first.value.clone(),
                     messages: 0,
                     cost: String::new(),
+                    not_priced: 0,
                     hosts: Vec::new(),
                     also: Vec::new(),
                     last_at: message.at,
                     claims_token_holder: None,
                 },
-                Money::zero(cost.currency()),
+                Money::zero(cost.money.currency()),
             )
         });
     entry.messages = entry.messages.saturating_add(1);
-    *entry_cost = entry_cost.checked_add(cost)?;
+    entry.not_priced = entry.not_priced.saturating_add(cost.not_priced);
+    *entry_cost = entry_cost.checked_add(cost.money)?;
     entry.last_at = entry.last_at.max(message.at);
     add_host(&mut entry.hosts, host);
     // The member a refused claim named, read from the id its signal names.
@@ -453,7 +478,7 @@ impl NoIdGroups {
         &mut self,
         message: &tokencontroller_core::Message,
         host: Option<&String>,
-        cost: Money,
+        cost: Priced,
     ) -> Result<(), tokencontroller_core::MoneyError> {
         let (entry, entry_cost, sessions) = self
             .0
@@ -466,6 +491,7 @@ impl NoIdGroups {
                         messages: 0,
                         sessions: 0,
                         cost: String::new(),
+                        not_priced: 0,
                         last_at: message.at,
                     },
                     None,
@@ -473,9 +499,10 @@ impl NoIdGroups {
                 )
             });
         entry.messages = entry.messages.saturating_add(1);
+        entry.not_priced = entry.not_priced.saturating_add(cost.not_priced);
         *entry_cost = Some(match entry_cost {
-            Some(sum) => sum.checked_add(cost)?,
-            None => cost,
+            Some(sum) => sum.checked_add(cost.money)?,
+            None => cost.money,
         });
         entry.last_at = entry.last_at.max(message.at);
         sessions.insert(message.session_id.to_string());

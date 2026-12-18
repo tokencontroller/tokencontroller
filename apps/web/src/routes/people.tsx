@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { Member, NoIdSpend, PeopleImported, TelemetryPeople, UnmatchedId } from "@/api/contract";
+import type { InviteSetup, Member, NoIdSpend, PeopleImported, TelemetryPeople, UnmatchedId } from "@/api/contract";
 import { api } from "@/api/endpoints";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { CheckField } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { Loading, Note, PageHeader, Section } from "@/components/ui/display";
 import { Field, FormError, Input, Select } from "@/components/ui/form";
-import { Amount } from "@/components/controls";
+import { SpendCost } from "@/components/controls";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
@@ -27,6 +27,7 @@ export function PeoplePage(): ReactNode {
   const [inviting, setInviting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [naming, setNaming] = useState<Member | null>(null);
+  const [sendingAll, setSendingAll] = useState(false);
   // With hundreds of members, a filter on name, email, attribute or other id.
   const [search, setSearch] = useState("");
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -34,7 +35,15 @@ export function PeoplePage(): ReactNode {
     const text = [displayName(p), p.email, ...Object.entries(p.attributes).map(([k, v]) => `${k}=${v} ${v}`), ...p.other_ids].join(" ").toLowerCase();
     return words.every((w) => text.includes(w));
   });
-  const resend = useMutation({ mutationFn: (p: Member) => api.resendInvite(p.id), onSuccess: (answer) => notify(answer.no_mail_server ? `No email sent: no mail server. The link for ${answer.member.email} is ${answer.invite_url}` : `Invite sent again to ${answer.member.email}`) });
+  // People invited and never sent the invite, such as after an import without invites.
+  const unsent = (people.data ?? []).filter(notSent);
+  const resend = useMutation({
+    mutationFn: (p: Member) => api.resendInvite(p.id),
+    onSuccess: async (answer, p) => {
+      await refreshAll();
+      notify(answer.no_mail_server ? `No email sent: no mail server. The link for ${answer.member.email} is ${answer.invite_url}` : `Invite sent ${notSent(p) ? "" : "again "}to ${answer.member.email}`);
+    },
+  });
   return (
     <>
       <PageHeader
@@ -50,6 +59,15 @@ export function PeoplePage(): ReactNode {
         }
       />
       {additions.parts.PeopleNote ? <additions.parts.PeopleNote /> : null}
+      {orgManager ? <NoPersonSummary /> : null}
+      {orgManager && unsent.length ? (
+        <Note>
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-2">
+            {`${counted(unsent.length, "person", "people")} ${unsent.length === 1 ? "was" : "were"} never sent their invite, such as after an import without invites.`}
+            <Button size="sm" variant="primary" onClick={() => setSendingAll(true)}>Invite all not yet invited</Button>
+          </span>
+        </Note>
+      ) : null}
       <Section
         title="Members"
         flush
@@ -66,7 +84,7 @@ export function PeoplePage(): ReactNode {
             rowKey={(p) => p.id}
             empty={words.length ? "No one matches." : "No people yet."}
             columns={[
-              { key: "name", header: "Person", cell: (p) => <span className="inline-flex flex-col items-end sm:items-start"><span className="flex items-center gap-1.5 font-medium">{displayName(p)}{p.status === "invited" ? <Badge>invited</Badge> : null}</span><span className="text-caption text-muted">{p.email}</span></span> },
+              { key: "name", header: "Person", cell: (p) => <span className="inline-flex flex-col items-end sm:items-start"><span className="flex items-center gap-1.5 font-medium">{displayName(p)}{notSent(p) ? <Badge tone="exception">not invited yet</Badge> : p.status === "invited" ? <Badge>invited</Badge> : null}</span><span className="text-caption text-muted">{p.email}</span></span> },
               { key: "role", header: "Role", wide: true, cell: (p) => <span className="inline-flex flex-col">{roleLabel[p.role]}<span className="text-caption text-muted">{roleHint[p.role]}</span></span> },
               { key: "attributes", header: "Attributes", cell: (p) => <span className="text-ink-soft">{Object.keys(p.attributes).length ? describeFilter(p.attributes) : "none"}</span> },
               {
@@ -79,7 +97,7 @@ export function PeoplePage(): ReactNode {
                   </span>
                 ),
               },
-              { key: "act", header: "", align: "right", cell: (p) => (orgManager && p.status === "invited" ? <Button size="sm" variant="ghost" aria-label={`Send the invite to ${displayName(p)} again`} onClick={() => resend.mutate(p)}>Send again</Button> : null) },
+              { key: "act", header: "", align: "right", cell: (p) => (orgManager && p.status === "invited" ? <Button size="sm" variant="ghost" aria-label={notSent(p) ? `Send the invite to ${displayName(p)}` : `Send the invite to ${displayName(p)} again`} onClick={() => resend.mutate(p)}>{notSent(p) ? "Send invite" : "Send again"}</Button> : null) },
             ]}
           />
         )}
@@ -89,7 +107,67 @@ export function PeoplePage(): ReactNode {
       {inviting ? <InviteDialog onClose={() => setInviting(false)} /> : null}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
       {naming ? <OtherIdsDialog person={naming} onClose={() => setNaming(null)} /> : null}
+      {sendingAll ? <SendUnsentDialog count={unsent.length} onClose={() => setSendingAll(false)} /> : null}
     </>
+  );
+}
+
+/** Invited, not signed in, and never sent the invite. */
+function notSent(p: Member): boolean {
+  return p.status === "invited" && !p.invite_sent_at;
+}
+
+// Docs: People, inviting. How people send usage decides what the invite
+// says: nothing to install when the organization pushes telemetry from
+// managed settings, else install tc and the Claude Code mod.
+function useSetup(): [InviteSetup, (setup: InviteSetup) => void, boolean] {
+  const me = useMe();
+  const sendsTelemetry = me.organization.sends_telemetry;
+  const [setup, setSetup] = useState<InviteSetup>(sendsTelemetry ? "telemetry" : "install");
+  return [setup, setSetup, sendsTelemetry];
+}
+
+function SetupField({ setup, onChange, sendsTelemetry }: { setup: InviteSetup; onChange: (setup: InviteSetup) => void; sendsTelemetry: boolean }) {
+  return (
+    <>
+      {!sendsTelemetry ? (
+        <Note>
+          Telemetry is not set up yet, so invites ask people to install tc and the Claude Code mod. If you roll out telemetry from managed settings, pick it here and the email says there is nothing to install.
+        </Note>
+      ) : null}
+      <Field label="How they send usage" hint={setup === "telemetry" ? "The email says there is nothing to install: their agents send usage through the settings you roll out." : "The email gives the steps to install tc and the Claude Code mod, and to connect tc with the invite."}>
+        <Select value={setup} onChange={(e) => onChange(e.target.value === "telemetry" ? "telemetry" : "install")}>
+          <option value="telemetry">Telemetry from managed settings: nothing to install</option>
+          <option value="install">They install tc and the Claude Code mod</option>
+        </Select>
+      </Field>
+    </>
+  );
+}
+
+/** Sends every invite nobody was sent, with one toast that counts them. */
+function SendUnsentDialog({ count, onClose }: { count: number; onClose: () => void }) {
+  const [setup, setSetup, sendsTelemetry] = useSetup();
+  const send = useMutation({
+    mutationFn: () => api.sendUnsentInvites(setup),
+    onSuccess: async (answer) => {
+      await refreshAll();
+      if (answer.no_mail_server) notify("No email sent: this service has no mail server. Send each person their link with Send invite.");
+      else notify(answer.not_sent ? `${counted(answer.sent, "invite")} sent, ${String(answer.not_sent)} not sent: try again later` : `${counted(answer.sent, "invite")} sent`);
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite all not yet invited" description={`${counted(count, "person", "people")} ${count === 1 ? "is" : "are"} on People and never got their invite. Each gets one email with their link.`}>
+      <div className="flex flex-col gap-4">
+        <SetupField setup={setup} onChange={setSetup} sendsTelemetry={sendsTelemetry} />
+        <FormError error={send.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={send.isPending} onClick={() => send.mutate()}>{`Send ${counted(count, "invite")}`}</Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -125,11 +203,9 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
   const [name, setName] = useState("");
   const [link, setLink] = useState<string | null>(null);
   const [noMail, setNoMail] = useState(false);
-  // With an organization token, telemetry is set up and the invite says there is nothing to install (organizations `sends_telemetry`).
-  const tokens = useQuery({ queryKey: ["api-tokens"], queryFn: api.apiTokens });
-  const noTelemetry = tokens.data ? !tokens.data.some((t) => t.kind === "organization") : false;
+  const [setup, setSetup, sendsTelemetry] = useSetup();
   const invite = useMutation({
-    mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
+    mutationFn: () => api.addMember({ email: email.trim(), setup, ...(name.trim() ? { name: name.trim() } : {}) }),
     onSuccess: async (answer) => {
       await refreshAll();
       setLink(answer.invite_url);
@@ -146,13 +222,9 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
         </div>
       ) : (
         <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
-          {noTelemetry ? (
-            <Note>
-              Telemetry is not set up yet, so the email asks them to install the CLI and the Claude Code mod. Create an organization token under Settings and roll out telemetry first, and invites say there is nothing to install.
-            </Note>
-          ) : null}
           <Field label="Work email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
           <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <SetupField setup={setup} onChange={setSetup} sendsTelemetry={sendsTelemetry} />
           <FormError error={invite.error} />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -171,6 +243,7 @@ const outcomeText: Record<string, string> = { invite: "invite", update: "change"
 function ImportDialog({ onClose }: { onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [sendInvites, setSendInvites] = useState(true);
+  const [setup, setSetup, sendsTelemetry] = useSetup();
   const preview = useQuery({
     queryKey: ["people-import-preview", file?.name, file?.size, file?.lastModified],
     enabled: file !== null,
@@ -185,11 +258,12 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   const save = useMutation({
     mutationFn: () => {
       if (!preview.data) throw new Error("Choose a file first.");
-      return api.importPeople({ csv: preview.data.csv, preview: false, send_invites: sendInvites });
+      return api.importPeople({ csv: preview.data.csv, preview: false, send_invites: sendInvites, setup });
     },
     onSuccess: async (done) => {
       await refreshAll();
-      notify(`${String(done.invited)} invited, ${String(done.updated)} changed`);
+      // People added without an invite are not "invited": People offers to send theirs.
+      notify(sendInvites ? `${String(done.invited)} invited, ${String(done.updated)} changed${done.uninvited ? `, ${counted(done.invites_sent, "invite")} sent in all` : ""}` : `${String(done.invited)} added without an invite, ${String(done.updated)} changed`);
       onClose();
     },
   });
@@ -202,7 +276,8 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         {preview.isFetching ? <Loading /> : null}
         <FormError error={preview.error} />
         {read ? <ImportPreview read={read} /> : null}
-        <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label="Email each new person an invite" />
+        <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label={read?.uninvited ? "Email an invite to each new person and to everyone in the file not invited yet" : "Email each new person an invite"} />
+        {sendInvites ? <SetupField setup={setup} onChange={setSetup} sendsTelemetry={sendsTelemetry} /> : null}
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -218,6 +293,7 @@ function ImportPreview({ read }: { read: PeopleImported }) {
     <div className="flex flex-col gap-3">
       <p className="text-small text-ink-soft">
         {`${String(read.invited)} to invite, ${String(read.updated)} to change.`}
+        {read.uninvited ? ` ${String(read.uninvited)} in the file ${read.uninvited === 1 ? "was" : "were"} never sent an invite.` : ""}
         {read.new_values.length ? ` New values: ${read.new_values.join(", ")}.` : ""}
         {read.moves ? ` ${String(read.moves)} ${read.moves === 1 ? "message" : "messages"} on no person will move to the people in the file.` : ""}
       </p>
@@ -257,11 +333,28 @@ function TelemetryIds() {
   );
 }
 
+// Docs: People, spend on no person. A line at the top of People, so the
+// spend is seen without scrolling past every member.
+function NoPersonSummary() {
+  const telemetry = useQuery({ queryKey: ["telemetry-people"], queryFn: api.telemetryPeople });
+  const data = telemetry.data;
+  if (!data?.no_person_messages) return null;
+  return (
+    <Note tone="exception">
+      {`${counted(data.no_person_messages, "message")}, `}
+      <SpendCost cost={data.no_person_cost} messages={data.no_person_messages} notPriced={data.no_person_not_priced} currency={data.currency} inline />
+      {", on no person. "}
+      <a className="text-accent hover:underline" href="#no-person">Say whose they are</a>
+    </Note>
+  );
+}
+
 function NoPerson({ data }: { data: TelemetryPeople }) {
   const noId = data.no_id;
   const personName = usePersonName();
   return (
     <Section
+      id="no-person"
       title="Spend on no person"
       flush
       badge={data.no_person_messages ? <Badge tone="exception">{counted(data.no_person_messages, "message")}</Badge> : undefined}
@@ -269,7 +362,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
     >
       {data.no_person_messages ? (
         <p className="px-5 pb-3 text-small text-ink-soft">
-          <Amount value={data.no_person_cost} currency={data.currency} /> on no person.
+          <SpendCost cost={data.no_person_cost} messages={data.no_person_messages} notPriced={data.no_person_not_priced} currency={data.currency} inline /> on no person.
         </p>
       ) : (
         <p className="px-5 pb-4 text-small text-muted">Every message names a member.</p>
@@ -283,7 +376,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
           columns={[
             { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}{u.claims_token_holder ? <Badge tone="exception">claimed through the shared token</Badge> : null}</span> },
             { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
-            { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
+            { key: "cost", header: "Cost", align: "right", cell: (u) => <SpendCost cost={u.cost} messages={u.messages} notPriced={u.not_priced} currency={data.currency} /> },
             { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
             { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
             // A member with a token of their own is named by it alone, or by a gateway token's sign-in: no id moves these to them.
@@ -306,7 +399,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
               { key: "host", header: "Machine", cell: (n: NoIdSpend) => <span className="text-ink-soft">{n.host ?? "not named"}</span> },
               { key: "messages", header: "Messages", align: "right", cell: (n: NoIdSpend) => n.messages },
               { key: "sessions", header: "Sessions", align: "right", wide: true, cell: (n: NoIdSpend) => n.sessions },
-              { key: "cost", header: "Cost", align: "right", cell: (n: NoIdSpend) => <Amount value={n.cost} currency={data.currency} /> },
+              { key: "cost", header: "Cost", align: "right", cell: (n: NoIdSpend) => <SpendCost cost={n.cost} messages={n.messages} notPriced={n.not_priced} currency={data.currency} /> },
               { key: "last", header: "Last", wide: true, cell: (n: NoIdSpend) => <span className="text-muted">{formatDate(n.last_at)}</span> },
             ]}
           />

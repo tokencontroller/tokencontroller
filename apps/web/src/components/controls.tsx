@@ -11,6 +11,30 @@ export function Amount({ value, currency = "USD", signed = false, missing }: { v
   return <MoneyText value={value === null || value === undefined ? null : fromDecimal(value, currency)} signed={signed} {...(missing ? { missing } : {})} />;
 }
 
+/**
+ * The cost of messages on no person: "not priced yet" when none has a
+ * figure, as on Bills and Reports, never 0.00; else the cost, and how many
+ * have no figure yet.
+ */
+export function SpendCost({ cost, messages, notPriced, currency, inline = false }: { cost: string; messages: number; notPriced: number; currency: string; inline?: boolean }): ReactNode {
+  if (messages > 0 && notPriced >= messages) return <Amount value={null} />;
+  const more = notPriced ? `${String(notPriced)} not priced yet` : null;
+  if (inline) {
+    return (
+      <span>
+        <Amount value={cost} currency={currency} />
+        {more ? <span className="text-exception">{` (and ${more})`}</span> : null}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex flex-col items-end">
+      <Amount value={cost} currency={currency} />
+      {more ? <span className="text-caption text-exception">{more}</span> : null}
+    </span>
+  );
+}
+
 /** A date range and an as-of date, as every report takes (docs: Reading reports). */
 export interface RangeState {
   from: string;

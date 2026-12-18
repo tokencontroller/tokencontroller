@@ -16,7 +16,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::Role;
-use super::members::{self, MemberStatus};
+use super::members::{self, InviteSetup, MemberStatus};
 use crate::AppState;
 use crate::error::ApiError;
 use crate::events::json::TagsSchema;
@@ -44,9 +44,14 @@ pub struct PeopleImport {
     /// Only check the file and answer what an import would do.
     #[serde(default)]
     pub preview: bool,
-    /// Email an invite to each new person. Default: yes.
+    /// Email an invite to each new person, and to each member in the file
+    /// who was invited and never sent one. Default: yes.
     #[serde(default = "yes")]
     pub send_invites: bool,
+    /// How the invites tell people to send usage. Default: `telemetry`
+    /// when the organization sends telemetry, else `install`.
+    #[serde(default)]
+    pub setup: Option<InviteSetup>,
 }
 
 const fn yes() -> bool {
@@ -97,6 +102,13 @@ pub struct PeopleImported {
     pub invited: usize,
     /// Members on record changed.
     pub updated: usize,
+    /// Members on record in the file who were invited and never sent the
+    /// invite, such as after an import without invites. An import with
+    /// `send_invites` sends it.
+    pub uninvited: usize,
+    /// Invites mailed by this import: the new people's and the uninvited
+    /// members'. 0 in a preview or without `send_invites`.
+    pub invites_sent: usize,
     /// Attribute values added because a row named them, such as `team: data`.
     pub new_values: Vec<String>,
     /// Rows with an error. An import with any is refused.
@@ -114,6 +126,8 @@ struct Known {
     role: Role,
     attributes: BTreeMap<String, String>,
     other_ids: Vec<String>,
+    /// Invited, not signed in, and never sent the invite.
+    uninvited: bool,
 }
 
 /// One row read from the file, before it is checked against the record.
@@ -154,13 +168,7 @@ pub(super) async fn import_people(
     let organization_id = member.organization_id;
 
     let (columns, read) = parse(&request.csv)?;
-    for column in &columns {
-        if tags::kind_of(&state.db, organization_id, column).await? != Some(tags::Kind::Attribute) {
-            return Err(ApiError::BadRequest(format!(
-                "The column {column:?} is no attribute name of the organization. Add it under Attributes, or leave the column out."
-            )));
-        }
-    }
+    check_columns(&state, organization_id, &columns).await?;
     let known = known_members(&state, organization_id).await?;
     let taken_ids = super::other_ids::people_by_id(&state.db, organization_id).await?;
     let domains = sqlx::query_scalar!(
@@ -192,6 +200,7 @@ pub(super) async fn import_people(
     let invited = count(ImportOutcome::Invite);
     let updated = count(ImportOutcome::Update);
     let errors = count(ImportOutcome::Error);
+    let uninvited = uninvited_in(&rows, &known);
     let mut answer = PeopleImported {
         new_values: new_values
             .iter()
@@ -200,6 +209,8 @@ pub(super) async fn import_people(
         rows,
         invited,
         updated,
+        uninvited: uninvited.len(),
+        invites_sent: 0,
         errors,
         moves,
         imported: false,
@@ -215,7 +226,7 @@ pub(super) async fn import_people(
             first.error.as_deref().unwrap_or_default()
         )));
     }
-    let codes = write(
+    let new_people = write(
         &state,
         &log,
         &caller,
@@ -234,18 +245,46 @@ pub(super) async fn import_people(
         None,
     );
     if request.send_invites {
-        for (person_id, code) in codes {
-            members::send_invite(
-                &state,
-                member.person_id,
-                person_id,
-                &members::invite_url(&state.config, &code),
-            )
-            .await?;
-        }
+        let due: Vec<Uuid> = new_people.into_iter().chain(uninvited).collect();
+        answer.invites_sent = members::send_unsent(
+            &state,
+            member.person_id,
+            organization_id,
+            Some(&due),
+            request.setup,
+        )
+        .await?
+        .sent;
     }
     answer.imported = true;
     Ok(Json(answer))
+}
+
+/// Refuses a column that is no attribute name of the organization.
+async fn check_columns(
+    state: &AppState,
+    organization_id: Uuid,
+    columns: &[String],
+) -> Result<(), ApiError> {
+    for column in columns {
+        if tags::kind_of(&state.db, organization_id, column).await? != Some(tags::Kind::Attribute) {
+            return Err(ApiError::BadRequest(format!(
+                "The column {column:?} is no attribute name of the organization. Add it under Attributes, or leave the column out."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The members on record in good rows who were invited and never sent the
+/// invite.
+fn uninvited_in(rows: &[ImportRow], known: &BTreeMap<String, Known>) -> Vec<Uuid> {
+    rows.iter()
+        .filter(|row| row.error.is_none())
+        .filter_map(|row| known.get(&row.email))
+        .filter(|found| found.uninvited)
+        .map(|found| found.id)
+        .collect()
 }
 
 /// Sets on each good row how many messages on _no person_ move to it, and
@@ -398,7 +437,7 @@ async fn check_room(
 }
 
 /// Writes an import that has no error, in one transaction. Returns each
-/// new person with their invite code.
+/// new person, whose invite is not sent yet.
 async fn write(
     state: &AppState,
     log: &Log,
@@ -407,7 +446,7 @@ async fn write(
     known: &BTreeMap<String, Known>,
     rows: &[ImportRow],
     new_values: &BTreeSet<(String, String)>,
-) -> Result<Vec<(Uuid, String)>, ApiError> {
+) -> Result<Vec<Uuid>, ApiError> {
     let organization_id = log.organization_id;
     let slug = sqlx::query_scalar!(
         "SELECT slug FROM organizations WHERE id = $1",
@@ -464,7 +503,7 @@ async fn write(
                     Some(caller),
                 )
                 .await?;
-                invites.push((person_id, code));
+                invites.push(person_id);
                 person_id
             }
             (ImportOutcome::Update, Some(found)) => {
@@ -525,6 +564,8 @@ async fn known_members(
                     role: member.role,
                     attributes: member.attributes,
                     other_ids: member.other_ids,
+                    uninvited: member.status == MemberStatus::Invited
+                        && member.invite_sent_at.is_none(),
                 },
             )
         })

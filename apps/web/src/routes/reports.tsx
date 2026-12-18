@@ -12,7 +12,7 @@ import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { notify } from "@/components/ui/toast";
-import { deviationLabelText, describeFilter, formatTokens, kindName, labelText } from "@/lib/format";
+import { deviationLabelText, describeFilter, describeScope, formatTokens, kindName, labelText } from "@/lib/format";
 import { refreshAll, useMe, usePersonName } from "@/lib/queries";
 
 const groupings = [
@@ -212,6 +212,7 @@ function minusInCsv(value: string): string {
 }
 
 function CostTab({ query }: { query: ReportQuery }) {
+  const me = useMe();
   const report = useQuery({ queryKey: ["report-cost", query], queryFn: () => api.cost(query) });
   const keyText = useKeyText(query.by);
   if (report.error) return <ErrorBox error={report.error} />;
@@ -244,7 +245,7 @@ function CostTab({ query }: { query: ReportQuery }) {
   const rowsMissTotal =
     data.view === "money" && data.rows.length > 1 && data.rows.reduce((sum, r) => sum + cents(r.amount), 0) !== cents(data.total);
   return (
-    <Section title={describeFilter(data.filter)} flush>
+    <Section title={describeScope(data.filter, me.person)} flush>
       <div className="flex flex-wrap items-baseline gap-x-3 px-5 pb-4">
         <span className="text-figure font-semibold num !text-left">{data.view === "share" ? "100 %" : <Amount value={data.total} currency={data.currency} />}</span>
         <AsOf at={data.as_of} />
@@ -369,13 +370,14 @@ function ContractParts({ report: r }: { report: CostReport }) {
 }
 
 function DeviationTab({ query }: { query: ReportQuery }) {
+  const me = useMe();
   const report = useQuery({ queryKey: ["report-deviation", query], queryFn: () => api.deviation(query) });
   const keyText = useKeyText(query.by);
   if (report.error) return <ErrorBox error={report.error} />;
   if (!report.data) return <Loading />;
   const data = report.data;
   return (
-    <Section title={describeFilter(data.filter)} flush hint={<>Deviation is plan minus cost. Positive is favourable. <AsOf at={data.as_of} /></>}>
+    <Section title={describeScope(data.filter, me.person)} flush hint={<>Deviation is plan minus cost. Positive is favourable. <AsOf at={data.as_of} /></>}>
       <MissingRate note={data.missing_rate} />
       <DataTable
         caption="Deviation report"
@@ -403,13 +405,14 @@ function DeviationTab({ query }: { query: ReportQuery }) {
 }
 
 function ForecastTab({ query }: { query: ReportQuery }) {
+  const me = useMe();
   const report = useQuery({ queryKey: ["report-forecast", query], queryFn: () => api.forecast(query) });
   const keyText = useKeyText(query.by);
   if (report.error) return <ErrorBox error={report.error} />;
   if (!report.data) return <Loading />;
   const data = report.data;
   return (
-    <Section title={describeFilter(data.filter)} flush hint="Where cost is heading in this range, from the cost per day of the three ranges of its length before it. Nothing is stored.">
+    <Section title={describeScope(data.filter, me.person)} flush hint="Where cost is heading in this range, from the cost per day of the three ranges of its length before it. Nothing is stored.">
       <MissingRate note={data.missing_rate} />
       <DataTable
         caption="Forecast report"

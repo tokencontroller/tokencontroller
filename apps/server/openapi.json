@@ -2146,6 +2146,45 @@
         }
       }
     },
+    "/api/v1/members/invites": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Mail the invite of everyone invited who was never sent one, such as the\npeople of an import without invites. Org managers only.",
+        "operationId": "send_unsent_invites",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsentInvites"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitesSent"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/members/{id}": {
       "delete": {
         "tags": [
@@ -7366,6 +7405,14 @@
           }
         }
       },
+      "InviteSetup": {
+        "type": "string",
+        "description": "How an invite tells the person to send their agents' usage, which the\norg manager picks when they invite.",
+        "enum": [
+          "telemetry",
+          "install"
+        ]
+      },
       "InviteView": {
         "type": "object",
         "description": "What an invite link shows before sign-in.",
@@ -7402,6 +7449,31 @@
           "no_mail_server": {
             "type": "boolean",
             "description": "Whether this service has no mail server (`TC_SMTP_URL`), so no\nmail was sent and the link has to be passed on by hand."
+          }
+        }
+      },
+      "InvitesSent": {
+        "type": "object",
+        "description": "What sending the invites nobody was sent yet did.",
+        "required": [
+          "sent",
+          "not_sent",
+          "no_mail_server"
+        ],
+        "properties": {
+          "no_mail_server": {
+            "type": "boolean",
+            "description": "Whether this service has no mail server (`TC_SMTP_URL`), so nothing\nwas sent; each person's link is under Send again on People."
+          },
+          "not_sent": {
+            "type": "integer",
+            "description": "Invites that were due and did not go out: the mail server refused\nthem, or there is none.",
+            "minimum": 0
+          },
+          "sent": {
+            "type": "integer",
+            "description": "Invites mailed.",
+            "minimum": 0
           }
         }
       },
@@ -7615,7 +7687,8 @@
           "filters",
           "other_ids",
           "status",
-          "invited_at"
+          "invited_at",
+          "invite_sent_at"
         ],
         "properties": {
           "attributes": {
@@ -7636,6 +7709,14 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invite_sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When their invite was last mailed. `null` when it never was, such\nas after an import without invites or on a service with no mail\nserver: People offers to send it."
           },
           "invited_at": {
             "type": "string",
@@ -8135,6 +8216,17 @@
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "Default: agent manager."
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InviteSetup",
+                "description": "How the invite tells them to send usage. Default: `telemetry` when\nthe organization sends telemetry (`sends_telemetry` on the\norganization), else `install`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -8770,6 +8862,7 @@
           "messages",
           "sessions",
           "cost",
+          "not_priced",
           "last_at"
         ],
         "properties": {
@@ -8795,6 +8888,12 @@
           "messages": {
             "type": "integer",
             "format": "int64",
+            "minimum": 0
+          },
+          "not_priced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of them with no cost figure: not priced yet, or a count\nerror.",
             "minimum": 0
           },
           "sessions": {
@@ -8923,6 +9022,7 @@
           "approval",
           "sign_in_domains",
           "keep_content_text",
+          "sends_telemetry",
           "created_at"
         ],
         "properties": {
@@ -8956,6 +9056,10 @@
           "reporting_currency": {
             "type": "string",
             "description": "The one currency figures are shown in, such as `EUR`. The price\ntable is in US dollars."
+          },
+          "sends_telemetry": {
+            "type": "boolean",
+            "description": "Whether the organization collects its agents' usage by telemetry:\nan organization token in force, or telemetry has arrived. Invites\nthen say there is nothing to install unless the inviter picks\notherwise."
           },
           "sign_in_domains": {
             "type": "array",
@@ -9128,7 +9232,18 @@
           },
           "send_invites": {
             "type": "boolean",
-            "description": "Email an invite to each new person. Default: yes."
+            "description": "Email an invite to each new person, and to each member in the file\nwho was invited and never sent one. Default: yes."
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InviteSetup",
+                "description": "How the invites tell people to send usage. Default: `telemetry`\nwhen the organization sends telemetry, else `install`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9139,6 +9254,8 @@
           "rows",
           "invited",
           "updated",
+          "uninvited",
+          "invites_sent",
           "new_values",
           "errors",
           "moves",
@@ -9159,6 +9276,11 @@
             "description": "New people invited.",
             "minimum": 0
           },
+          "invites_sent": {
+            "type": "integer",
+            "description": "Invites mailed by this import: the new people's and the uninvited\nmembers'. 0 in a preview or without `send_invites`.",
+            "minimum": 0
+          },
           "moves": {
             "type": "integer",
             "format": "int64",
@@ -9177,6 +9299,11 @@
             "items": {
               "$ref": "#/components/schemas/ImportRow"
             }
+          },
+          "uninvited": {
+            "type": "integer",
+            "description": "Members on record in the file who were invited and never sent the\ninvite, such as after an import without invites. An import with\n`send_invites` sends it.",
+            "minimum": 0
           },
           "updated": {
             "type": "integer",
@@ -11025,6 +11152,7 @@
           "currency",
           "no_person_messages",
           "no_person_cost",
+          "no_person_not_priced",
           "no_person",
           "no_id",
           "claimed",
@@ -11064,6 +11192,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Messages on _no person_.",
+            "minimum": 0
+          },
+          "no_person_not_priced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of them with no cost figure: not priced yet, or a count\nerror. They add nothing to `no_person_cost`.",
             "minimum": 0
           },
           "token_mismatches": {
@@ -11193,6 +11327,7 @@
           "id",
           "messages",
           "cost",
+          "not_priced",
           "hosts",
           "also",
           "last_at"
@@ -11240,6 +11375,29 @@
             "format": "int64",
             "description": "Messages on _no person_ that carry it.",
             "minimum": 0
+          },
+          "not_priced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of them with no cost figure: not priced yet, or a count\nerror. When it is all of them, `cost` is no figure either.",
+            "minimum": 0
+          }
+        }
+      },
+      "UnsentInvites": {
+        "type": "object",
+        "description": "Which invites to send at once.",
+        "properties": {
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InviteSetup",
+                "description": "How the invites tell people to send usage. Default: `telemetry`\nwhen the organization sends telemetry, else `install`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

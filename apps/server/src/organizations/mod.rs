@@ -56,6 +56,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(members::update_member, members::remove_member))
         .routes(routes!(members::set_filters))
         .routes(routes!(members::resend_invite))
+        .routes(routes!(members::send_unsent_invites))
         .routes(routes!(members::show_invite))
         .routes(routes!(rules::list_rules, rules::add_rule))
         .routes(routes!(rules::get_my_rules, rules::set_my_rules))

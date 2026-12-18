@@ -47,6 +47,9 @@ test("an agent manager sees only her own cost", async ({ page }) => {
   const cost = page.getByRole("table", { name: "Cost report" });
   await expect(cost.locator("tr").filter({ hasText: "KD-1" }).getByText("$580.00").filter({ visible: true })).toBeVisible();
   await expect(cost.getByText("$700.00").filter({ visible: true })).toBeVisible();
+  // The report is headed with what she may view, not the whole organization.
+  await expect(page.getByRole("heading", { name: "Your own messages" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Whole organization" })).toHaveCount(0);
 });
 
 // Docs: Reading reports, seat plan fees; Bills, seat plans and clients.

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { api } from "@/api/endpoints";
-import { Amount, AsOf } from "@/components/controls";
+import { Amount, AsOf, SpendCost } from "@/components/controls";
 import { Badge, LabelBadge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
 import { ErrorBox, Kpi, KpiRow, Loading, Note, PageHeader, Section, linkClass } from "@/components/ui/display";
@@ -95,6 +95,7 @@ export function OverviewPage(): ReactNode {
           ) : null}
         </>
       )}
+      {orgManager ? <NoPersonTotal /> : null}
 
       {orgManager && reconciliation.data ? (
         <Section title="Checks" flush hint={`Each bill of ${formatRange(range.from, range.to)} under its contract.`} actions={<Link to="/bills" className={linkClass}>Bills</Link>}>
@@ -189,6 +190,23 @@ const stepsSeenKey = (organization: string) => `tc-first-steps-seen-${organizati
 // steps unfinished gets a done panel that points to the first report and
 // stays until hidden: it never vanishes on its own when the first message
 // arrives. An organization that was never unfinished here sees none.
+// Docs: People, spend on no person. Telemetry whose agent named no member,
+// all of it so far: People says whose it may be.
+function NoPersonTotal() {
+  const telemetry = useQuery({ queryKey: ["telemetry-people"], queryFn: api.telemetryPeople });
+  const data = telemetry.data;
+  if (!data?.no_person_messages) return null;
+  return (
+    <Note tone="exception">
+      <span className="font-medium">On no person: </span>
+      {`${counted(data.no_person_messages, "message")} so far, `}
+      <SpendCost cost={data.no_person_cost} messages={data.no_person_messages} notPriced={data.no_person_not_priced} currency={data.currency} inline />
+      {". Their agents named no member. "}
+      <Link to="/people" hash="no-person" className={linkClass}>Say whose they are</Link>
+    </Note>
+  );
+}
+
 function FirstSteps() {
   const me = useMe();
   const [hidden, setHidden] = useState(() => localStorage.getItem(stepsHiddenKey(me.organization.id)) === "1");

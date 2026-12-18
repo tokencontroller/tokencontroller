@@ -47,6 +47,24 @@ test("an agent manager's overview is her own cost", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Your sessions to check" })).toBeVisible();
 });
 
+// Docs: People, spend on no person. An org manager sees on the Overview
+// what waits on no person, and goes to People to say whose it is; an agent
+// manager does not.
+test("the org manager sees the spend on no person", async ({ page }) => {
+  await signIn(page, "nadia");
+  await expect(page.getByText("7 messages so far,")).toBeVisible();
+  await expect(page.getByText("1 not priced yet")).toBeVisible();
+  await page.getByRole("link", { name: "Say whose they are" }).click();
+  await expect(page).toHaveURL(/\/people#no-person$/);
+  await expect(page.getByRole("heading", { name: "Spend on no person" })).toBeVisible();
+});
+
+test("an agent manager's overview has no spend on no person", async ({ page }) => {
+  await signIn(page, "mara");
+  await expect(page.getByRole("heading", { name: "Your sessions to check" })).toBeVisible();
+  await expect(page.getByText("On no person:")).toHaveCount(0);
+});
+
 // Docs: Overview, quick start. A new organization sees its first steps; each
 // is done from its own data, and the panel goes once all four are done.
 test("a new organization sees its first steps until they are done", async ({ page }) => {

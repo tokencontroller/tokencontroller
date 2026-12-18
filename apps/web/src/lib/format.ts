@@ -79,6 +79,18 @@ export function describeFilter(filter: Tags): string {
   return parts.length ? parts.join(" and ") : "Whole organization";
 }
 
+/**
+ * A report's heading: its filter, within what the reader may view. An org
+ * manager views the whole organization; a people manager their filters; an
+ * agent manager their own messages, never "Whole organization".
+ */
+export function describeScope(filter: Tags, reader: { role: string; filters: Tags[] }): string {
+  const asked = Object.keys(filter).length ? describeFilter(filter) : null;
+  if (reader.role === "org_manager") return asked ?? "Whole organization";
+  const scope = reader.role === "people_manager" && reader.filters.length ? reader.filters.map(describeFilter).join(" or ") : "Your own messages";
+  return asked ? `${asked}, within ${scope}` : scope;
+}
+
 /** A person's name, or their email until they have one. */
 export function displayName(person: { name: string; email: string }): string {
   return person.name.trim() || person.email;

@@ -1267,6 +1267,45 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_message_on_no_person_the_table_cannot_price_is_counted_not_priced(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // A call of a model the table has no row for, naming an address that is
+    // no member.
+    let mut unpriced = export_with("s-new", &[("user.email", "new@kestrel.example")]);
+    if let Some(slot) =
+        unpriced.pointer_mut("/resourceLogs/0/scopeLogs/0/logRecords/0/attributes/2")
+    {
+        *slot = json!({ "key": "model", "value": { "stringValue": "gemini-made-up-9" } });
+    }
+    let sent = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        &kestrel.organization_token,
+        "application/json",
+        serde_json::to_vec(&unpriced).unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent.status, StatusCode::OK);
+    let (status, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{people}");
+    // Counted as not priced, so People shows "not priced yet", not 0.00.
+    assert_eq!(people["no_person_messages"], 1, "{people}");
+    assert_eq!(people["no_person_not_priced"], 1, "{people}");
+    assert_eq!(people["no_person"][0]["messages"], 1);
+    assert_eq!(people["no_person"][0]["not_priced"], 1);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_import_preview_says_which_no_person_messages_move(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     for body in [

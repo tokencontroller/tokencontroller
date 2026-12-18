@@ -152,11 +152,12 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     other_ids: [],
     status: "invited",
     invited_at: now(),
+    invite_sent_at: now(),
     joined_at: null,
   };
   return {
     ...db,
-    organization: { ...db.organization, id: "0e000000-0000-4000-8000-000000000002", name, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), reporting_currency: sign_up.reporting_currency?.toUpperCase() ?? "USD", approval: false, cutoff: null, sign_in_domains: [], created_at: now() },
+    organization: { ...db.organization, sends_telemetry: false, id: "0e000000-0000-4000-8000-000000000002", name, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), reporting_currency: sign_up.reporting_currency?.toUpperCase() ?? "USD", approval: false, cutoff: null, sign_in_domains: [], created_at: now() },
     people: [founder],
     invites: [],
     tagValues: [],
@@ -680,7 +681,8 @@ export const handlers = [
   http.get(`${API}/me`, member(({ db, me }) => HttpResponse.json({ credential: "session", person: me, organization: { id: db.organization.id, name: db.organization.name, slug: db.organization.slug }, org_manager_notice: null }))),
 
   // The organization
-  http.get(`${API}/organization`, member(({ db }) => HttpResponse.json({ ...db.organization, cutoff: db.cutoff.cutoff }))),
+  // Mirrors organizations::sends_telemetry: an organization token in force, or telemetry arrived.
+  http.get(`${API}/organization`, member(({ db }) => HttpResponse.json({ ...db.organization, sends_telemetry: db.organization.sends_telemetry || db.tokens.some((t) => t.kind === "organization"), cutoff: db.cutoff.cutoff }))),
   http.patch(
     `${API}/organization`,
     member(async ({ db, request }) => {
@@ -698,7 +700,7 @@ export const handlers = [
   http.post(
     `${API}/members`,
     member(async ({ db, request }) => {
-      const body = (await request.json()) as { email: string; name?: string; role?: Role; attributes?: Tags };
+      const body = (await request.json()) as { email: string; name?: string; role?: Role; attributes?: Tags; setup?: string };
       if (db.people.some((p) => p.email.toLowerCase() === body.email.toLowerCase() && p.status !== "removed")) return error(409, "conflict", "Someone with this email is already a member.");
       const person: Member = {
         id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`,
@@ -710,6 +712,7 @@ export const handlers = [
         other_ids: [],
         status: "invited",
         invited_at: now(),
+        invite_sent_at: now(),
         joined_at: null,
       };
       db.people.push(person);
@@ -723,7 +726,8 @@ export const handlers = [
   // role, other_ids and attribute names; nothing is written while a row has
   // an error.
   http.post(`${API}/members/import`, member(async ({ db, request }) => {
-    const body = (await request.json()) as { csv: string; preview?: boolean };
+    const body = (await request.json()) as { csv: string; preview?: boolean; send_invites?: boolean };
+    const sendInvites = body.send_invites ?? true;
     const lines = body.csv.replace(/^\uFEFF/, "").split(/\r?\n/);
     const separator = (lines[0] ?? "").split(";").length > (lines[0] ?? "").split(",").length ? ";" : ",";
     const headers = (lines[0] ?? "").split(separator).map((h) => h.trim().toLowerCase());
@@ -763,7 +767,9 @@ export const handlers = [
       } satisfies ImportRow;
     });
     if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
-    const answer = { rows, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, moves: rows.reduce((sum, r) => sum + r.moves, 0), new_values: [...newValues].sort(), imported: false };
+    // Members in the file invited and never sent the invite: an import with invites sends theirs.
+    const uninvited = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at && rows.some((r) => !r.error && r.email === p.email));
+    const answer = { rows, uninvited: uninvited.length, invites_sent: 0, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, moves: rows.reduce((sum, r) => sum + r.moves, 0), new_values: [...newValues].sort(), imported: false };
     if (body.preview) return HttpResponse.json(answer);
     const first = rows.find((r) => r.error);
     if (first) return error(400, "bad_request", `Line ${String(first.line)}: ${first.error ?? ""} Nothing was imported; fix the file and try again.`);
@@ -776,12 +782,13 @@ export const handlers = [
       if (found) {
         Object.assign(found, { name: r.name, other_ids: r.other_ids, attributes: { ...found.attributes, ...r.attributes } });
       } else {
-        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), joined_at: null };
+        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), invite_sent_at: sendInvites ? now() : null, joined_at: null };
         db.people.push(person);
         db.invites.push({ code: `${db.organization.slug}-${String(db.nextId++).slice(-4)}`, person: person.id });
       }
     }
-    return HttpResponse.json({ ...answer, imported: true });
+    if (sendInvites) for (const p of uninvited) p.invite_sent_at = now();
+    return HttpResponse.json({ ...answer, invites_sent: sendInvites ? answer.invited + uninvited.length : 0, imported: true });
   }, "org_manager")),
   http.patch(
     `${API}/members/:id`,
@@ -818,8 +825,15 @@ export const handlers = [
     const person = db.people.find((p) => p.id === params.id);
     if (!person) return error(404, "not_found", "No such member.");
     const code = db.invites.find((i) => i.person === person.id)?.code ?? "kestrel-0000";
+    person.invite_sent_at = now();
     return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: false });
   }, "people_manager")),
+  // Mirrors POST /members/invites: everyone invited and never sent the invite gets it.
+  http.post(`${API}/members/invites`, member(({ db }) => {
+    const due = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at);
+    for (const p of due) p.invite_sent_at = now();
+    return HttpResponse.json({ sent: due.length, not_sent: 0, no_mail_server: false });
+  }, "org_manager")),
   http.delete(`${API}/members/:id`, member(({ db, params, me }) => {
     const person = db.people.find((p) => p.id === params.id);
     if (!person) return error(404, "not_found", "No such member.");

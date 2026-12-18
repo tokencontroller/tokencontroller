@@ -1,7 +1,7 @@
 //! People against a real Postgres database: importing members from a CSV
 //! file, and the member limit an import meets (docs: Account > People).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use tokencontroller_core::NoExtension;
 use tokencontroller_server::sign_in::secret;
 use tokencontroller_server::{AppState, Config, router};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -37,6 +38,74 @@ fn config() -> Config {
 
 fn app(pool: &PgPool) -> Router {
     router(AppState::new(pool.clone(), config(), Arc::new(NoExtension)))
+}
+
+/// The app with a mail server at `smtp`.
+fn app_with_mail(pool: &PgPool, smtp: String) -> Router {
+    let config = Config {
+        smtp_url: Some(smtp),
+        smtp_from: Some("Token Controller <mail@fernhill.example>".to_owned()),
+        ..config()
+    };
+    router(AppState::new(pool.clone(), config, Arc::new(NoExtension)))
+}
+
+/// A mail server that accepts everything and keeps each message's data.
+async fn fake_smtp() -> TestResult<(String, Arc<Mutex<Vec<String>>>)> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("smtp://{}", listener.local_addr()?);
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let keep = Arc::clone(&received);
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let keep = Arc::clone(&keep);
+            tokio::spawn(async move {
+                let _served = serve_smtp(socket, keep).await;
+            });
+        }
+    });
+    Ok((url, received))
+}
+
+async fn serve_smtp(
+    socket: tokio::net::TcpStream,
+    keep: Arc<Mutex<Vec<String>>>,
+) -> TestResult<()> {
+    let (read, mut write) = socket.into_split();
+    let mut lines = BufReader::new(read).lines();
+    write.write_all(b"220 fake ESMTP\r\n").await?;
+    let mut data: Option<String> = None;
+    while let Some(line) = lines.next_line().await? {
+        if let Some(body) = data.as_mut() {
+            if let Some(soft) = line.strip_suffix('=') {
+                body.push_str(soft);
+                continue;
+            }
+            if line == "." {
+                keep.lock()
+                    .map_err(|_| "poisoned")?
+                    .push(data.take().unwrap_or_default());
+                write.write_all(b"250 queued\r\n").await?;
+            } else {
+                body.push_str(&line);
+                body.push('\n');
+            }
+            continue;
+        }
+        let command = line.to_uppercase();
+        if command.starts_with("EHLO") || command.starts_with("HELO") {
+            write.write_all(b"250 fake\r\n").await?;
+        } else if command.starts_with("DATA") {
+            data = Some(String::new());
+            write.write_all(b"354 go\r\n").await?;
+        } else if command.starts_with("QUIT") {
+            write.write_all(b"221 bye\r\n").await?;
+            break;
+        } else {
+            write.write_all(b"250 ok\r\n").await?;
+        }
+    }
+    Ok(())
 }
 
 struct Answer {
@@ -303,4 +372,129 @@ async fn an_import_past_the_member_limit_is_refused(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(fits.status, StatusCode::OK, "{}", fits.text);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn people_imported_without_invites_are_invited_later_in_one_go(pool: PgPool) {
+    let (smtp, mails) = fake_smtp().await.unwrap();
+    let app = app_with_mail(&pool, smtp);
+    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
+        .await
+        .unwrap();
+    let file = "email,name\n\
+                arjun@fernhill.example,Arjun Rao\n\
+                mei@fernhill.example,Mei Lin\n\
+                tomas@fernhill.example,Tomas Berg\n";
+    let imported = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": file, "send_invites": false})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported.status, StatusCode::OK, "{}", imported.text);
+    assert_eq!(imported.json["invites_sent"], 0);
+    assert!(mails.lock().unwrap().is_empty());
+    let members = send(&app, Method::GET, "/api/v1/members", &priya, None)
+        .await
+        .unwrap();
+    let arjun = member(&members.json, "arjun@fernhill.example").unwrap();
+    assert_eq!(arjun["status"], "invited");
+    assert_eq!(arjun["invite_sent_at"], Value::Null);
+    assert_ne!(
+        member(&members.json, "priya@fernhill.example").unwrap()["status"],
+        "invited"
+    );
+
+    // Importing the file again says who still has no invite, not "0 to
+    // invite".
+    let again = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": file, "preview": true})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.json["invited"], 0);
+    assert_eq!(again.json["uninvited"], 3);
+
+    // One action sends all three, with the steps the org manager picked.
+    let sent = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/invites",
+        &priya,
+        Some(json!({"setup": "telemetry"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.text);
+    assert_eq!(sent.json["sent"], 3);
+    assert_eq!(sent.json["not_sent"], 0);
+    let received = mails.lock().unwrap().clone();
+    assert_eq!(received.len(), 3);
+    for mail in &received {
+        assert!(mail.contains("Nothing to install"), "{mail}");
+        assert!(!mail.contains("brew install tc"), "{mail}");
+    }
+    let members = send(&app, Method::GET, "/api/v1/members", &priya, None)
+        .await
+        .unwrap();
+    assert_ne!(
+        member(&members.json, "mei@fernhill.example").unwrap()["invite_sent_at"],
+        Value::Null
+    );
+
+    // Nobody is left, so nothing goes out twice; a resend keeps the steps
+    // the invite was sent with.
+    let twice = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/invites",
+        &priya,
+        Some(json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(twice.json["sent"], 0);
+    let arjun_id = arjun["id"].as_str().unwrap();
+    let resent = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/members/{arjun_id}/invite"),
+        &priya,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(resent.status, StatusCode::OK, "{}", resent.text);
+    let received = mails.lock().unwrap().clone();
+    assert_eq!(received.len(), 4);
+    assert!(received.last().unwrap().contains("Nothing to install"));
+
+    // An invite that asks for the install steps gets them, though the
+    // default would not.
+    let invited = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        &priya,
+        Some(json!({"email": "kira@fernhill.example", "setup": "install"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_ne!(invited.json["member"]["invite_sent_at"], Value::Null);
+    let received = mails.lock().unwrap().clone();
+    assert!(received.last().unwrap().contains("brew install tc"));
+
+    // With no telemetry set up, the organization defaults to install.
+    let organization = send(&app, Method::GET, "/api/v1/organization", &priya, None)
+        .await
+        .unwrap();
+    assert_eq!(organization.json["sends_telemetry"], false);
 }

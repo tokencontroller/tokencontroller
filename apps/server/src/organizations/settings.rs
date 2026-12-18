@@ -33,6 +33,11 @@ pub struct Organization {
     /// tool output, file contents). Off by default: content text is removed
     /// on arrival. Kept text is shown on no screen.
     pub keep_content_text: bool,
+    /// Whether the organization collects its agents' usage by telemetry:
+    /// an organization token in force, or telemetry has arrived. Invites
+    /// then say there is nothing to install unless the inviter picks
+    /// otherwise.
+    pub sends_telemetry: bool,
     /// The cutoff in force: figures up to it are frozen. `null` until an
     /// org manager sets one.
     #[serde(with = "crate::dates::option_day")]
@@ -163,6 +168,7 @@ pub(super) async fn load(
         approval: row.approval,
         sign_in_domains: row.sign_in_domains,
         keep_content_text: row.keep_content_text,
+        sends_telemetry: super::sends_telemetry(db, organization_id).await?,
         cutoff: None,
         created_at: row.created_at,
     })
