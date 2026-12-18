@@ -91,6 +91,9 @@ function groupLabel(by: string | undefined): string {
 function useKeyText(by: string | undefined): (key: string | null | undefined) => string {
   const personName = usePersonName();
   return (key) => {
+    // Every message has a person, if only "no person", so by person the row
+    // without one holds only parts of bills: fees and what no message explains.
+    if ((key === null || key === undefined) && by === "person") return "Bills, not on a person";
     if (key === null || key === undefined) return by ? `no ${by}` : "Total";
     if (by === "person") return personName(key);
     if (by === "label") return labelText[key] ?? key;
@@ -109,11 +112,17 @@ function FeeBase({ plan: p, currency }: { plan: SeatFeePlan; currency: string })
     ) : (
       <>spread over <Amount value={p.base} currency={currency} /> of {what}{sent(p.people)}</>
     );
+  // Under 5 % of the fee (ADR 0040): a few small runs decide where it goes.
+  const thin = p.thin_base ? (
+    <span className="block text-exception">
+      Thin base: the usage is under 5 % of the fee, so a few small runs decide which client pays it. If most seats are used for chat, set {p.split === "usage" ? "All usage or " : ""}Fixed shares on the contract under Bills.
+    </span>
+  ) : null;
   switch (p.split) {
     case "usage":
-      return over(p.contract_kind === "metered" ? "the contract's messages" : "its own messages");
+      return <>{over(p.contract_kind === "metered" ? "the contract's messages" : "its own messages")}{thin}</>;
     case "all_usage":
-      return over("all usage, as set for a chat-only plan");
+      return <>{over("all usage, as set for a chat-only plan")}{thin}</>;
     case "fixed":
       return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
     default:

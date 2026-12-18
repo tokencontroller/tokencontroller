@@ -890,6 +890,106 @@ mod tests {
     }
 
     #[test]
+    fn each_cloud_prices_a_long_sonnet_prompt_at_its_own_long_rows() {
+        let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
+        for row in built_in().unwrap() {
+            table.insert(row).unwrap();
+        }
+        let at = time::macros::datetime!(2026-03-17 10:00 UTC);
+        let cost = |provider: &str, model: &str, region: Option<&str>, input: u64| {
+            let counts: tokencontroller_core::TokenCounts =
+                [(TokenKind::INPUT, input), (TokenKind::OUTPUT, 100_000)]
+                    .into_iter()
+                    .collect();
+            table
+                .cost_for(
+                    Some(&counts),
+                    tokencontroller_core::Priced::model(Some(provider), model).in_region(region),
+                    at,
+                    None,
+                    &tokencontroller_core::Tags::new(),
+                )
+                .unwrap()
+                .amount
+                .map(json::money_exact)
+        };
+        // Sonnet 4.5's 1M context beta: over 200,000 prompt tokens input
+        // costs twice and output 1.5 times, on every route; regional
+        // endpoints add 10 percent on top. 1M input and 0.1M output.
+        let routes = [
+            ("anthropic", "claude-sonnet-4-5", None, "8.25"),
+            ("anthropic", "claude-sonnet-4-5-20250929", None, "8.25"),
+            ("anthropic", "claude-sonnet-4", None, "8.25"),
+            ("azure_foundry", "claude-sonnet-4-5", None, "8.25"),
+            (
+                "aws_bedrock",
+                "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                None,
+                "8.25",
+            ),
+            (
+                "aws_bedrock",
+                "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                None,
+                "9.075",
+            ),
+            ("gcp_vertex", "claude-sonnet-4-5@20250929", None, "8.25"),
+            (
+                "gcp_vertex",
+                "claude-sonnet-4-5@20250929",
+                Some("europe-west1"),
+                "9.075",
+            ),
+        ];
+        for (provider, model, region, expected) in routes {
+            assert_eq!(
+                cost(provider, model, region, 1_000_000).as_deref(),
+                Some(expected),
+                "{provider} {model} {region:?}"
+            );
+        }
+        // At 200,000 the short rows still hold: 0.60 + 1.50.
+        assert_eq!(
+            cost("azure_foundry", "claude-sonnet-4-5", None, 200_000).as_deref(),
+            Some("2.1")
+        );
+        // Sonnet 4.6 has the 1M window at its standard price, and Haiku 4.5
+        // has no long prompt price.
+        assert_eq!(
+            cost("anthropic", "claude-sonnet-4-6", None, 1_000_000).as_deref(),
+            Some("4.5")
+        );
+        assert_eq!(
+            cost(
+                "gcp_vertex",
+                "claude-haiku-4-5",
+                Some("europe-west1"),
+                150_000
+            )
+            .as_deref(),
+            Some("0.715")
+        );
+        // Haiku 5.5 over 100,000 on each cloud: 0.15 * 0.5 + 0.1 * 2.5.
+        for (provider, model, region, expected) in [
+            ("anthropic", "claude-haiku-5-5", None, "0.325"),
+            ("azure_foundry", "claude-haiku-5-5", None, "0.325"),
+            (
+                "aws_bedrock",
+                "global.anthropic.claude-haiku-5-5",
+                None,
+                "0.325",
+            ),
+            ("gcp_vertex", "claude-haiku-5-5", None, "0.325"),
+        ] {
+            assert_eq!(
+                cost(provider, model, region, 150_000).as_deref(),
+                Some(expected),
+                "{provider} {model}"
+            );
+        }
+    }
+
+    #[test]
     fn openais_completion_windows_are_priced_below_standard() {
         let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
         for row in built_in().unwrap() {

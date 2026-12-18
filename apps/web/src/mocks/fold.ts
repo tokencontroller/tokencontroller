@@ -356,6 +356,9 @@ export function feeParts(db: Db): FeePart[] {
         const tags = { ...closeTags(db, { [contract.fee_shares.by]: key }), contract: b.contract };
         weighted.set(JSON.stringify(tags), { tags, weight: percent });
       }
+      // The share on no value: only the contract, on no client.
+      const unassigned = contract.fee_shares.unassigned ?? 0;
+      if (unassigned) weighted.set(JSON.stringify({ contract: b.contract }), { tags: { contract: b.contract }, weight: unassigned });
     } else {
       // Only the plan's own messages, unless it follows all usage; with none
       // the fee stays on the contract.

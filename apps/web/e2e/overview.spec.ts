@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { openFromMenu, signIn } from "./helpers";
 
 // Docs: How it works. The overview opens on this month; last month is the
 // worked month: the cost of what the person may view, the checks of that
@@ -54,4 +54,59 @@ test("a new organization sees its first steps until they are done", async ({ pag
   // Inviting is a first step too, and leads to People.
   await steps.locator("li").filter({ hasText: "Invite your team" }).getByRole("link", { name: "People" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
+});
+
+// Docs: Overview. A new organization with a seat plan's bill and no usage
+// yet: the bill leads, not a big zero.
+test("a month of bills and no usage leads with what was billed", async ({ page }) => {
+  await newOrganization(page, "USD");
+  await openFromMenu(page, "Bills");
+  await page.getByRole("button", { name: "Add a bill" }).first().click();
+  const add = page.getByRole("dialog", { name: "Add a bill" });
+  await add.getByLabel("Name of the new contract").fill("Claude Team");
+  await add.getByLabel("First day").fill("2026-04-01");
+  await add.getByLabel("Last day").fill("2026-04-30");
+  await add.getByLabel("Plan fee").fill("360");
+  await add.getByRole("button", { name: "Add the bill" }).click();
+  await openFromMenu(page, "Overview");
+  await expect(page.getByText("Billed", { exact: true })).toBeVisible();
+  await expect(page.getByText("$360.00").first()).toBeVisible();
+  await expect(page.getByText(/Cost of messages \$0\.00/)).toBeVisible();
+});
+
+// Docs: Bills, by hand. In a euro organization the bill form is in euros.
+test("a euro organization's bill form starts in euros", async ({ page }) => {
+  await newOrganization(page, "EUR");
+  await openFromMenu(page, "Bills");
+  await page.getByRole("button", { name: "Add a bill" }).first().click();
+  await expect(page.getByRole("dialog", { name: "Add a bill" }).getByRole("combobox", { name: /^Currency/ })).toHaveValue("EUR");
+});
+
+async function newOrganization(page: Page, currency: string): Promise<void> {
+  await page.goto("/sign-in");
+  await page.getByLabel("Work email").fill("sabine@lindenblatt.example");
+  await page.getByRole("button", { name: "Email me a link" }).click();
+  await page.getByRole("button", { name: "Open the sign-in link" }).click();
+  await page.getByRole("textbox", { name: "Organization" }).fill("Lindenblatt Digital");
+  await page.getByLabel("Reporting currency").selectOption(currency);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByRole("list", { name: "First steps" })).toBeVisible();
+}
+
+// Docs: Overview, quick start. Someone who saw the first steps unfinished
+// sees them done, with the way to the first report, until they hide them.
+test("first steps say they are done until hidden", async ({ page }) => {
+  await signIn(page, "nadia");
+  await page.evaluate(async () => {
+    const organization = (await (await fetch("/api/v1/organization")).json()) as { id: string };
+    localStorage.setItem(`tc-first-steps-seen-${organization.id}`, "1");
+  });
+  await page.reload();
+  await expect(page.getByText("4 of 4 done")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Reports" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Hide" }).click();
+  await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Your sessions to check" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
 });

@@ -6819,7 +6819,7 @@
       },
       "FeeSharesView": {
         "type": "object",
-        "description": "Fixed shares of a flat contract's fee: a percent for each value of one\ntag or attribute name, adding up to 100.",
+        "description": "Fixed shares of a flat contract's fee: a percent for each value of one\ntag or attribute name, and one on no value, adding up to 100.",
         "required": [
           "by",
           "percents"
@@ -6841,6 +6841,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "unassigned": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The percent on no value of `by`, such as internal work on no\nclient. Reports show it on the row without a value.",
+            "example": 0,
+            "minimum": 0
           }
         }
       },
@@ -7143,6 +7150,10 @@
         "type": "object",
         "description": "The same answer whether or not the address belongs to anyone.",
         "properties": {
+          "no_mail_server": {
+            "type": "boolean",
+            "description": "`true` when this instance has no mail server (`TC_SMTP_URL` is not\nset), so no mail was sent to anyone: the same for every address.\nThe first sign-up's link is then in the service's log, and\n`tokencontroller sign-in-link` prints one for anyone else."
+          },
           "poll_token": {
             "type": [
               "string",
@@ -9535,7 +9546,8 @@
           "contract_from_fallback",
           "a_message_is_wrong",
           "count_errors",
-          "not_priced_models"
+          "not_priced_models",
+          "thin_base"
         ],
         "properties": {
           "a_message_is_wrong": {
@@ -9592,6 +9604,14 @@
             ],
             "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth. Metered: the bill's fixed fee, such as provisioned\nthroughput, when it gives one."
           },
+          "fee_base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Flat, when the fee follows usage: the cost reports spread the fee\nover, the plan's own messages or, for a plan set to follow all\nusage, every message in the range. `null` for fixed shares and a\nmetered contract.",
+            "example": "400.00"
+          },
           "invoiced": {
             "type": "string",
             "description": "The bill as the provider invoiced it, in `invoiced_currency`.",
@@ -9618,6 +9638,10 @@
             "type": "string",
             "description": "Messages of the bill's provider in its range that have no contract.",
             "example": "12.40"
+          },
+          "thin_base": {
+            "type": "boolean",
+            "description": "Whether the fee rests on a thin base: `fee_base` is above zero but\nunder 5 % of the fee, so a few small runs decide where the whole fee\ngoes (ADR 0040). The screen then points to all usage or fixed\nshares."
           },
           "unexplained": {
             "type": "string",
@@ -9817,7 +9841,8 @@
           "contract",
           "contract_kind",
           "split",
-          "fee"
+          "fee",
+          "thin_base"
         ],
         "properties": {
           "base": {
@@ -9863,6 +9888,10 @@
             "type": "string",
             "description": "`usage`: by the cost of the plan's own messages; `all_usage`: by the\ncost of all messages, a chat-only plan's choice; `fixed`: by fixed\nshares; `unsplit`: no messages of its own, unassigned overhead.",
             "example": "usage"
+          },
+          "thin_base": {
+            "type": "boolean",
+            "description": "Whether a flat contract's `base` is above zero but under 5 % of\n`fee`, so a few small runs decide where the whole fee goes (ADR\n0040). Never for a metered contract's provisioned fee. The screen warns\nand points to all usage or fixed shares. `false` where `base` is\n`null`."
           }
         }
       },
@@ -10647,7 +10676,8 @@
             "description": "Ids that named a member, by member. Messages sent with an\norganization token for one person are not here: the token, not the\nagent, named them."
           },
           "currency": {
-            "type": "string"
+            "type": "string",
+            "description": "The currency of every cost: the organization's reporting currency\nat today's rate, or US dollars while that rate is not known."
           },
           "no_id": {
             "type": "array",

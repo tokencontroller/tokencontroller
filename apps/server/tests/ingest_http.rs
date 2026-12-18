@@ -1184,6 +1184,44 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
     );
     assert!(people["no_id"][0]["cost"].is_string());
     assert!(people["no_id"][0]["last_at"].is_string());
+    assert_eq!(people["currency"], "USD");
+    // In a euro organization the costs are in euros at today's rate, as
+    // reports are, never dollars under a euro heading.
+    sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
+        .bind(kestrel.organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES (CURRENT_DATE, 'USD', 1250000000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, euros) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(euros["currency"], "EUR", "{euros}");
+    assert_eq!(euros["no_person_messages"], 2);
+    // The service converts the unrounded cost; converting the rounded
+    // dollars here may differ by a cent at most.
+    let usd = tokencontroller_core::Currency::USD;
+    let eur = tokencontroller_core::Currency::new("EUR").unwrap();
+    let dollars =
+        tokencontroller_core::Money::parse(people["no_person_cost"].as_str().unwrap(), usd)
+            .unwrap();
+    let expected = tokencontroller_core::ExchangeRate::new(usd, eur, "0.8")
+        .unwrap()
+        .convert(dollars)
+        .unwrap();
+    let converted =
+        tokencontroller_core::Money::parse(euros["no_person_cost"].as_str().unwrap(), eur).unwrap();
+    let gap = expected.checked_sub(converted).unwrap().nanos().abs();
+    assert!(gap <= 10_000_000, "{expected:?} {converted:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

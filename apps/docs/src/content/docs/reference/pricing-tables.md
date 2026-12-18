@@ -125,6 +125,16 @@ The prompt of a message is its `input`, `cache_read` and cache write tokens (`ca
 
 Each message is priced on its own, as the provider bills each request on its own. A token entry without `messages` stands for one call with its totals, so send one message per call when calls can be long. To price long prompts yourself, add rows with the threshold in front, such as `above_200k/my-model`.
 
+Each cloud prices a long prompt at its own rows, with its regional price on top where it has one. Claude Sonnet 4.5 and Sonnet 4 had a 1M context window in beta until 30 April 2026; a prompt over 200,000 tokens cost twice the input price and 1.5 times the output price:
+
+| Route | Rows for a prompt over 200,000 | Input, output per million |
+| --- | --- | --- |
+| Claude API, Claude in Microsoft Foundry | `above_200k/claude-sonnet-4-5` | 6.00, 22.50 |
+| Bedrock global profile, Agent Platform (Vertex AI) global | `above_200k/global.anthropic.…`, `above_200k/claude-sonnet-4-5@20250929` | 6.00, 22.50 |
+| Bedrock `eu.`, `us.` and other geographic profiles, Agent Platform regional and multi-region | `above_200k/eu.anthropic.…`, `above_200k/regional/claude-sonnet-4-5@20250929` | 6.60, 24.75 |
+
+Foundry bills Claude at the Claude API's rates, and Sonnet 4.5 runs there on global deployments only. Claude 4.6 and later models, except Haiku 5.5, have their 1M window at the standard price, and Haiku 4.5 has no long prompt price. A cost a client reports, such as Claude Code's own estimate, is never the cost; the [rows that count](#which) are.
+
 ## Not priced yet {#unknown}
 
 | | |
