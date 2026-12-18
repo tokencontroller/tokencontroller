@@ -21,6 +21,11 @@ test("the org manager's overview is the worked month", async ({ page }) => {
   // 950 = direct 700 + project overhead 100 + organization overhead 150.
   await expect(page.getByText("$100.00").first()).toBeVisible();
   await expect(page.getByText("−$567.50").first()).toBeVisible();
+  // Docs: Reports, seat plan fees. Acme's line for the invoice: its 800 of
+  // cost and the Claude Team plan's 200, by the client's name.
+  const invoice = page.getByRole("table", { name: "To invoice" });
+  const acme = invoice.locator("tr").filter({ hasText: /Acme/ });
+  await expect(acme.getByText("$1,000.00").filter({ visible: true })).toBeVisible();
 });
 
 test("an agent manager's overview is her own cost", async ({ page }) => {
