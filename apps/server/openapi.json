@@ -925,6 +925,66 @@
         }
       }
     },
+    "/api/v1/bills/{id}/take-no-contract": {
+      "post": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "Put the messages of a bill's provider in the bill's days that have no\ncontract on the bill's contract: \"Put these on anthropic-api\" beside the\ncheck's line \"Same provider, no contract\". It writes one contract\nassignment per session that holds such a message, as the review list\ndoes, so it wins over every rule and covers each whole session. Org\nmanagers only. Messages that arrive later get their contract as usual.",
+        "operationId": "take_no_contract",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The id of the bill event in force",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractAssignmentResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More sessions than one call may set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No bill in force has this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/contract-assignments": {
       "post": {
         "tags": [

@@ -151,6 +151,15 @@ export function splitOf(db: Db, s: MockSession): { parts: { bp: number; tags: Ta
   return { parts: [{ bp: 10_000, tags: s.ruleTags }], by: Object.keys(s.ruleTags).length ? "rule" : "default" };
 }
 
+/** Whether the agent reported an API key: `sign_in: api-key`, or Claude Code's own route with no signed-in organization (core: rules::sent_with_api_key). */
+export function sentWithApiKey(signals: Record<string, unknown>): boolean {
+  const text = (name: string) => (typeof signals[name] === "string" ? signals[name].trim() : undefined);
+  if (text("organization.id")) return false;
+  const signIn = text("sign_in");
+  if (signIn !== undefined) return signIn.toLowerCase() === "api-key";
+  return text("anthropic.provider") === "firstParty";
+}
+
 /**
  * The contract of a message and how it was found: by hand on the session, a
  * rule, or the provider having one contract only. `null` when none fits.
@@ -159,8 +168,10 @@ export function contractOf(db: Db, s: MockSession, m: MockMessage): { key: strin
   const hand = db.contractAssignments.filter((a) => a.session_id === s.session_id).at(-1);
   if (hand) return { key: hand.contract, by: "hand" };
   if (s.ruleContract) return { key: s.ruleContract, by: "rule" };
-  // A sign-in's own contract is never the fallback (core: State::is_signed_in_contract).
-  const own = db.contracts.filter((c) => c.provider === m.provider && !c.signed_in);
+  // A sign-in's own contract is never the fallback (core: State::is_signed_in_contract),
+  // nor a seat plan for a message the agent reports was sent with an API key (ADR 0045).
+  const apiKey = sentWithApiKey(s.signals);
+  const own = db.contracts.filter((c) => c.provider === m.provider && !c.signed_in && !(apiKey && c.kind === "flat"));
   const only = own.length === 1 ? own[0] : undefined;
   return only ? { key: only.key, by: "fallback" } : null;
 }

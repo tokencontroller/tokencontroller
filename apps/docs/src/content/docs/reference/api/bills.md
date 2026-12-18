@@ -16,6 +16,7 @@ A bill is a provider's figure for one contract over a date range. The service ch
 | `GET /reconciliation` | Each bill against the cost of the messages with its contract in its range. | Org manager |
 | `GET /contracts` | Every contract of the organization, from its bills, its values of `contract` and the rules that created one. | Anyone |
 | `POST /tags/contract/values` | Add a contract with its provider, kind and fee, or change it. | Assign on it, in the web app |
+| `POST /bills/{id}/take-no-contract` | Put the messages of the bill's provider in its days that have no contract on the bill's contract. | Org manager, in the web app |
 | `POST /contracts/{key}/send` | Send a Claude sign-in's own contract to another contract of the same provider. | Org manager, in the web app |
 | `GET /bill-connections`, `POST /bill-connections` | The connected bill sources; connect one with an admin key. | Org manager; connecting in the web app |
 | `DELETE /bill-connections/{id}` | Disconnect a source. Its bills stay and stop updating. | Org manager, in the web app |
@@ -158,6 +159,18 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
 For a metered contract, `bill` = `messages` + `unexplained`: 270 = 250 + 20. A negative `unexplained` sets `a_message_is_wrong`: a wrong count, a wrong model, a price row too high, or a message under the wrong contract. For a flat contract, `bill` = `fee` + `extra_usage` + `unexplained`, and `covered` = `messages` − `extra_usage` is what the plan was worth: 400 − 50 = 350. `fee` comes from the bill, or from the contract for a whole month; `extra_usage` from the bill, or as the bill less the fee; `covered` is `null` while the fee is not known. A flat check says a message is wrong when `covered` is below zero. A metered contract's bill that gives a `fee`, such as a cloud's [provisioned throughput](/account/bills#provisioned), is checked as `fee` plus on-demand usage in `extra_usage` and keeps `contract_kind` `metered`: `covered` is `messages` − `extra_usage` and never below zero, and on-demand usage beyond every message is `unexplained`, not a wrong message.
 
 Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `fee_base` is, for a flat contract whose fee follows usage, the cost reports spread the fee over: its own messages, or all messages in the range when it follows all usage, and for a metered bill with a fixed fee, the messages of the models in its `fee_models`; `null` for fixed shares and a bill with no fee. `thin_base` is `true` when `fee_base` is above zero but under 5 % of `fee` ([Seat plans and clients](/account/bills#seat-fees)). `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `message_count` is how many messages have the bill's contract in its range, priced or not, and `not_priced_messages` how many of them are not priced yet, so their cost is not in `messages`. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
+
+### Put messages with no contract on a bill's contract {#take-no-contract}
+
+```http
+POST /api/v1/bills/bil_4a71…/take-no-contract
+```
+
+```json
+{ "contract": "anthropic-api", "sessions": 1 }
+```
+
+Sets the bill's contract by hand on every session that has a message of the bill's provider in the bill's days with no contract, so `same_provider_no_contract` drops to zero. Like [`POST /contract-assignments`](/reference/api/messages#contract-assignments), it covers each whole session and wins over every rule; a later message gets its contract as usual. `sessions` is how many it set, `0` when nothing was left. Answers `404` for a bill not in force and `400` for more than 1,000 sessions. Org managers only, signed in to the web app.
 
 ## Contracts {#contracts}
 

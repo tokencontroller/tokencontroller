@@ -1036,13 +1036,14 @@ export const handlers = [
   // Reversals and the log
   http.post(`${API}/reversals`, member(async ({ db, me, request }) => {
     const { event_id } = (await request.json()) as { event_id: string };
-    const before = JSON.stringify([db.rules, db.grants, db.prices, db.splits, db.saved]);
+    const before = JSON.stringify([db.rules, db.grants, db.prices, db.splits, db.saved, db.contractAssignments]);
     db.rules = db.rules.filter((r) => r.id !== event_id || (r.scope === "organization" && me.role !== "org_manager"));
     db.grants = db.grants.filter((g) => g.id !== event_id);
     db.prices = db.prices.filter((p) => p.id !== event_id || p.source === "managed");
     db.splits = db.splits.filter((s) => s.id !== event_id);
     db.saved = db.saved.filter((s) => s.id !== event_id);
-    if (before === JSON.stringify([db.rules, db.grants, db.prices, db.splits, db.saved])) return error(404, "not_found", "There is no event with that id you may reverse.");
+    db.contractAssignments = db.contractAssignments.filter((a) => a.id !== event_id);
+    if (before === JSON.stringify([db.rules, db.grants, db.prices, db.splits, db.saved, db.contractAssignments])) return error(404, "not_found", "There is no event with that id you may reverse.");
     const id = record(db, "reversal", { event_id }, me.email);
     return HttpResponse.json({ id, event_id }, { status: 201 });
   })),
@@ -1324,6 +1325,20 @@ export const handlers = [
     db.rules.push(rule);
     db.contracts = db.contracts.filter((c) => c !== from);
     return HttpResponse.json(rule, { status: 201 });
+  }, "org_manager")),
+  // Mirrors contracts/mod.rs `take_no_contract`: the bill's contract by hand on every session with a message of its provider in its days and no contract.
+  http.post(`${API}/bills/:id/take-no-contract`, member(({ db, me, params }) => {
+    const bill = db.bills.find((b) => b.id === params.id);
+    if (!bill) return error(404, "not_found", "Not found.");
+    const provider = db.contracts.find((c) => c.key === bill.contract)?.provider ?? bill.provider;
+    const sessions = [...new Set(lines(db).filter((l) => l.day >= bill.from && l.day <= bill.to && !l.contract && l.message.provider === provider).map((l) => l.session.session_id))];
+    if (sessions.length > 1000) return error(400, "bad_request", `${String(sessions.length)} sessions have no contract; set them on the review list, or add a rule`);
+    for (const session_id of sessions) {
+      const a = { id: nextId(db, "con"), session_id, contract: bill.contract, recorded_at: now(), by: me.email };
+      db.contractAssignments.push(a);
+      record(db, "contract assignment", { session_id, contract: bill.contract }, me.email, a.id);
+    }
+    return HttpResponse.json({ contract: bill.contract, sessions: sessions.length }, { status: 201 });
   }, "org_manager")),
   http.post(`${API}/contract-assignments`, member(async ({ db, me, request }) => {
     const body = (await request.json()) as { contract: string; sessions: string[] };

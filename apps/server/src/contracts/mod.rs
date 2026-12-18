@@ -1,10 +1,12 @@
 //! Contracts (docs: Bills, data model "Which contract"): the contracts an
 //! organization has, and setting one by hand on the sessions the review
-//! list asks about.
+//! list asks about, or the ones a bill's check shows with no contract.
 //!
 //! A contract comes from a bill, a tag value of `contract` or a rule that
 //! creates it; the fold knows them all. Setting one by hand writes one
 //! contract assignment per session, which wins over every rule.
+
+use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -33,6 +35,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_contracts))
         .routes(routes!(assign_contract))
         .routes(routes!(send_sign_in))
+        .routes(routes!(take_no_contract))
 }
 
 /// One contract as the API shows it.
@@ -169,6 +172,90 @@ async fn assign_contract(
         "contract.assigned",
         None,
     );
+    Ok((
+        StatusCode::CREATED,
+        Json(ContractAssignmentResult {
+            contract: contract.to_string(),
+            sessions: written.len(),
+        }),
+    ))
+}
+
+/// The most sessions one "Put these on" writes, as on the review list.
+const MAX_SESSIONS: usize = 1000;
+
+/// Put the messages of a bill's provider in the bill's days that have no
+/// contract on the bill's contract: "Put these on anthropic-api" beside the
+/// check's line "Same provider, no contract". It writes one contract
+/// assignment per session that holds such a message, as the review list
+/// does, so it wins over every rule and covers each whole session. Org
+/// managers only. Messages that arrive later get their contract as usual.
+#[utoipa::path(
+    post,
+    path = "/bills/{id}/take-no-contract",
+    tag = "bills",
+    params(("id" = String, Path, description = "The id of the bill event in force")),
+    responses(
+        (status = CREATED, body = ContractAssignmentResult),
+        (status = BAD_REQUEST, description = "More sessions than one call may set", body = crate::error::ErrorBody),
+        (status = FORBIDDEN, body = crate::error::ErrorBody),
+        (status = NOT_FOUND, description = "No bill in force has this id", body = crate::error::ErrorBody),
+    ),
+)]
+async fn take_no_contract(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<ContractAssignmentResult>), ApiError> {
+    member.require_session()?;
+    let log = Log::load(&state, member.organization_id).await?;
+    let fold = log.fold(OffsetDateTime::now_utc())?;
+    let person = member.person()?;
+    access::require_org_manager(&fold, &person)?;
+    let Some(bill) = fold.bills().find(|bill| bill.id.as_str() == id) else {
+        return Err(ApiError::NotFound);
+    };
+    let contract = fold.contract_of_bill(&bill.value);
+    let provider = fold
+        .contracts()
+        .get(&contract)
+        .map_or(bill.value.provider.as_str(), |terms| {
+            terms.provider.as_str()
+        });
+    let sessions: BTreeSet<&SessionId> = fold
+        .lines()
+        .iter()
+        .filter(|line| {
+            bill.value.range.contains_moment(line.at)
+                && line.contract().is_none()
+                && line.model.provider.as_deref() == Some(provider)
+        })
+        .map(|line| &line.session_id)
+        .collect();
+    if sessions.len() > MAX_SESSIONS {
+        return Err(ApiError::BadRequest(format!(
+            "{} sessions have no contract; set them on the review list, or add a rule",
+            sessions.len()
+        )));
+    }
+    let mut written = Vec::with_capacity(sessions.len());
+    for session_id in sessions {
+        let record = Record::ContractAssignment(ContractAssignment {
+            target: SplitTarget::Session(session_id.clone()),
+            contract: contract.clone(),
+        });
+        written.push(events::event(record)?.by(person.clone()));
+    }
+    if !written.is_empty() {
+        events::write(&state, &log, &written).await?;
+        crate::organizations::record_audit_event(
+            &state,
+            member.organization_id,
+            Some(member.person_id),
+            "contract.assigned",
+            None,
+        );
+    }
     Ok((
         StatusCode::CREATED,
         Json(ContractAssignmentResult {

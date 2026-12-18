@@ -129,7 +129,7 @@ function ValueDialog({ name, onClose, value }: { name: string; onClose: () => vo
         <Field label="Key" hint={keyHint[name] ?? "Short, without spaces"}><Input value={key} onChange={(e) => setKey(e.target.value)} /></Field>
         <Field label="Title" hint={name === "client" ? "The name reports show, such as Acme GmbH" : "The name reports show"}><Input value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
         <Field label="Description" hint={name === "feature" ? "What the work is; estimates use it" : "Optional"}><Textarea value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
-        <Field label="Default tags" hint={name === "project" ? "The client it is for, such as client:acme" : name === "feature" ? "The project it is part of, such as project:shop" : "Tags that come with it, such as team:web"}>
+        <Field label="Default tags" hint={name === "project" ? "The client it is for, such as client:acme" : name === "feature" ? "The project it is part of, such as project:shop" : name === "client" ? "Usually none. Tags all its work brings, such as contract:acme-api for a client with an API account of its own" : "Tags that come with it, such as team:web"}>
           {/* Enter here finishes the tags, not the dialog: Save saves. */}
           <Input value={defaults} onChange={(e) => setDefaults(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
         </Field>

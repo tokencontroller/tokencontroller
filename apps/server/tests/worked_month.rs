@@ -2204,6 +2204,84 @@ async fn the_check_shows_its_contract_and_what_it_could_hide(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_api_key_lands_on_the_api_bill_and_the_rest_in_one_click(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // Claude Code with an API key: Anthropic's own route, no sign-in.
+        // Beside the seat plan, its only metered contract is the API's.
+        record_raw(
+            &pool,
+            "msg_api_key_1",
+            "message",
+            json!({"message": {
+                "session_id": "api-key-1", "message_id": "m1", "person": emails::TOM,
+                "at": "2026-03-20T10:00:00Z", "agent_harness": "claude-code",
+                "model": {"provider": "anthropic", "model": seed::MODEL},
+                "tokens": {"input": 1_000_000, "output": 0},
+                "received": "rcv_1",
+                "signals": {"anthropic.provider": "firstParty"}
+            }}),
+        )
+        .await?;
+        let messages = k
+            .get(&k.nadia, &format!("/messages?{MARCH}&session_id=api-key-1"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(
+            messages["messages"][0]["contract"], "anthropic-api",
+            "{messages}"
+        );
+        assert_eq!(messages["messages"][0]["contract_by"], "fallback");
+        // Without Tom's hand assignment, S4 says nothing of its sign-in and
+        // stands beside the check; one click puts it on the bill's contract.
+        k.post(&k.nadia, "/reversals", json!({"event_id": "con_seed_s4"}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        let api = check_of(&rows, "anthropic-api")?;
+        assert_eq!(text(api, "same_provider_no_contract"), "150.00");
+        let bill = text(api, "bill_id").to_owned();
+        let path = format!("/bills/{bill}/take-no-contract");
+        k.post(&k.mara, &path, json!({}))
+            .await?
+            .ok(StatusCode::FORBIDDEN)?;
+        k.post(&k.nadia, "/bills/bil_nobody/take-no-contract", json!({}))
+            .await?
+            .ok(StatusCode::NOT_FOUND)?;
+        let taken = k
+            .post(&k.nadia, &path, json!({}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(taken["contract"], "anthropic-api");
+        assert_eq!(taken["sessions"], 1);
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        let api = check_of(&rows, "anthropic-api")?;
+        assert_eq!(text(api, "same_provider_no_contract"), "0.00");
+        let messages = k
+            .get(&k.nadia, &format!("/messages?{MARCH}&session_id=seed-s4"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(messages["messages"][0]["contract"], "anthropic-api");
+        assert_eq!(messages["messages"][0]["contract_by"], "hand");
+        // Nothing left: a second click writes nothing.
+        let again = k
+            .post(&k.nadia, &path, json!({}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(again["sessions"], 0);
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn a_contract_set_on_sessions_wins_and_is_listed(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {

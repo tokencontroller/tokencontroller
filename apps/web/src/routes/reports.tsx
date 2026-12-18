@@ -189,6 +189,11 @@ function negated(value: string): string {
   return value.startsWith("-") ? value.slice(1) : `-${value}`;
 }
 
+/** What a plan's fee already pays, with the minus the page shows, so the CSV columns add up as the page does. */
+function minusInCsv(value: string): string {
+  return Number(value) === 0 ? value : negated(value);
+}
+
 function CostTab({ query }: { query: ReportQuery }) {
   const report = useQuery({ queryKey: ["report-cost", query], queryFn: () => api.cost(query) });
   const keyText = useKeyText(query.by);
@@ -268,7 +273,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         totals={{
           label: "Total",
           values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}), ...(openColumn ? { unexplained_bills: <Amount value={data.unexplained_bills} currency={data.currency} /> } : {}), ...(paidColumn ? { paid_by_fees: <Amount value={negated(data.paid_by_fees)} currency={data.currency} signed /> } : {}), ...(withFeesColumn ? { with_fees: <Amount value={data.with_fees} currency={data.currency} /> } : {}) },
-          csv: { amount: data.view === "share" ? data.total : data.total_exact, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}), ...(paidColumn ? { paid_by_fees: data.paid_by_fees } : {}), ...(withFeesColumn ? { with_fees: data.with_fees } : {}) },
+          csv: { amount: data.total, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}), ...(paidColumn ? { paid_by_fees: minusInCsv(data.paid_by_fees) } : {}), ...(withFeesColumn ? { with_fees: data.with_fees } : {}) },
         }}
         csvAfter={[
           { label: "On a plan", values: { amount: data.on_a_plan } },
@@ -282,7 +287,7 @@ function CostTab({ query }: { query: ReportQuery }) {
           { key: "title", header: "Title", csvOnly: true, cell: () => null, csv: (r) => r.title ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },
-          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => (data.view === "share" ? r.amount : r.amount_exact) },
+          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => r.amount },
           ...(feeColumn
             ? [{ key: "seat_fees", header: feeTitle, align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
             : []),
@@ -290,7 +295,7 @@ function CostTab({ query }: { query: ReportQuery }) {
             ? [{ key: "unexplained_bills", header: "No message explains", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.unexplained_bills ?? "0")}</span> : <Amount value={r.unexplained_bills ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.unexplained_bills ?? "" }]
             : []),
           ...(paidColumn
-            ? [{ key: "paid_by_fees", header: "On a plan, in its fee", align: "right" as const, cell: (r: CostRow) => (Number(r.paid_by_fees ?? "0") === 0 ? null : <Amount value={negated(r.paid_by_fees ?? "0")} currency={data.currency} signed />), csv: (r: CostRow) => r.paid_by_fees ?? "" }]
+            ? [{ key: "paid_by_fees", header: "On a plan, in its fee", align: "right" as const, cell: (r: CostRow) => (Number(r.paid_by_fees ?? "0") === 0 ? null : <Amount value={negated(r.paid_by_fees ?? "0")} currency={data.currency} signed />), csv: (r: CostRow) => (r.paid_by_fees === null || r.paid_by_fees === undefined ? "" : minusInCsv(r.paid_by_fees)) }]
             : []),
           // Everything the row carries, each message once, such as what to invoice a client.
           ...(withFeesColumn
@@ -300,7 +305,7 @@ function CostTab({ query }: { query: ReportQuery }) {
       />
       {rowsMissTotal ? (
         <p className="px-5 pb-4 text-small text-muted">
-          Each row is rounded to the cent, so the rows can differ from the total by a few cents. The total adds up the exact costs; the CSV has every digit.
+          Each row is rounded to the cent, so the rows can differ from the total by a few cents. The total adds up the exact costs. The CSV has the figures as shown here; the API's <code>amount_exact</code> has every digit.
         </p>
       ) : null}
     </Section>

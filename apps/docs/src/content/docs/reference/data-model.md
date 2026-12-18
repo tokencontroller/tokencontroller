@@ -81,10 +81,10 @@ A message has at most one contract. It is set on the whole message, before prici
   <li><b>By hand.</b><p>Someone with assign sets it, or the sender sent a <code>contract</code> signal.</p></li>
   <li><b>By a rule.</b><p>A rule on any signal, such as how the agent was signed in. Rules resolve per tag name, so a project set by hand does not stop a contract rule. A shipped sign-in rule creates its contract the first time it matches.</p></li>
   <li><b>By a project default.</b><p>When every split of the message brings the same contract.</p></li>
-  <li><b>By the fallback.</b><p>When the message's provider has exactly one contract. The fallback never chooses between two contracts of one provider, and never gives a sign-in's own contract: one the shipped sign-in rule brought that no bill is for. So a message sent with an API key never lands on the contract of someone's Claude sign-in.</p></li>
+  <li><b>By the fallback.</b><p>When the message's provider has exactly one contract. The fallback never chooses between two contracts of one provider, and never gives a sign-in's own contract: one the shipped sign-in rule brought that no bill is for. So a message sent with an API key never lands on the contract of someone's Claude sign-in. Nor does it land on a seat plan (a flat contract), which never pays for API-key usage: beside a Claude Team plan, such a message falls back onto the provider's only metered contract, such as <code>anthropic-api</code>. A message counts as sent with an API key only when its agent says so: the Claude Code mod or tc send <code>sign_in: api-key</code>, or Claude Code reports <code>anthropic.provider: firstParty</code> with no <code>organization.id</code> (ADR 0045).</p></li>
 </ol>
 
-A message none of these reach has no contract and shows in the [review list](/attribute/review), where one answer may cover many messages. Contract assignment may run back before the cutoff, since figures as of the cutoff stay as they were.
+A message none of these reach has no contract and shows in the [review list](/attribute/review), where one answer may cover many messages, and beside its provider's bills, where an org manager can [put them on the bill's contract](/account/bills#reconciliation) in one click. Contract assignment may run back before the cutoff, since figures as of the cutoff stay as they were.
 
 The provider of a message is the contract's provider when it has a contract, else the one the sender reported. It is never guessed from the model's name.
 
