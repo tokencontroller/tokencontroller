@@ -27,7 +27,7 @@ The person of a message is the member the agent names, by email or by one of the
 | --- | --- | --- |
 | Claude Code | Its route, `anthropic.provider`: the Anthropic API, Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) or Foundry | `organization.id` for a claude.ai or Console sign-in |
 | Gemini CLI | Its sign-in, `auth_type`: a Gemini API key or Google sign-in, or Vertex AI | |
-| Copilot CLI | `gen_ai.provider.name`, when it names a provider the price table knows | |
+| Copilot CLI | `github`: Copilot sends its calls to GitHub, which bills them under your Copilot plan whatever model answers. Only a call to another server, with a model key of your own, takes the provider in `gen_ai.provider.name` | |
 | Codex CLI, Cursor | None | |
 
 A message without a provider is priced when every provider in the price table charges the same for its model; otherwise it is [not priced yet](/account/price-table#missing) until it gets a contract. A shipped sign-in rule puts Claude Code messages with an `organization.id` under that organization's own contract; see [which contract a message gets](/reference/data-model#contract).
@@ -134,7 +134,7 @@ Anyone who holds the organization token can send any `user.email`, including a c
 
 Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. A token for one person on a shared machine puts everyone's use on that person.
 
-For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste or upload, and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then sets one variable per person, such as `TC_TOKEN`, the same way it sets one email per person, and one shared settings file reads it:
+For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste (a list, or the text of a CSV file with an `email` column), and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then sets one variable per person, such as `TC_TOKEN`, the same way it sets one email per person, and one shared settings file reads it:
 
 | Agent | How the shared settings read the person's token |
 | --- | --- |

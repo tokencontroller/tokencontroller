@@ -497,9 +497,14 @@ impl<'a> Record<'a> {
         });
         let person_ids = take_person_ids(&mut fields);
         let repository = take_repository(&mut fields);
-        let provider = PROVIDER_ATTRIBUTES
+        let reported = PROVIDER_ATTRIBUTES
             .iter()
             .find_map(|key| reported_provider(key, fields.peek_text(key)?));
+        let provider = if harness == TelemetryHarness::CopilotCli {
+            copilot_provider(fields.peek_text("server.address"), reported)
+        } else {
+            reported
+        };
         fields.discard(ROUTING_ATTRIBUTES);
         Some(TelemetryMessage {
             harness,
@@ -514,6 +519,25 @@ impl<'a> Record<'a> {
             repository,
             attributes: fields.into_attributes(),
         })
+    }
+}
+
+/// Who charges for a Copilot CLI call. Copilot sends its calls to GitHub,
+/// which bills them under the Copilot plan whatever model answers, and its
+/// `gen_ai.provider.name` may name the model's maker, such as `openai`.
+/// Only a call to another server, with a key of your own, is billed by
+/// the provider it names.
+fn copilot_provider(server: Option<&str>, reported: Option<String>) -> Option<String> {
+    let host = server.map(|server| server.trim().to_ascii_lowercase());
+    let github = host.as_deref().is_none_or(|host| {
+        host == "githubcopilot.com"
+            || host.ends_with(".githubcopilot.com")
+            || host.ends_with(".ghe.com")
+    });
+    if github {
+        Some("github".to_owned())
+    } else {
+        reported
     }
 }
 

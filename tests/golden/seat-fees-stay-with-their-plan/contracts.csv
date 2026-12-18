@@ -1,0 +1,4 @@
+id,recorded_at,key,provider,kind,fee,fee_shares
+c1,2026-01-01T00:00:00Z,github-seats,github,flat,380,
+c2,2026-01-01T00:00:00Z,claude-team,anthropic,flat,150,
+c3,2026-01-01T00:00:00Z,gemini-api,google,metered,,

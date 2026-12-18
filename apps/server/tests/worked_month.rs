@@ -263,7 +263,8 @@ async fn by_client_follows_the_project_default(pool: PgPool) {
 async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {
-        // The seat plan's fee of 200 goes 800 to 150, as the month's cost.
+        // The seat plan's fee of 200 follows its own messages: S1, all
+        // Acme's, so none of it is on no client.
         let report = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
             .await?
@@ -271,9 +272,9 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         assert_eq!(text(&report, "total"), "950.00");
         assert_eq!(text(&report, "seat_fees"), "200.00");
         let acme = row(&report, Some("acme")).ok_or("acme")?;
-        assert_eq!(text(acme, "seat_fees"), "168.42");
+        assert_eq!(text(acme, "seat_fees"), "200.00");
         let none = row(&report, None).ok_or("none")?;
-        assert_eq!(text(none, "seat_fees"), "31.58");
+        assert_eq!(text(none, "seat_fees"), "0.00");
         // A grouping with no tag on the fee shows the total only.
         let by_model = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=model"))

@@ -1187,6 +1187,53 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_import_preview_says_which_no_person_messages_move(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    for body in [
+        export_with("s-nora", &[("user.email", "Nora@acme.example")]),
+        export_with("s-gh", &[("user.name", "nora-gh")]),
+        export_with("s-other", &[("user.email", "someone@else.example")]),
+    ] {
+        let sent = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            serde_json::to_vec(&body).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent.status, StatusCode::OK);
+    }
+    let import = |preview: bool| {
+        call(
+            &kestrel.app,
+            Method::POST,
+            "/api/v1/members/import",
+            &kestrel.session,
+            Some(json!({
+                "csv": "email,name,other_ids\nnora@acme.example,Nora Hale,nora-gh\nzed@acme.example,Zed,\n",
+                "preview": preview,
+                "send_invites": false
+            })),
+        )
+    };
+    let (status, preview) = import(true).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["moves"], 2);
+    assert_eq!(preview["rows"][0]["moves"], 2);
+    assert_eq!(preview["rows"][1]["moves"], 0);
+    let (status, done) = import(false).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let people = people_by_session(&pool, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert!(people.contains(&("s-gh".to_owned(), "nora@acme.example".to_owned())));
+    assert!(people.contains(&("s-nora".to_owned(), "nora@acme.example".to_owned())));
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn no_person_telemetry_moves_to_the_member_an_id_is_added_to(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     let post = |body: Value| {

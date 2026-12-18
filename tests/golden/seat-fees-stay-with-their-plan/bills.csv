@@ -1,0 +1,4 @@
+id,recorded_at,provider,from,to,amount,contract,contract_kind,fee,extra_usage
+b1,2026-04-02T00:00:00Z,github,2026-03-01,2026-03-31,380,github-seats,flat,380,0
+b2,2026-04-02T00:00:00Z,anthropic,2026-03-01,2026-03-31,150,claude-team,flat,150,0
+b3,2026-04-02T00:00:00Z,google,2026-03-01,2026-03-31,100,gemini-api,metered,,

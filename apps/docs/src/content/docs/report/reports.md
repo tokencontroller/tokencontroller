@@ -38,12 +38,12 @@ The web app shows this line under the total when some cost is on a plan or has n
 
 ## Seat plan fees {#seat-fees}
 
-A cost report also shows the fees of seat plans whose bill starts in its range, divided over its rows: by each row's share of the month's agent cost, or by fixed shares set on the contract (see [Seat plans and clients](/account/bills#seat-fees)). In the worked month, by client:
+A cost report also shows the fees of seat plans whose bill starts in its range, divided over its rows: by each row's share of the cost of the plan's own messages that month, or by fixed shares set on the contract (see [Seat plans and clients](/account/bills#seat-fees)). In the worked month, by client:
 
 | Client | Cost | Seat plan fees | No message explains |
 | --- | ---: | ---: | ---: |
-| Acme | 800 | 168.42 | 0.00 |
-| No client | 150 | 31.58 | 20.00 |
+| Acme | 800 | 200.00 | 0.00 |
+| No client | 150 | 0.00 | 20.00 |
 | Total | 950 | 200.00 | 20.00 |
 
 The fees stand in a column of their own and are never in the cost. They add up to the fees on the bills, so cost plus seat plan fees is the money a row stands for. Grouped by model, day, label or agent, a fee belongs to no row, and the report shows only its total. The CSV has the column `seat_fees`. A fee invoiced in another currency, such as a Claude Team plan in euros, is converted at the rate of its bill's last day; until that rate is known it is left out.

@@ -44,17 +44,17 @@ test("an agent manager sees only her own cost", async ({ page }) => {
 });
 
 // Docs: Reading reports, seat plan fees; Bills, seat plans and clients.
-// The Claude Team plan's fee of 200 goes to each client by its share of
-// March's 950: Acme 800 of it, so 168.42, and 31.58 on no client. Fixed
-// shares on the contract put all of it on Acme.
+// The Claude Team plan's fee of 200 follows its own messages: S1, Mara's
+// 400 on KD-1, all for Acme, so Acme carries all of it and no client none.
+// Fixed shares on the contract put all of it on Acme too.
 test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "Reports");
   await showMarch(page);
   await page.getByLabel("Group by").selectOption("client");
   const cost = page.getByRole("table", { name: "Cost report" });
-  await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$168.42").filter({ visible: true })).toBeVisible();
-  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$31.58").filter({ visible: true })).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$200.00").filter({ visible: true })).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$0.00").filter({ visible: true })).toBeVisible();
   await expect(page.getByLabel("Seat plan fees").getByText("$200.00")).toBeVisible();
   // The anthropic-api bill's 20 that no message explains is on no client.
   await expect(page.getByLabel("Billed, no message explains").getByText("$20.00")).toBeVisible();

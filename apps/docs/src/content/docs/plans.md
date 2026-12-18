@@ -20,7 +20,7 @@ One account belongs to one organization. An agency whose clients each have their
 
 ## The 150-member limit {#members}
 
-The Team plan stops at 150 members; an organization that needs more moves to the Enterprise plan. Every member counts the same, whatever their role. The Enterprise plan and self-hosted have no member limit.
+The Team plan stops at 150 members; an organization that needs more moves to the Enterprise plan. Every member counts the same, whatever their role. A person counts from the moment they are invited or imported, whether or not they ever sign in, so in an organization that only sends telemetry everyone you invite counts. Removing someone frees their place; their past messages stay theirs. The Enterprise plan and self-hosted have no member limit.
 
 ## Messages per day {#messages}
 

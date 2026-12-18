@@ -72,15 +72,21 @@ Under the checks, _Contracts_ lists every contract of the organization with its 
 
 ## Seat plans and clients {#seat-fees}
 
-If you work for clients, most of your AI bill may be seat plans: Claude Team, ChatGPT Business, Copilot or Cursor seats. Their fee is paid whatever the seats were used for, so Token Controller divides each month's fee over the work your agents did that month:
+If you work for clients or report by team, most of your AI bill may be seat plans: Claude Team, ChatGPT Business, Copilot or Cursor seats. Token Controller divides each month's fee over the work done under that plan that month:
 
-| Seat plan fee of 200, March of the [worked month](/concepts#month) | Agent cost | Share of the fee |
+| Seat plan `claude-team`, fee 200, March of the [worked month](/concepts#month) | Cost under the plan | Share of the fee |
 | --- | ---: | ---: |
-| Acme | 800 | 168.42 |
-| No client | 150 | 31.58 |
-| Total | 950 | 200.00 |
+| Acme | 400 | 200.00 |
+| No client | 0 | 0.00 |
+| Total | 400 | 200.00 |
 
-Each client gets the part of the fee that matches its part of the month's agent cost at the price table, whatever contract that cost ran under. The same parts add up by project, person or team. A month with no agent use leaves the fee on no client. Seats used only for chat, such as ChatGPT Business, have no messages of their own, so their fee follows your agents' work too.
+Each client gets the part of the fee that matches its part of the cost of the plan's own messages that month, at the price table. Only S1 ran under `claude-team`, so the 150 of Tom's work on the Anthropic API carries none of it. A Copilot seat plan's fee likewise goes only to the people and teams whose messages ran under it, never to someone who used only Gemini or Codex. The same parts add up by project, person or team.
+
+A client's share of a seat fee moves from month to month with the other clients' usage under the same plan: a quiet month for one client puts more of the fee on the others.
+
+A plan with no messages of its own that month keeps its whole fee on one line with no client: unassigned overhead, which also shows that the seats sat idle. That is also where the fee of a plan used only for chat, such as ChatGPT Business, stays until you give it fixed shares. If a seat plan's check shows nothing covered although its seats were used by agents, its messages have not reached its contract: see [which contract a message gets](/reference/data-model#contract).
+
+A plan used both for chat and by an agent, such as Claude Team (chat on claude.ai plus Claude Code), is measured only by the agent's messages, since chat never becomes a message. Fixed shares usually describe such a plan better.
 
 If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Tags API](/reference/api/tags)).
 
