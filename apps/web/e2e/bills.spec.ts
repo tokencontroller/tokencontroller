@@ -43,6 +43,8 @@ test("messages with no contract go on a bill's contract in one click", async ({ 
   await openFromMenu(page, "Bills");
   const api = page.getByRole("group", { name: /^Anthropic API/ });
   await expect(api.getByText("Same provider, no contract").locator("../..")).toContainText("$150.00");
+  // The seat plan's card shows the same line, but a seat plan never pays for API-key usage: no button there.
+  await expect(page.getByRole("group", { name: /^Claude Team plan/ }).getByRole("button", { name: /^Put these on/ })).toHaveCount(0);
   await api.getByRole("button", { name: "Put these on Anthropic API" }).click();
   await expect(api.getByRole("button", { name: "Put these on Anthropic API" })).toHaveCount(0);
   await expect(api.getByText("Same provider, no contract").locator("../..")).toContainText("Same provider, no contract$0.00");

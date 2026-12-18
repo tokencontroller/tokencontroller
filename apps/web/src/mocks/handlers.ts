@@ -42,6 +42,7 @@ import {
   messageCost,
   parseDec,
   planOf,
+  sentWithApiKey,
   sessionView,
   splitOf,
   submittedOf,
@@ -1331,7 +1332,9 @@ export const handlers = [
     const bill = db.bills.find((b) => b.id === params.id);
     if (!bill) return error(404, "not_found", "Not found.");
     const provider = db.contracts.find((c) => c.key === bill.contract)?.provider ?? bill.provider;
-    const sessions = [...new Set(lines(db).filter((l) => l.day >= bill.from && l.day <= bill.to && !l.contract && l.message.provider === provider).map((l) => l.session.session_id))];
+    // A seat plan takes no session sent with an API key (ADR 0045).
+    const flat = (db.contracts.find((c) => c.key === bill.contract)?.kind ?? bill.kind) === "flat";
+    const sessions = [...new Set(lines(db).filter((l) => l.day >= bill.from && l.day <= bill.to && !l.contract && l.message.provider === provider && !(flat && sentWithApiKey(l.session.signals))).map((l) => l.session.session_id))];
     if (sessions.length > 1000) return error(400, "bad_request", `${String(sessions.length)} sessions have no contract; set them on the review list, or add a rule`);
     for (const session_id of sessions) {
       const a = { id: nextId(db, "con"), session_id, contract: bill.contract, recorded_at: now(), by: me.email };

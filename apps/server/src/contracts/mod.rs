@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokencontroller_core::state::State as Fold;
 use tokencontroller_core::{
-    ContractAssignment, Record, Rule, Scope, SessionId, Signal, SplitTarget, TagName, TextPattern,
-    Then,
+    ContractAssignment, ContractKind, Record, Rule, Scope, SessionId, Signal, SplitTarget, TagName,
+    TextPattern, Then,
 };
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -190,6 +190,8 @@ const MAX_SESSIONS: usize = 1000;
 /// assignment per session that holds such a message, as the review list
 /// does, so it wins over every rule and covers each whole session. Org
 /// managers only. Messages that arrive later get their contract as usual.
+/// A seat plan's bill leaves out every session with a message sent with an
+/// API key, which a seat plan never pays for (ADR 0045).
 #[utoipa::path(
     post,
     path = "/bills/{id}/take-no-contract",
@@ -222,6 +224,22 @@ async fn take_no_contract(
         .map_or(bill.value.provider.as_str(), |terms| {
             terms.provider.as_str()
         });
+    // A seat plan never pays for usage sent with an API key (ADR 0045): a
+    // flat contract takes no session that holds such a message.
+    let flat = fold
+        .contracts()
+        .get(&contract)
+        .map(|terms| terms.kind)
+        .or(bill.value.contract_kind)
+        == Some(ContractKind::Flat);
+    let api_key: BTreeSet<&SessionId> = if flat {
+        fold.messages()
+            .filter(|message| tokencontroller_core::rules::sent_with_api_key(&message.value))
+            .map(|message| &message.value.session_id)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let sessions: BTreeSet<&SessionId> = fold
         .lines()
         .iter()
@@ -229,6 +247,7 @@ async fn take_no_contract(
             bill.value.range.contains_moment(line.at)
                 && line.contract().is_none()
                 && line.model.provider.as_deref() == Some(provider)
+                && !api_key.contains(&line.session_id)
         })
         .map(|line| &line.session_id)
         .collect();

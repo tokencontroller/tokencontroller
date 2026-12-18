@@ -2275,6 +2275,47 @@ async fn an_api_key_lands_on_the_api_bill_and_the_rest_in_one_click(pool: PgPool
             .await?
             .ok(StatusCode::CREATED)?;
         assert_eq!(again["sessions"], 0);
+        // A seat plan never takes a session sent with an API key: Google's
+        // only contract is a plan, so the key's message has no contract and
+        // stays without one.
+        let plan = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "google", "contract": "gemini-team", "contract_kind": "flat",
+                    "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "100.00", "fee": "100.00", "extra_usage": "0.00",
+                    "currency": "USD"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        record_raw(
+            &pool,
+            "msg_api_key_2",
+            "message",
+            json!({"message": {
+                "session_id": "api-key-2", "message_id": "m1", "person": emails::TOM,
+                "at": "2026-03-21T10:00:00Z", "agent_harness": "gemini-cli",
+                "model": {"provider": "google", "model": "gemini-2.5-pro"},
+                "tokens": {"input": 1_000, "output": 0},
+                "received": "rcv_1",
+                "signals": {"sign_in": "api-key"}
+            }}),
+        )
+        .await?;
+        let plan_path = format!("/bills/{}/take-no-contract", text(&plan, "id"));
+        let skipped = k
+            .post(&k.nadia, &plan_path, json!({}))
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(skipped["sessions"], 0, "{skipped}");
+        let messages = k
+            .get(&k.nadia, &format!("/messages?{MARCH}&session_id=api-key-2"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert!(messages["messages"][0]["contract"].is_null(), "{messages}");
         Ok(())
     }
     .await;

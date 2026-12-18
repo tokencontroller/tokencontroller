@@ -170,7 +170,7 @@ POST /api/v1/bills/bil_4a71…/take-no-contract
 { "contract": "anthropic-api", "sessions": 1 }
 ```
 
-Sets the bill's contract by hand on every session that has a message of the bill's provider in the bill's days with no contract, so `same_provider_no_contract` drops to zero. Like [`POST /contract-assignments`](/reference/api/messages#contract-assignments), it covers each whole session and wins over every rule; a later message gets its contract as usual. `sessions` is how many it set, `0` when nothing was left. Answers `404` for a bill not in force and `400` for more than 1,000 sessions. Org managers only, signed in to the web app.
+Sets the bill's contract by hand on every session that has a message of the bill's provider in the bill's days with no contract, so `same_provider_no_contract` drops to zero. Like [`POST /contract-assignments`](/reference/api/messages#contract-assignments), it covers each whole session and wins over every rule; a later message gets its contract as usual. A seat plan's bill leaves out every session with a message sent with an API key, which a seat plan never pays for. `sessions` is how many it set, `0` when nothing was left. Answers `404` for a bill not in force and `400` for more than 1,000 sessions. Org managers only, signed in to the web app.
 
 ## Contracts {#contracts}
 
