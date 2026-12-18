@@ -14,7 +14,7 @@ import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
 import { describeFilter, displayName, formatDate } from "@/lib/format";
 import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
-import { hasRole, roleLabel } from "@/lib/roles";
+import { hasRole, roleHint, roleLabel } from "@/lib/roles";
 import { FileDrop } from "@/routes/bills-upload";
 
 // Docs: People. Everyone in the organization, their attributes and the ids
@@ -54,7 +54,7 @@ export function PeoplePage(): ReactNode {
             rowKey={(p) => p.id}
             columns={[
               { key: "name", header: "Person", cell: (p) => <span className="inline-flex flex-col items-end sm:items-start"><span className="flex items-center gap-1.5 font-medium">{displayName(p)}{p.status === "invited" ? <Badge>invited</Badge> : null}</span><span className="text-caption text-muted">{p.email}</span></span> },
-              { key: "role", header: "Role", wide: true, cell: (p) => roleLabel[p.role] },
+              { key: "role", header: "Role", wide: true, cell: (p) => <span className="inline-flex flex-col">{roleLabel[p.role]}<span className="text-caption text-muted">{roleHint[p.role]}</span></span> },
               { key: "attributes", header: "Attributes", cell: (p) => <span className="text-ink-soft">{Object.keys(p.attributes).length ? describeFilter(p.attributes) : "none"}</span> },
               {
                 key: "other_ids",
@@ -112,6 +112,9 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
   const [name, setName] = useState("");
   const [link, setLink] = useState<string | null>(null);
   const [noMail, setNoMail] = useState(false);
+  // With an organization token, telemetry is set up and the invite says there is nothing to install (organizations `sends_telemetry`).
+  const tokens = useQuery({ queryKey: ["api-tokens"], queryFn: api.apiTokens });
+  const noTelemetry = tokens.data ? !tokens.data.some((t) => t.kind === "organization") : false;
   const invite = useMutation({
     mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
     onSuccess: async (answer) => {
@@ -121,7 +124,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
     },
   });
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They get record and view on themselves, and an email that says how to install and connect.">
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They join as an agent manager: they send their own agents' usage and see what it costs, nothing more. You can change the role later under Grants and roles.">
       {link ? (
         <div className="flex flex-col gap-3 text-body">
           <p>{noMail ? "Invited. No email sent: this service has no mail server. Send them this link yourself:" : "Invited. They got an email; this is the same link:"}</p>
@@ -130,6 +133,11 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
         </div>
       ) : (
         <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
+          {noTelemetry ? (
+            <Note>
+              Telemetry is not set up yet, so the email asks them to install the CLI and the Claude Code mod. Create an organization token under Settings and roll out telemetry first, and invites say there is nothing to install.
+            </Note>
+          ) : null}
           <Field label="Work email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
           <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
           <FormError error={invite.error} />

@@ -7,7 +7,7 @@ When more people use agents than you want to invite one by one, you may bring th
 
 ## Invite a person {#invite}
 
-_Invite a person_ takes an email and a name. The person gets a [role](/account/roles) (agent manager unless you change it) and an email with a link that signs them in.
+_Invite a person_ takes an email and a name. The person gets a [role](/account/roles), agent manager unless you change it: they send their own agents' usage and see what it costs, nothing more. The email names the role, says what it lets them do, and has a link that signs them in. The People list shows each role with what it allows.
 
 When your organization collects [telemetry](/collect/telemetry) for everyone, which Token Controller takes as true once you have an organization token or telemetry has arrived, the email says there is usually nothing to install: their usage arrives once your telemetry settings reach their machine, and the link lets them see it. It asks them to tell you if their sessions don't show up, since Token Controller cannot tell whether one machine has the settings. Otherwise the same email says how to connect their agents:
 
@@ -17,7 +17,7 @@ When your organization collects [telemetry](/collect/telemetry) for everyone, wh
 | 2 | `tc connect` with the invite link, which signs the CLI in. |
 | 3 | In Claude Code, add the mod with `/plugin marketplace add` and `/plugin install`. |
 
-So if you roll out telemetry, create the organization token before you invite or import people. An invite that was not used yet can be sent again from the list. A self-hosted service without a [mail server](/self-hosting/configuration#sign-in-without-mail) sends no email: the web app says so and shows the link to pass on yourself.
+So if you roll out telemetry, create the organization token before you invite or import people; until there is one, the invite dialog says so. An invite that was not used yet can be sent again from the list. A self-hosted service without a [mail server](/self-hosting/configuration#sign-in-without-mail) sends no email: the web app says so and shows the link to pass on yourself.
 
 ## Import from a CSV file {#import}
 

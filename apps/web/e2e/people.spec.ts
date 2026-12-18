@@ -57,7 +57,9 @@ test("an org manager invites a person from People", async ({ page }) => {
   await openFromMenu(page, "People");
   await page.getByRole("button", { name: "Invite a person" }).click();
   const dialog = page.getByRole("dialog", { name: "Invite a person" });
-  await expect(dialog.getByText("an email that says how to install and connect")).toBeVisible();
+  await expect(dialog.getByText("They join as an agent manager")).toBeVisible();
+  // No organization token yet: the dialog says to set up telemetry first.
+  await expect(dialog.getByText(/Telemetry is not set up yet/)).toBeVisible();
   await dialog.getByLabel("Work email").fill("lea@kestrel.example");
   await dialog.getByRole("button", { name: "Invite" }).click();
   await expect(dialog.getByText("Invited.")).toBeVisible();
