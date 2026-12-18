@@ -11,6 +11,7 @@ import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
 import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
 import { fromDecimal, nanosOf, sum, toDecimal } from "@/lib/money";
+import { checkRows } from "@/lib/sessions";
 import { useMe, usePeople } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 import { today } from "@/lib/today";
@@ -32,7 +33,7 @@ export function OverviewPage(): ReactNode {
   const deviations = [...(byProject.data?.rows ?? []), ...(byFeature.data?.rows ?? []), ...(mine.data?.rows ?? [])].filter((r) => r.deviation !== null && r.deviation !== undefined && !r.favourable);
   // Deviation reports come in the organization's reporting currency, all three the same.
   const deviationCurrency = (mine.data ?? byProject.data ?? byFeature.data)?.currency;
-  const toCheck = open.data?.sessions.filter((s) => s.submitted === "open" || s.submitted === "rejected") ?? [];
+  const toCheck = checkRows(open.data?.sessions.filter((s) => s.submitted === "open" || s.submitted === "rejected") ?? []);
   const name = me.person.name.split(" ")[0] ?? "";
   const lineOf = (label: string) => cost.data?.rows.find((r) => r.key === label)?.amount ?? "0.00";
   const checks = (reconciliation.data ?? []).filter((r) => r.from >= range.from && r.to <= range.to);
@@ -135,13 +136,22 @@ export function OverviewPage(): ReactNode {
         {open.data ? (
           toCheck.length ? (
             <ul className="-mx-5 flex flex-col text-body">
-              {toCheck.map((s) => (
-                <li key={s.session_id} className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 first:border-t-0">
-                  <span className="min-w-0 flex-1 truncate">{s.summary}</span>
-                  {s.parts.map((p) => <LabelBadge key={p.fraction + p.label} label={p.label} />)}
-                  <span className="w-24 text-right"><Amount value={s.cost} /></span>
-                </li>
-              ))}
+              {toCheck.map((row) =>
+                row.kind === "session" ? (
+                  <li key={row.session.session_id} className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 first:border-t-0">
+                    <span className="min-w-0 flex-1 truncate">{row.session.summary}</span>
+                    {row.session.parts.map((p) => <LabelBadge key={p.fraction + p.label} label={p.label} />)}
+                    <span className="w-24 text-right"><Amount value={row.session.cost} /></span>
+                  </li>
+                ) : (
+                  <li key={`agent:${row.agent}`} className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 first:border-t-0">
+                    <span className="min-w-0 flex-1 truncate">
+                      {row.agent} <span className="text-muted">· {row.sessions} sessions</span>
+                    </span>
+                    <span className="w-24 text-right"><Amount value={row.cost} /></span>
+                  </li>
+                ),
+              )}
             </ul>
           ) : (
             <p className="text-small text-muted">Nothing to check.</p>
@@ -185,9 +195,14 @@ function FirstSteps() {
   const steps: Step[] = [
     {
       title: "Send usage",
-      detail: "Connect an agent with the Claude Code mod, tc or telemetry. Telemetry shows up as the agent works; the mod and tc send on submit.",
+      detail: "Connect an agent with the Claude Code mod, tc or telemetry, or send your own app's AI API calls with a service token. Telemetry and the API show up at once; the mod and tc send on submit.",
       done: sessions.data.sessions.length > 0,
-      action: <a href="https://docs.tokencontroller.com/collect/" target="_blank" rel="noreferrer" className={linkClass}>Choose a collector</a>,
+      action: (
+        <span className="flex flex-wrap gap-x-3">
+          <a href="https://docs.tokencontroller.com/collect/" target="_blank" rel="noreferrer" className={linkClass}>Choose a collector</a>
+          <a href="https://docs.tokencontroller.com/collect/token-entries/" target="_blank" rel="noreferrer" className={linkClass}>Use the API</a>
+        </span>
+      ),
     },
     {
       title: "Add a bill",

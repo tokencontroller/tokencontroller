@@ -311,6 +311,7 @@ export function SignUpPage(): ReactNode {
               </label>
             ))}
           </div>
+          <p className="mt-1.5 text-caption text-muted">Agents include your own app&apos;s calls to an AI API, sent with a service token.</p>
         </fieldset>
         <Field label="Reporting currency" hint="The one currency your organization computes in.">
           <Select value={choices.reporting_currency} onChange={(e) => setChoices((c) => ({ ...c, reporting_currency: e.target.value }))}>
