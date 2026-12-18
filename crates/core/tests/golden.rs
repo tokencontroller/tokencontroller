@@ -796,6 +796,7 @@ fn terms(provider: &str, kind: &str, fee: &str) -> Outcome<ContractTerms> {
         kind: word(kind)?,
         fee: optional(fee).map(usd).transpose()?,
         fee_shares: None,
+        fee_follows_all_usage: false,
     })
 }
 

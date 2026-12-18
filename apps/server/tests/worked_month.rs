@@ -275,6 +275,43 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         assert_eq!(text(acme, "seat_fees"), "200.00");
         let none = row(&report, None).ok_or("none")?;
         assert_eq!(text(none, "seat_fees"), "0.00");
+        // Beside the fee, what it was spread over.
+        let plans = &report["seat_fee_plans"];
+        assert_eq!(plans.as_array().map(Vec::len), Some(1), "{plans}");
+        assert_eq!(plans[0]["contract"], "claude-team");
+        assert_eq!(plans[0]["split"], "usage");
+        assert_eq!(plans[0]["fee"], "200.00");
+        assert!(plans[0]["fixed_by"].is_null());
+        assert_eq!(plans[0]["people"], 1);
+        assert_eq!(plans[0]["base"], "400.00");
+        // By feature, as the API reference shows it: all on KD-1, S1's.
+        let by_feature = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=feature"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(
+            text(row(&by_feature, Some("KD-1")).ok_or("KD-1")?, "seat_fees"),
+            "200.00"
+        );
+        assert_eq!(
+            text(row(&by_feature, Some("KD-2")).ok_or("KD-2")?, "seat_fees"),
+            "0.00"
+        );
+        assert_eq!(
+            text(row(&by_feature, None).ok_or("none")?, "seat_fees"),
+            "0.00"
+        );
+        assert_eq!(by_feature["seat_fee_plans"], report["seat_fee_plans"]);
+        // The share view says how it was split and leaves out the money.
+        let shares = k
+            .get(
+                &k.nadia,
+                &format!("/reports/cost?{MARCH}&by=client&view=share"),
+            )
+            .await?
+            .ok(StatusCode::OK)?;
+        assert!(shares["seat_fee_plans"][0]["base"].is_null());
+        assert!(shares["seat_fee_plans"][0]["people"].is_null());
         // A grouping with no tag on the fee shows the total only.
         let by_model = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=model"))
@@ -318,6 +355,10 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         let acme = row(&report, Some("acme")).ok_or("acme")?;
         assert_eq!(text(acme, "seat_fees"), "200.00");
         assert_eq!(text(row(&report, None).ok_or("none")?, "seat_fees"), "0.00");
+        let plan = &report["seat_fee_plans"][0];
+        assert_eq!(plan["split"], "fixed");
+        assert_eq!(plan["fixed_by"], "client");
+        assert!(plan["base"].is_null());
         let contracts = k.get(&k.nadia, "/contracts").await?.ok(StatusCode::OK)?;
         let team = contracts
             .as_array()
@@ -349,6 +390,59 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
                         "key": "claude-team",
                         "contract": {"provider": "anthropic", "kind": kind, "fee_shares": shares}
                     }),
+                )
+                .await?;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+        }
+
+        // A chat-only plan's fee may follow all usage that month instead.
+        let changed = k
+            .post(
+                &k.nadia,
+                "/tags/contract/values",
+                json!({
+                    "key": "claude-team",
+                    "contract": {
+                        "provider": "anthropic", "kind": "flat", "fee": "200",
+                        "fee_follows_all_usage": true
+                    }
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(changed["contract"]["fee_follows_all_usage"], true);
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let plan = &report["seat_fee_plans"][0];
+        assert_eq!(plan["split"], "all_usage");
+        assert_eq!(plan["base"], "950.00");
+        assert_eq!(plan["people"], 2);
+        assert_ne!(text(row(&report, None).ok_or("none")?, "seat_fees"), "0.00");
+        // Mara sees only her own part, and no base that holds Tom's usage.
+        let hers = k
+            .get(&k.mara, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let plan = &hers["seat_fee_plans"][0];
+        assert_eq!(plan["split"], "all_usage");
+        assert!(plan["base"].is_null(), "{plan}");
+        assert!(plan["people"].is_null(), "{plan}");
+        assert_ne!(plan["fee"], "200.00");
+        // Not on a metered contract, and not beside fixed shares.
+        for contract in [
+            json!({"provider": "anthropic", "kind": "metered", "fee_follows_all_usage": true}),
+            json!({
+                "provider": "anthropic", "kind": "flat", "fee_follows_all_usage": true,
+                "fee_shares": {"by": "client", "percents": {"acme": 100}}
+            }),
+        ] {
+            let refused = k
+                .post(
+                    &k.nadia,
+                    "/tags/contract/values",
+                    json!({"key": "claude-team", "contract": contract}),
                 )
                 .await?;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);

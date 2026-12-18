@@ -477,6 +477,7 @@ impl State {
                     kind: bill.value.contract_kind.unwrap_or(ContractKind::Metered),
                     fee: None,
                     fee_shares: None,
+                    fee_follows_all_usage: false,
                 });
             bill.value.contract = Some(key);
         }
@@ -3335,6 +3336,7 @@ mod tests {
                 kind: ContractKind::Flat,
                 fee: None,
                 fee_shares: None,
+                fee_follows_all_usage: false,
             }),
         };
         let mut with_rule = events.to_vec();
@@ -3405,6 +3407,7 @@ mod tests {
                 kind: ContractKind::Flat,
                 fee: Some(usd("150")),
                 fee_shares: None,
+                fee_follows_all_usage: false,
             }),
         };
         let mut project = team.clone();

@@ -33,6 +33,7 @@ import {
   dec,
   decFull,
   feeParts,
+  type FeePart,
   filterKey,
   fullTags,
   labelOf,
@@ -295,20 +296,44 @@ function runBackContract(db: Db, rule: Pick<Rule, "signal" | "pattern" | "key" |
 }
 
 function contractView(c: Db["contracts"][number]) {
-  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), fee_shares: c.fee_shares ?? null, signed_in: c.signed_in ?? false };
+  return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), fee_shares: c.fee_shares ?? null, fee_follows_all_usage: c.fee_follows_all_usage ?? false, signed_in: c.signed_in ?? false };
 }
 
 /** Seat fees per row of a cost report and their total (core: fees_by_tag), or no rows when the grouping holds none. */
 function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
-  const parts = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter) && canSee(db, me, p.tags));
+  const selected = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter));
+  const parts = selected.filter((p) => canSee(db, me, p.tags));
   const total = parts.reduce((sum, p) => sum + p.nanos, 0);
-  if (by && ["label", "agent_harness", "agent_name", "model", "day"].includes(by)) return { rows: null, total };
+  // Each plan's fee and what it was spread over; no base when part of it is hidden.
+  const plans = new Map<string, { contract: string; split: FeePart["split"]; fee: number; base: number; people: Set<string>; hidden: boolean }>();
+  for (const p of selected) {
+    const id = `${p.contract} ${p.split}`;
+    const plan = plans.get(id) ?? { contract: p.contract, split: p.split, fee: 0, base: 0, people: new Set<string>(), hidden: false };
+    plans.set(id, plan);
+    if (!canSee(db, me, p.tags)) {
+      plan.hidden = true;
+      continue;
+    }
+    plan.fee += p.nanos;
+    plan.base += p.base ?? 0;
+    if (p.tags.person) plan.people.add(p.tags.person);
+  }
+  const seatPlans = (share: boolean) =>
+    [...plans.values()]
+      .filter((p) => p.fee || !p.hidden)
+      .sort((a, b) => `${a.contract} ${a.split}`.localeCompare(`${b.contract} ${b.split}`))
+      .map((p) => {
+        const open = (p.split === "usage" || p.split === "all_usage") && !p.hidden && !share;
+        const fixed = db.contracts.find((c) => c.key === p.contract)?.fee_shares;
+        return { contract: p.contract, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null };
+      });
+  if (by && ["label", "agent_harness", "agent_name", "model", "day"].includes(by)) return { rows: null, total, seatPlans };
   const rows = new Map<string | null, number>();
   for (const p of parts) {
     const key = by ? (p.tags[by] ?? null) : null;
     rows.set(key, (rows.get(key) ?? 0) + p.nanos);
   }
-  return { rows, total };
+  return { rows, total, seatPlans };
 }
 
 /** On a plan, metered and no contract: the cost report's parts by contract kind. */
@@ -323,7 +348,7 @@ function contractParts(db: Db, ls: ReturnType<typeof lines>, total: number, shar
 }
 
 /** A value of `contract`: its terms are required the first time, kept after. */
-function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number> } | null } | null }) {
+function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number> } | null; fee_follows_all_usage?: boolean } | null }) {
   const key = body.key.trim();
   if (!key || /\s/.test(key)) return error(400, "bad_request", "Give the contract a key without spaces, such as anthropic-api.");
   const earlier = db.contracts.find((c) => c.key === key);
@@ -342,6 +367,10 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
     }
     if (Object.values(shares.percents).reduce((sum, p) => sum + p, 0) !== 100) return error(400, "bad_request", "fixed shares of a fee add up to 100");
   }
+  if (terms?.fee_follows_all_usage) {
+    if (terms.kind !== "flat") return error(400, "bad_request", "only a flat contract's fee follows all usage");
+    if (shares) return error(400, "bad_request", "a fee follows all usage or has fixed shares, not both");
+  }
   const contract = {
     key,
     title: body.title?.trim() || earlier?.title || null,
@@ -349,13 +378,14 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
     kind: (terms?.kind ?? earlier?.kind ?? "metered") as "metered" | "flat",
     fee: terms ? (terms.fee ? parseDec(terms.fee) : null) : (earlier?.fee ?? null),
     fee_shares: terms ? shares : (earlier?.fee_shares ?? null),
+    fee_follows_all_usage: terms ? (terms.fee_follows_all_usage ?? false) : (earlier?.fee_follows_all_usage ?? false),
     // A name keeps a sign-in's contract its own; only a bill for it changes that.
     ...(earlier?.signed_in ? { signed_in: true } : {}),
   };
   db.contracts = [...db.contracts.filter((c) => c.key !== key), contract];
   const value = { id: nextId(db, "val"), name: "contract", key, title: contract.title, description: null, source_id: null, source_status: null, defaults: {}, recorded_at: now() };
   const view = contractView(contract);
-  return HttpResponse.json({ ...valueView(value), contract: { provider: view.provider, kind: view.kind, fee: view.fee, fee_shares: view.fee_shares } }, { status: 201 });
+  return HttpResponse.json({ ...valueView(value), contract: { provider: view.provider, kind: view.kind, fee: view.fee, fee_shares: view.fee_shares, fee_follows_all_usage: view.fee_follows_all_usage } }, { status: 201 });
 }
 
 function estimateView(db: Db, e: MockEstimate) {
@@ -1266,6 +1296,7 @@ export const handlers = [
       unpriced_kinds: [...new Set(ls.flatMap((l) => l.unpricedKinds))].sort(),
       ...contractParts(db, ls, total, q.share),
       seat_fees: dec(fees.total),
+      seat_fee_plans: fees.seatPlans(q.share),
     };
     return HttpResponse.json(report);
   })),

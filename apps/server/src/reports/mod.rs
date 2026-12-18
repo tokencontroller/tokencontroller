@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use tokencontroller_core::state::Line;
 use tokencontroller_core::{
-    ContractKind, Currency, DateRange, Filter, Money, State as Fold, TagName, TagValue,
+    ContractKind, Currency, DateRange, FeeSplitBy, Filter, Money, State as Fold, TagName, TagValue,
 };
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -158,6 +158,47 @@ pub struct CostReport {
     /// total, never in it.
     #[schema(example = "270.00")]
     pub seat_fees: String,
+    /// Each seat plan's fee in `seat_fees` and what it was spread over, so
+    /// a reader can tell a fee that follows usage from fixed shares.
+    pub seat_fee_plans: Vec<SeatFeePlan>,
+}
+
+/// One flat contract's fee in a cost report and how it was split.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SeatFeePlan {
+    /// The flat contract, such as `claude-team`.
+    #[schema(example = "claude-team")]
+    pub contract: String,
+    /// `usage`: by the cost of the plan's own messages; `all_usage`: by the
+    /// cost of all messages, a chat-only plan's choice; `fixed`: by fixed
+    /// shares; `unsplit`: no messages of its own, unassigned overhead.
+    #[schema(example = "usage")]
+    pub split: String,
+    /// The fee in the report, or in the share view its share of
+    /// `seat_fees`.
+    #[schema(example = "200.00")]
+    pub fee: String,
+    /// The tag or attribute name fixed shares are on, such as `client`.
+    pub fixed_by: Option<String>,
+    /// When spread by usage: the cost of the usage it was spread over.
+    /// `null` for fixed shares or an unsplit fee, in the share view, or
+    /// when part of that usage is not the caller's to see.
+    #[schema(example = "300.00")]
+    pub base: Option<String>,
+    /// When spread by usage: how many people sent that usage. `null` as
+    /// `base` is.
+    #[schema(example = 1)]
+    pub people: Option<usize>,
+}
+
+/// A seat plan's fee in the making: the fee, the cost it was spread over,
+/// the people who sent that usage and whether any part was hidden.
+#[derive(Default)]
+struct PlanFee {
+    fee: i64,
+    base: i64,
+    people: std::collections::BTreeSet<String>,
+    hidden: bool,
 }
 
 /// The messages of a report that are not priced yet, never a silent zero.
@@ -734,6 +775,7 @@ pub async fn cost(
         metered: part(kind_total(Some(ContractKind::Metered)))?,
         no_contract: part(kind_total(None))?,
         seat_fees: setup.money(fees.total)?,
+        seat_fee_plans: fees.plans(&setup)?,
     })
 }
 
@@ -744,6 +786,7 @@ pub async fn cost(
 struct SeatFees {
     by_key: Option<BTreeMap<Option<String>, Money>>,
     total: Money,
+    plans: BTreeMap<(TagValue, FeeSplitBy), PlanFee>,
 }
 
 impl SeatFees {
@@ -757,13 +800,23 @@ impl SeatFees {
         };
         let mut by_key: BTreeMap<Option<String>, Money> = BTreeMap::new();
         let mut total = Money::zero(setup.fold.currency());
+        let mut plans: BTreeMap<(TagValue, FeeSplitBy), PlanFee> = BTreeMap::new();
         for share in setup
             .fold
             .fees(&setup.filter, setup.window)
             .map_err(internal)?
         {
+            let plan = plans.entry((share.contract.clone(), share.by)).or_default();
             if !access::can_view(&setup.fold, &setup.person, &share.tags) {
+                plan.hidden = true;
                 continue;
+            }
+            plan.fee = plan.fee.saturating_add(share.amount.nanos());
+            if let Some(base) = share.base {
+                plan.base = plan.base.saturating_add(base.nanos());
+            }
+            if let Some(person) = share.tags.get(&TagName::person()) {
+                plan.people.insert(person.as_str().to_owned());
             }
             let key = name
                 .as_ref()
@@ -777,10 +830,47 @@ impl SeatFees {
             total = total.checked_add(share.amount).map_err(internal)?;
         }
         let holds_fees = !matches!(name, Some(None));
+        plans.retain(|_, plan| plan.fee != 0 || !plan.hidden);
         Ok(Self {
             by_key: holds_fees.then_some(by_key),
             total,
+            plans,
         })
+    }
+
+    /// Each plan's fee as the report shows it, with its base where the
+    /// caller may see all of it.
+    fn plans(&self, setup: &Setup) -> Result<Vec<SeatFeePlan>, ApiError> {
+        let currency = setup.fold.currency();
+        let mut plans = Vec::with_capacity(self.plans.len());
+        for ((contract, by), plan) in &self.plans {
+            let fee = Money::from_nanos(plan.fee, currency);
+            let spread = matches!(by, FeeSplitBy::Usage | FeeSplitBy::AllUsage);
+            let open = spread && !plan.hidden && !setup.share;
+            plans.push(SeatFeePlan {
+                contract: contract.as_str().to_owned(),
+                split: by.as_str().to_owned(),
+                fee: if setup.share {
+                    share_text(fee.nanos(), self.total.nanos())
+                } else {
+                    setup.money(fee)?
+                },
+                fixed_by: setup
+                    .fold
+                    .contracts()
+                    .get(contract)
+                    .and_then(|terms| terms.fee_shares.as_ref())
+                    .filter(|_| *by == FeeSplitBy::Fixed)
+                    .map(|shares| shares.by.to_string()),
+                base: if open {
+                    Some(setup.money(Money::from_nanos(plan.base, currency))?)
+                } else {
+                    None
+                },
+                people: open.then_some(plan.people.len()),
+            });
+        }
+        Ok(plans)
     }
 
     /// Adds a row for each value with a fee part and no cost, such as a

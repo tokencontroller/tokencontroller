@@ -34,6 +34,9 @@ pub enum FeeSplitBy {
     Usage,
     /// By the contract's fixed shares.
     Fixed,
+    /// In proportion to the cost of all priced messages in the bill's
+    /// range, of any contract: the choice for a chat-only plan.
+    AllUsage,
     /// Not spread: no usage in the bill's range to spread it over.
     Unsplit,
 }
@@ -45,6 +48,7 @@ impl FeeSplitBy {
         match self {
             Self::Usage => "usage",
             Self::Fixed => "fixed",
+            Self::AllUsage => "all_usage",
             Self::Unsplit => "unsplit",
         }
     }
@@ -66,6 +70,10 @@ pub struct FeeShare {
     pub tags: Tags,
     pub amount: Money,
     pub by: FeeSplitBy,
+    /// What the part was spread over: the cost of the usage on its tag set
+    /// in the bill's range, when spread by usage. `None` for fixed shares
+    /// and an unsplit fee.
+    pub base: Option<Money>,
 }
 
 /// The fee of a flat contract's bill, when known: the bill's own, else the
@@ -86,12 +94,12 @@ fn fee_of(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Money> {
     })
 }
 
+/// A part of a fee: its tag set, its amount and the weight it got.
+type Part = (Tags, Money, u64);
+
 /// Divides `fee` over weighted tag sets, dropping the parts that come to
 /// nothing. `None` when no weight is above zero.
-fn spread(
-    fee: Money,
-    weighted: Vec<(Tags, u64)>,
-) -> Result<Option<Vec<(Tags, Money)>>, MoneyError> {
+fn spread(fee: Money, weighted: Vec<(Tags, u64)>) -> Result<Option<Vec<Part>>, MoneyError> {
     let weights: Vec<u64> = weighted.iter().map(|(_, weight)| *weight).collect();
     let parts = match fee.allocate(&weights) {
         Ok(parts) => parts,
@@ -103,7 +111,7 @@ fn spread(
             .into_iter()
             .zip(parts)
             .filter(|(_, part)| !part.is_zero())
-            .map(|((tags, _), part)| (tags, part))
+            .map(|((tags, weight), part)| (tags, part, weight))
             .collect(),
     ))
 }
@@ -135,42 +143,55 @@ impl State {
                 .map(|parts| (parts, FeeSplitBy::Fixed)),
                 None => None,
             };
+            let all = terms.is_some_and(|terms| terms.fee_follows_all_usage);
+            let by_usage = if all {
+                FeeSplitBy::AllUsage
+            } else {
+                FeeSplitBy::Usage
+            };
             let range = bill.value.range;
             let parts = match fixed {
                 Some(parts) => Some(parts),
-                None => spread(fee, self.usage_weights(&contract, range)?)?
-                    .map(|parts| (parts, FeeSplitBy::Usage)),
+                None => spread(fee, self.usage_weights(&contract, range, all)?)?
+                    .map(|parts| (parts, by_usage)),
             };
             let (parts, by) = parts.unwrap_or_else(|| {
                 let mut tags = Tags::new();
                 tags.insert(TagName::contract(), contract.clone());
-                (vec![(tags, fee)], FeeSplitBy::Unsplit)
+                (vec![(tags, fee, 0)], FeeSplitBy::Unsplit)
             });
-            shares.extend(parts.into_iter().map(|(tags, amount)| FeeShare {
-                bill: bill.id.clone(),
-                contract: contract.clone(),
-                on: bill.value.range.from,
-                tags,
-                amount,
-                by,
+            let currency = self.currency();
+            shares.extend(parts.into_iter().map(|(tags, amount, weight)| {
+                FeeShare {
+                    bill: bill.id.clone(),
+                    contract: contract.clone(),
+                    on: bill.value.range.from,
+                    tags,
+                    amount,
+                    by,
+                    base: matches!(by, FeeSplitBy::Usage | FeeSplitBy::AllUsage)
+                        .then(|| i64::try_from(weight).ok())
+                        .flatten()
+                        .map(|nanos| Money::from_nanos(nanos, currency)),
+                }
             }));
         }
         Ok(shares)
     }
 
-    /// The tag sets of the usage under the flat contract in a range,
-    /// weighted by what their messages cost.
+    /// The tag sets of the usage under the flat contract in a range, or of
+    /// all usage in it when `all`, weighted by what their messages cost.
+    /// The parts carry the flat contract in place of the messages' own.
     fn usage_weights(
         &self,
         contract: &TagValue,
         range: DateRange,
+        all: bool,
     ) -> Result<Vec<(Tags, u64)>, MoneyError> {
         let mut weights: BTreeMap<Tags, u64> = BTreeMap::new();
-        for line in self
-            .lines()
-            .iter()
-            .filter(|line| range.contains_moment(line.at) && line.contract() == Some(contract))
-        {
+        for line in self.lines().iter().filter(|line| {
+            range.contains_moment(line.at) && (all || line.contract() == Some(contract))
+        }) {
             let Ok(weight) = u64::try_from(line.amount.nanos()) else {
                 continue;
             };
@@ -296,6 +317,7 @@ mod tests {
             kind: ContractKind::Flat,
             fee: fee.map(usd),
             fee_shares,
+            fee_follows_all_usage: false,
         }
     }
 
@@ -538,6 +560,96 @@ mod tests {
         events.push(bill("b1", "team", march(), None));
         let state = fold(&events);
         assert_eq!(by(&state, "client", march()), vec![(some("-"), usd("50"))]);
+    }
+
+    #[test]
+    fn a_chat_only_plan_can_follow_all_usage() {
+        let chat = ContractTerms {
+            fee_follows_all_usage: true,
+            ..flat(Some("50"), None)
+        };
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(value("contract", "chat", &[], Some(chat.clone())));
+        events.push(bill("b1", "chat", march(), None));
+        let state = fold(&events);
+        // March's 50 of usage of any contract: shop 30, portal 10, none 10.
+        assert_eq!(
+            by(&state, "client", march()),
+            vec![
+                (some("-"), usd("10")),
+                (some("acme"), usd("30")),
+                (some("globex"), usd("10"))
+            ]
+        );
+        let shares = state.fee_shares().unwrap();
+        assert!(shares.iter().all(|share| share.by == FeeSplitBy::AllUsage));
+        // Every part carries the chat plan and the cost it was spread over.
+        assert!(shares.iter().all(|share| share.contract == key("chat")
+            && share.tags.get(&TagName::contract()) == Some(&key("chat"))));
+        let shop = shares
+            .iter()
+            .find(|share| share.tags.get(&TagName::project()) == Some(&key("shop")))
+            .unwrap();
+        assert_eq!(shop.base, Some(usd("30")));
+        assert_eq!(FeeSplitBy::AllUsage.as_str(), "all_usage");
+        // Fixed shares win over following all usage.
+        let fixed = FeeShares {
+            by: TagName::client(),
+            percents: [(key("globex"), 100)].into_iter().collect(),
+        };
+        let mut events = world(None);
+        events.push(value(
+            "contract",
+            "chat",
+            &[],
+            Some(ContractTerms {
+                fee_shares: Some(fixed),
+                ..chat
+            }),
+        ));
+        events.push(bill("b1", "chat", march(), None));
+        let state = fold(&events);
+        assert_eq!(
+            by(&state, "client", march()),
+            vec![(some("globex"), usd("50"))]
+        );
+    }
+
+    #[test]
+    fn a_part_spread_by_usage_names_its_base() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(value("contract", "chat", &[], Some(flat(Some("50"), None))));
+        events.push(bill("b1", "team", march(), None));
+        events.push(bill("b2", "chat", march(), None));
+        let state = fold(&events);
+        let shares = state.fee_shares().unwrap();
+        let team: Vec<_> = shares
+            .iter()
+            .filter(|share| share.bill.as_str() == "b1")
+            .collect();
+        // Tom's one team message cost 10.
+        assert_eq!(team.len(), 1);
+        assert_eq!(team.first().unwrap().base, Some(usd("10")));
+        let chat: Vec<_> = shares
+            .iter()
+            .filter(|share| share.bill.as_str() == "b2")
+            .collect();
+        assert_eq!(chat.len(), 1);
+        assert_eq!(chat.first().unwrap().base, None);
+        let fixed = FeeShares {
+            by: TagName::client(),
+            percents: [(key("acme"), 100)].into_iter().collect(),
+        };
+        let mut events = world(Some(flat(Some("100"), Some(fixed))));
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert!(
+            state
+                .fee_shares()
+                .unwrap()
+                .iter()
+                .all(|share| share.base.is_none())
+        );
     }
 
     #[test]

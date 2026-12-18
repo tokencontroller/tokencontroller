@@ -122,8 +122,13 @@ pub struct ContractTermsView {
     #[schema(example = "200.00")]
     pub fee: Option<String>,
     /// Fixed shares of a flat contract's fee, set by hand. `null`: the fee
-    /// follows each value's share of the month's usage.
+    /// follows each value's share of the plan's own usage that month.
     pub fee_shares: Option<FeeSharesView>,
+    /// Whether the fee follows all usage that month, of any contract, in
+    /// place of the plan's own: the choice for a chat-only plan. Fixed
+    /// shares win over it.
+    #[serde(default)]
+    pub fee_follows_all_usage: bool,
 }
 
 /// Fixed shares of a flat contract's fee: a percent for each value of one
@@ -153,6 +158,7 @@ impl ContractTermsView {
                     .map(|(key, percent)| (key.to_string(), *percent))
                     .collect(),
             }),
+            fee_follows_all_usage: terms.fee_follows_all_usage,
         }
     }
 }
@@ -168,9 +174,13 @@ pub struct NewContractTerms {
     #[serde(default)]
     pub fee: Option<json::Amount>,
     /// Fixed shares of a flat contract's fee. Left out, the fee follows
-    /// each value's share of the month's usage.
+    /// each value's share of the plan's own usage that month.
     #[serde(default)]
     pub fee_shares: Option<FeeSharesView>,
+    /// Whether a flat contract's fee follows all usage that month, of any
+    /// contract: the choice for a chat-only plan. Not with fixed shares.
+    #[serde(default)]
+    pub fee_follows_all_usage: bool,
 }
 
 impl FeeSharesView {
@@ -257,11 +267,24 @@ impl NewContractTerms {
             Some(shares) => Some(shares.read(fold)?),
             None => None,
         };
+        if self.fee_follows_all_usage {
+            if kind == ContractKind::Metered {
+                return Err(ApiError::BadRequest(
+                    "only a flat contract's fee follows all usage".to_owned(),
+                ));
+            }
+            if fee_shares.is_some() {
+                return Err(ApiError::BadRequest(
+                    "a fee follows all usage or has fixed shares, not both".to_owned(),
+                ));
+            }
+        }
         Ok(tokencontroller_core::ContractTerms {
             provider,
             kind,
             fee,
             fee_shares,
+            fee_follows_all_usage: self.fee_follows_all_usage,
         })
     }
 }

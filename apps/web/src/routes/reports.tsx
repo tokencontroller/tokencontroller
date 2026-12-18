@@ -98,6 +98,29 @@ function useKeyText(by: string | undefined): (key: string | null | undefined) =>
   };
 }
 
+type SeatFeePlan = CostReport["seat_fee_plans"][number];
+
+/** What a seat plan's fee was spread over, beside the fee: the base, or that its shares are fixed. */
+function FeeBase({ plan: p, currency }: { plan: SeatFeePlan; currency: string }) {
+  const sent = (people: number | null | undefined) => (people === null || people === undefined ? "" : `, sent by ${String(people)} ${people === 1 ? "person" : "people"}`);
+  const over = (what: string) =>
+    p.base === null || p.base === undefined ? (
+      <>by the cost of {what}</>
+    ) : (
+      <>spread over <Amount value={p.base} currency={currency} /> of {what}{sent(p.people)}</>
+    );
+  switch (p.split) {
+    case "usage":
+      return over("its own messages");
+    case "all_usage":
+      return over("all usage, as set for a chat-only plan");
+    case "fixed":
+      return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
+    default:
+      return <>no messages of its own: unassigned, on no client</>;
+  }
+}
+
 function CostTab({ query }: { query: ReportQuery }) {
   const report = useQuery({ queryKey: ["report-cost", query], queryFn: () => api.cost(query) });
   const keyText = useKeyText(query.by);
@@ -125,7 +148,17 @@ function CostTab({ query }: { query: ReportQuery }) {
         <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Seat plan fees">
           Seat plan fees, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
-          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or by fixed shares set on the contract under Bills. A plan with no messages of its own that month, such as idle or chat-only seats, stays on no client until it gets fixed shares.</Hint>
+          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays on no client until it gets one of those.</Hint>
+          <ul className="w-full" aria-label="Fee per plan">
+            {data.seat_fee_plans.map((p) => (
+              <li key={`${p.contract} ${p.split}`}>
+                <span className="font-mono">{p.contract}</span>{" "}
+                <span className="text-ink">{data.view === "share" ? shareText(p.fee) : <Amount value={p.fee} currency={data.currency} />}</span>
+                {" · "}
+                <FeeBase plan={p} currency={data.currency} />
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
       <MissingRate note={data.missing_rate} />

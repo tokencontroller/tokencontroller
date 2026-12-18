@@ -555,6 +555,7 @@ fn contract_events(setup: OffsetDateTime, nadia: &TagValue) -> anyhow::Result<Ve
                     kind,
                     fee: fee.map(usd).transpose()?,
                     fee_shares: None,
+                    fee_follows_all_usage: false,
                 }),
             },
         )?);
