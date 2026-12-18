@@ -11,9 +11,10 @@ test("an org manager imports people with their teams", async ({ page }) => {
   await dialog.getByLabel("CSV file").setInputFiles({
     name: "people.csv",
     mimeType: "text/csv",
-    buffer: Buffer.from("email,name,team,other_ids\nmei@kestrel.example,Mei Lin,data,mei-gh\nt.lindqvist@kestrel.example,,web,tom-gh\n"),
+    buffer: Buffer.from("email,name,team,other_ids\nmei@kestrel.example,Mei Lin,data,mei-gh\nt.lindqvist@kestrel.example,,web,tom-lindqvist\n"),
   });
-  await expect(dialog.getByText("1 to invite, 1 to change. New values: team: data.")).toBeVisible();
+  // Tom's GitHub login waited on no person with 2 messages: they move to him.
+  await expect(dialog.getByText("1 to invite, 1 to change. New values: team: data. 2 messages on no person will move to the people in the file.")).toBeVisible();
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(page.getByText("1 invited, 1 changed")).toBeVisible();
   const people = page.getByRole("table", { name: "People" });
@@ -21,7 +22,7 @@ test("an org manager imports people with their teams", async ({ page }) => {
   await expect(mei.getByText("team: data").filter({ visible: true })).toBeVisible();
   await expect(mei.getByText("invited").filter({ visible: true })).toBeVisible();
   const tom = people.locator("tr").filter({ hasText: "Tom Lindqvist" });
-  await expect(tom.getByText("tom-gh").filter({ visible: true })).toBeVisible();
+  await expect(tom.getByText("tom-lindqvist").filter({ visible: true })).toBeVisible();
 });
 
 // A row with an error stops the import until the file is fixed.
@@ -31,7 +32,7 @@ test("a file with an error imports nothing", async ({ page }) => {
   await page.getByRole("button", { name: "Import people" }).click();
   const dialog = page.getByRole("dialog", { name: "Import people" });
   await dialog.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("email,role\nmei@kestrel.example,people manager\n") });
-  await expect(dialog.getByText("1 rows have an error")).toBeVisible();
+  await expect(dialog.getByText("1 row has an error")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
 });
 

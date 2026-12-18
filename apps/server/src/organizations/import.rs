@@ -81,6 +81,9 @@ pub struct ImportRow {
     pub attributes: BTreeMap<String, String>,
     pub other_ids: Vec<String>,
     pub outcome: ImportOutcome,
+    /// Messages on _no person_ that carry the row's email or one of its
+    /// other ids, and move to the person when the import is written.
+    pub moves: u64,
     /// Why the row cannot be imported.
     #[schema(required = true)]
     pub error: Option<String>,
@@ -98,6 +101,8 @@ pub struct PeopleImported {
     pub new_values: Vec<String>,
     /// Rows with an error. An import with any is refused.
     pub errors: usize,
+    /// Messages on _no person_ that move to the people in the file.
+    pub moves: u64,
     /// Whether anything was written: false for a preview.
     pub imported: bool,
 }
@@ -172,7 +177,7 @@ pub(super) async fn import_people(
     .fetch_all(&state.db)
     .await?;
 
-    let (rows, new_values) = check_rows(
+    let (mut rows, new_values) = check_rows(
         read,
         &Context {
             fold: &fold,
@@ -182,6 +187,7 @@ pub(super) async fn import_people(
             elsewhere: &elsewhere,
         },
     );
+    let moves = count_moves(&fold, &mut rows);
     let count = |outcome: ImportOutcome| rows.iter().filter(|row| row.outcome == outcome).count();
     let invited = count(ImportOutcome::Invite);
     let updated = count(ImportOutcome::Update);
@@ -195,6 +201,7 @@ pub(super) async fn import_people(
         invited,
         updated,
         errors,
+        moves,
         imported: false,
     };
     check_room(&state, organization_id, invited).await?;
@@ -239,6 +246,23 @@ pub(super) async fn import_people(
     }
     answer.imported = true;
     Ok(Json(answer))
+}
+
+/// Sets on each good row how many messages on _no person_ move to it, and
+/// returns how many move in all.
+fn count_moves(fold: &tokencontroller_core::state::State, rows: &mut [ImportRow]) -> u64 {
+    let waiting = crate::ingest::no_person::waiting_ids(fold);
+    let mut moving = std::collections::BTreeSet::new();
+    for row in rows.iter_mut().filter(|row| row.error.is_none()) {
+        let keys: std::collections::BTreeSet<_> = std::iter::once(&row.email)
+            .chain(&row.other_ids)
+            .filter_map(|id| waiting.get(&id.to_lowercase()))
+            .flatten()
+            .collect();
+        row.moves = u64::try_from(keys.len()).unwrap_or(u64::MAX);
+        moving.extend(keys);
+    }
+    u64::try_from(moving.len()).unwrap_or(u64::MAX)
 }
 
 /// What the rows of a file are checked against.
@@ -346,6 +370,7 @@ fn check_rows(
             other_ids,
             outcome,
             error,
+            moves: 0,
         });
     }
 

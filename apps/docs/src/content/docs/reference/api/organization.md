@@ -123,18 +123,20 @@ POST /api/v1/members/import
       "attributes": { "team": "data" },
       "other_ids": ["mei-gh"],
       "outcome": "invite",
-      "error": null
+      "error": null,
+      "moves": 3
     }
   ],
   "invited": 1,
   "updated": 0,
   "new_values": ["team: data"],
   "errors": 0,
+  "moves": 3,
   "imported": false
 }
 ```
 
-`outcome` is `invite`, `update`, `unchanged` or `error`, with the reason in `error`; `line` counts the header as line 1. `new_values` are the attribute values the import adds. Without `preview`, a file with any error is refused with `400`, which names the first line, and nothing is written. `400` also for a column that is no attribute name of the organization, a file without an `email` column, or more than 1,000 rows; `409` when the new people would pass the member limit.
+`outcome` is `invite`, `update`, `unchanged` or `error`, with the reason in `error`; `line` counts the header as line 1. `new_values` are the attribute values the import adds. `moves` counts the messages on _no person_ that carry the row's email or one of its other ids and move to that person when the import is written; the top-level `moves` counts each message once. Without `preview`, a file with any error is refused with `400`, which names the first line, and nothing is written. `400` also for a column that is no attribute name of the organization, a file without an `email` column, or more than 1,000 rows; `409` when the new people would pass the member limit.
 
 ## Grants {#grants}
 

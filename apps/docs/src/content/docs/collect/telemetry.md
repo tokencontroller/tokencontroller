@@ -134,7 +134,7 @@ Anyone who holds the organization token can send any `user.email`, including a c
 
 Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. A token for one person on a shared machine puts everyone's use on that person.
 
-For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste or upload, and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then sets one variable per person, such as `TC_TOKEN`, the same way it sets one email per person, and one shared settings file reads it:
+For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste (a list, or the text of a CSV file with an `email` column), and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then sets one variable per person, such as `TC_TOKEN`, the same way it sets one email per person, and one shared settings file reads it:
 
 | Agent | How the shared settings read the person's token |
 | --- | --- |

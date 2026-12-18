@@ -175,7 +175,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department.">
       <div className="flex flex-col gap-4">
         <FileDrop file={file} onFile={setFile} />
-        <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,team,other_ids\nmei@example.com,Mei Lin,data,mei-gh\narjun@example.com,Arjun Rao,web,"}</pre>
+        <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,role,team,department,other_ids\nmei@example.com,Mei Lin,,data,product,mei-gh\narjun@example.com,Arjun Rao,org manager,web,product,arjun-gh"}</pre>
         {preview.isFetching ? <Loading /> : null}
         <FormError error={preview.error} />
         {read ? <ImportPreview read={read} /> : null}
@@ -196,8 +196,9 @@ function ImportPreview({ read }: { read: PeopleImported }) {
       <p className="text-small text-ink-soft">
         {`${String(read.invited)} to invite, ${String(read.updated)} to change.`}
         {read.new_values.length ? ` New values: ${read.new_values.join(", ")}.` : ""}
+        {read.moves ? ` ${String(read.moves)} ${read.moves === 1 ? "message" : "messages"} on no person will move to the people in the file.` : ""}
       </p>
-      {read.errors ? <Note tone="exception">{`${String(read.errors)} rows have an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
+      {read.errors ? <Note tone="exception">{`${String(read.errors)} ${read.errors === 1 ? "row has" : "rows have"} an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
       <div className="max-h-64 overflow-y-auto rounded-md ring-1 ring-inset ring-line">
         <DataTable
           caption="Rows in the file"
@@ -205,8 +206,9 @@ function ImportPreview({ read }: { read: PeopleImported }) {
           rowKey={(r) => String(r.line)}
           columns={[
             { key: "line", header: "Line", cell: (r) => <span className="num text-muted">{r.line}</span> },
-            { key: "email", header: "Email", cell: (r) => <span className="inline-flex flex-col"><span>{r.email}</span>{r.error ? <span className="text-caption text-exception">{r.error}</span> : null}</span> },
+            { key: "email", header: "Email", cell: (r) => <span className="inline-flex flex-col"><span>{r.email}</span><span className="text-caption text-muted">{[roleLabel[r.role], r.other_ids.length ? `other ids: ${r.other_ids.join(", ")}` : ""].filter(Boolean).join(" · ")}</span>{r.error ? <span className="text-caption text-exception">{r.error}</span> : null}</span> },
             { key: "attributes", header: "Attributes", wide: true, cell: (r) => (Object.keys(r.attributes).length ? describeFilter(r.attributes) : "") },
+            { key: "moves", header: "From no person", align: "right", wide: true, cell: (r) => (r.moves ? `${String(r.moves)} ${r.moves === 1 ? "message" : "messages"}` : "") },
             { key: "outcome", header: "", align: "right", cell: (r) => <Badge tone={r.outcome === "error" ? "exception" : r.outcome === "invite" ? "accent" : "neutral"}>{outcomeText[r.outcome] ?? r.outcome}</Badge> },
           ]}
         />

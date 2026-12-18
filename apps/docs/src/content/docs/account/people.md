@@ -27,7 +27,7 @@ mei@fernhill.example,Mei Lin,data,,mei-gh
 arjun@fernhill.example,Arjun Rao,web,org manager,arjun-gh;arjun@home.example
 ```
 
-_Import people_ reads the file and shows what it would do before anything is written: who is invited, who changes, and which attribute values are new. The header row names the columns:
+_Import people_ reads the file and shows what it would do before anything is written: who is invited and with which role, who changes, each row's attributes and other ids, which attribute values are new, and how many messages waiting on [no person](#no-person) move to each person. The header row names the columns:
 
 | Column | Needed | Holds |
 | --- | --- | --- |

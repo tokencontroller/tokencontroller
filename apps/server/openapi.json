@@ -7023,6 +7023,7 @@
           "attributes",
           "other_ids",
           "outcome",
+          "moves",
           "error"
         ],
         "properties": {
@@ -7044,6 +7045,12 @@
             "type": "integer",
             "format": "int64",
             "description": "The line in the file, counting the header as line 1.",
+            "minimum": 0
+          },
+          "moves": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ that carry the row's email or one of its\nother ids, and move to the person when the import is written.",
             "minimum": 0
           },
           "name": {
@@ -8816,6 +8823,7 @@
           "updated",
           "new_values",
           "errors",
+          "moves",
           "imported"
         ],
         "properties": {
@@ -8831,6 +8839,12 @@
           "invited": {
             "type": "integer",
             "description": "New people invited.",
+            "minimum": 0
+          },
+          "moves": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ that move to the people in the file.",
             "minimum": 0
           },
           "new_values": {
