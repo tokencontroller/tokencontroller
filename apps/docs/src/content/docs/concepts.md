@@ -45,7 +45,7 @@ One tag is built in for the money side: `contract`. A bill has exactly one contr
 3. The message's project brings a contract by default.
 4. The message's provider has only one contract. A sign-in's own contract never counts here, so an API key's messages do not land on a Claude login's contract.
 
-With the contract on both, a bill can be checked against its own messages. For a metered contract, the bill should equal the cost of the messages with that contract, plus what no message explains, such as usage in the provider's own chat app. For a flat contract, the bill is the fee plus any extra usage. Next to every check you also see the messages of the same provider that have no contract yet, and those that got their contract only because the provider has one, so a check cannot look right by leaving messages out.
+With the contract on both, a bill can be checked against its own messages. For a metered contract, the bill should equal the cost of the messages with that contract, plus what no message explains, such as usage in the provider's own chat app. For a flat contract, the bill is the fee plus any extra usage. Next to a check you also see the messages of the same provider that have no contract yet, and those that got their contract only because the provider has one, whenever they hold money, so a check cannot look right by leaving messages out.
 
 ## The whole picture {#picture}
 
