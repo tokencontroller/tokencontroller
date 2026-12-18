@@ -17,7 +17,7 @@ If you want every agent's usage counted without asking each person to install so
 
 The ingest endpoint takes OTLP over HTTP, as protobuf or JSON, plain or gzip. It does not take gRPC.
 
-The endpoint stores what it received as a received record, after removing content text (prompts, responses, tool output, file contents), unless your organization switches keeping it on. Nothing is refused for content text; the answer says how many records lost some. Turning prompt logging off in the agent still sends less data. See [What the usage endpoints keep](/collect#received).
+The endpoint stores what it received as a received record, after removing content text (prompts, responses, tool output, file contents), unless your organization switches keeping it on. Nothing is refused for content text. When records carried prompts or responses, the answer is a partial success that says how many, with nothing rejected, as a hint to turn prompt logging off in the agent. Tool arguments, tool output and system instructions are removed the same way, but no agent setting stops them, so they alone bring no such hint. See [What the usage endpoints keep](/collect#received).
 
 Each model call becomes a message with its token counts by kind, such as input, output, cache read and cache write; kinds are open names (see [token kinds](/reference/data-model#token-kinds)). Every other record, such as a tool run or a commit counter, is kept as an activity with its kind name. Cost comes from the [price table](/account/price-table) for every agent; the cost figure Claude Code sends along is kept as a signal and never shown as the cost.
 

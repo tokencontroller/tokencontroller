@@ -533,12 +533,15 @@ async fn receive(
         content_removed = extracted.content_removed,
         "telemetry received"
     );
-    let removed = extracted.content_removed;
+    // Only prompts and responses ask something of the sender: tool and
+    // system text is removed the same way, but no agent setting stops it,
+    // so a sender with prompt logging off gets no warning for it.
+    let removed = extracted.conversation_removed;
     let message = if removed == 0 || keep {
         String::new()
     } else {
         format!(
-            "{removed} records carried content text, such as prompts or responses, which was removed on arrival; the rest was counted. Turn off prompt logging in the agent's telemetry settings to send none."
+            "{removed} records carried prompts or responses, which were removed on arrival; the rest was counted. Turn off prompt logging in the agent's telemetry settings to send none."
         )
     };
     let rejected = 0;

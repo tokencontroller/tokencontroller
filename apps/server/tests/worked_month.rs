@@ -558,6 +558,42 @@ async fn a_provisioned_throughput_fee_stands_beside_its_contracts_cost(pool: PgP
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn fixed_fee_shares_go_by_team_too(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // A platform team shares Copilot-like seats by headcount per team:
+        // shares by an attribute, as by a tag.
+        k.post(
+            &k.nadia,
+            "/tags/contract/values",
+            json!({
+                "key": "claude-team",
+                "contract": {
+                    "provider": "anthropic", "kind": "flat", "fee": "200",
+                    "fee_shares": {"by": "team", "percents": {"web": 60}, "unassigned": 40}
+                }
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=team"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let web = row(&report, Some("web")).ok_or("web")?;
+        assert_eq!(text(web, "seat_fees"), "120.00");
+        assert_eq!(
+            text(row(&report, None).ok_or("none")?, "seat_fees"),
+            "80.00"
+        );
+        assert_eq!(report["seat_fee_plans"][0]["fixed_by"], "team");
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn a_seat_fee_on_a_thin_base_says_so(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {

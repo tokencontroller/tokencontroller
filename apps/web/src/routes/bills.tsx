@@ -12,7 +12,7 @@ import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
 import { parseAmount, sum, toDecimal } from "@/lib/money";
-import { refreshAll, useMe, useTags } from "@/lib/queries";
+import { refreshAll, useAttributes, useMe, useTags } from "@/lib/queries";
 import { Segmented } from "@/components/ui/tabs";
 import { today } from "@/lib/today";
 import { currencies } from "./sign-in";
@@ -153,13 +153,16 @@ function Contracts({ contracts, bills, checks, error }: { contracts: Contract[] 
 // usage (a chat-only plan's choice).
 function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; latest: Reconciliation | undefined; onClose: () => void }) {
   const tags = useTags();
+  // Shares go by a tag, such as client, or by an attribute, such as team.
+  const attributes = useAttributes();
+  const names = [...(tags.data ?? []).filter((n) => n.name !== "contract"), ...(attributes.data ?? [])];
   const saved = c.fee_shares ? "fixed" : c.fee_follows_all_usage ? "all" : "use";
   const [mode, setMode] = useState<"use" | "all" | "fixed">(saved);
   const [by, setBy] = useState(c.fee_shares?.by ?? "client");
   const [percents, setPercents] = useState<Record<string, string>>(Object.fromEntries(Object.entries(c.fee_shares?.percents ?? {}).map(([k, p]) => [k, String(p)])));
   // The share kept on no value of `by`, such as internal work on no client.
   const [unassigned, setUnassigned] = useState(c.fee_shares?.unassigned ? String(c.fee_shares.unassigned) : "");
-  const values = tags.data?.find((n) => n.name === by)?.values ?? [];
+  const values = names.find((n) => n.name === by)?.values ?? [];
   const chosen = Object.entries(percents).filter(([key, p]) => p.trim() !== "" && Number(p) !== 0 && values.some((v) => v.key === key));
   const total = chosen.reduce((sum, [, p]) => sum + Number(p), Number(unassigned || "0"));
   const save = useMutation({
@@ -182,14 +185,14 @@ function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; 
     },
   });
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={`Fee of ${c.title ?? c.key}`} description="How each month's fee goes to clients in reports.">
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={`Fee of ${c.title ?? c.key}`} description="How each month's fee goes to clients or teams in reports.">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <Segmented label="Divide the fee" value={mode} onValueChange={setMode} options={[{ value: "use", label: "Its own messages" }, { value: "all", label: "All usage" }, { value: "fixed", label: "Fixed shares" }]} />
         {mode === "fixed" ? (
           <>
             <Field label="Shares of">
               <Select value={by} onChange={(e) => { setBy(e.target.value); setPercents({}); setUnassigned(""); }}>
-                {(tags.data ?? []).filter((n) => n.name !== "contract").map((n) => <option key={n.name} value={n.name}>{n.name}</option>)}
+                {names.map((n) => <option key={n.name} value={n.name}>{n.name}</option>)}
               </Select>
             </Field>
             {values.length ? (
