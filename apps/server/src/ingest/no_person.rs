@@ -293,6 +293,29 @@ impl NoIdGroups {
     }
 }
 
+/// Every id the messages on _no person_ carry, lower case, with the
+/// messages that carry it: what a member with that id as their email or an
+/// other id would take over.
+#[must_use]
+pub fn waiting_ids(
+    fold: &tokencontroller_core::state::State,
+) -> BTreeMap<String, BTreeSet<tokencontroller_core::MessageKey>> {
+    let mut waiting: BTreeMap<String, BTreeSet<_>> = BTreeMap::new();
+    for recorded in fold.messages() {
+        let message = &recorded.value;
+        if message.person.as_str() != NO_PERSON {
+            continue;
+        }
+        for id in ids_of(&message.signals.resource) {
+            waiting
+                .entry(id.value.to_lowercase())
+                .or_default()
+                .insert(message.key());
+        }
+    }
+    waiting
+}
+
 /// Adds a machine to a list once.
 fn add_host(hosts: &mut Vec<String>, host: Option<&String>) {
     if let Some(host) = host

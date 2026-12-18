@@ -649,10 +649,12 @@ export const handlers = [
         other_ids: otherIds,
         outcome: problem ? "error" : !found ? "invite" : changes ? "update" : "unchanged",
         error: problem,
+        // Messages on no person that carry the email or an other id move to them.
+        moves: problem ? 0 : db.telemetryPeople.no_person.filter((u) => [email, ...otherIds].includes(u.id.toLowerCase())).reduce((sum, u) => sum + u.messages, 0),
       } satisfies ImportRow;
     });
     if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
-    const answer = { rows, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, new_values: [...newValues].sort(), imported: false };
+    const answer = { rows, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, moves: rows.reduce((sum, r) => sum + r.moves, 0), new_values: [...newValues].sort(), imported: false };
     if (body.preview) return HttpResponse.json(answer);
     const first = rows.find((r) => r.error);
     if (first) return error(400, "bad_request", `Line ${String(first.line)}: ${first.error ?? ""} Nothing was imported; fix the file and try again.`);
