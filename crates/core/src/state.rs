@@ -272,8 +272,23 @@ impl State {
         as_of: OffsetDateTime,
         currency: Currency,
     ) -> Result<Self, FoldError> {
+        Self::fold_all(events, as_of, currency)
+    }
+
+    /// [`State::fold`] over borrowed events from anywhere, such as a shared
+    /// log and the events about to be appended to it, without copying them
+    /// into one list first.
+    ///
+    /// # Errors
+    ///
+    /// As [`State::fold`].
+    pub fn fold_all<'a>(
+        events: impl IntoIterator<Item = &'a Event>,
+        as_of: OffsetDateTime,
+        currency: Currency,
+    ) -> Result<Self, FoldError> {
         let mut seen: Vec<&Event> = events
-            .iter()
+            .into_iter()
             .filter(|event| event.recorded_at <= as_of)
             .collect();
         seen.sort_by(|a, b| {
@@ -2101,6 +2116,21 @@ mod tests {
                 .amount,
             usd("520")
         );
+    }
+
+    #[test]
+    fn folding_borrowed_events_from_two_lists_is_folding_them_as_one() {
+        let events = worked_month();
+        let (first, second) = events.split_at(events.len() / 2);
+        let whole = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let parts = State::fold_all(second.iter().chain(first), APRIL, Currency::USD).unwrap();
+        assert_eq!(parts, whole);
+        let twice = State::fold_all(
+            events.iter().chain(first.iter().take(1)),
+            APRIL,
+            Currency::USD,
+        );
+        assert!(matches!(twice, Err(FoldError::DuplicateId(_))));
     }
 
     #[test]

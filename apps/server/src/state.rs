@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use tokencontroller_core::Extension;
 
 use crate::Config;
+use crate::events::cache::LogCache;
 use crate::hooks::{NoHooks, ServiceHooks};
 
 /// Shared state, cheap to clone.
@@ -17,6 +18,8 @@ pub struct AppState {
     /// The plug-in points of a build that adds its own areas; [`NoHooks`]
     /// in the open build.
     pub hooks: Arc<dyn ServiceHooks>,
+    /// Organizations' logs kept between requests.
+    pub logs: Arc<LogCache>,
 }
 
 impl AppState {
@@ -27,6 +30,7 @@ impl AppState {
             config: Arc::new(config),
             extension,
             hooks: Arc::new(NoHooks),
+            logs: Arc::new(LogCache::default()),
         }
     }
 

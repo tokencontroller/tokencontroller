@@ -987,7 +987,7 @@ mod tests {
         }
         Log {
             organization_id: Uuid::nil(),
-            events,
+            events: events.into(),
         }
     }
 
@@ -1033,7 +1033,7 @@ mod tests {
         )
         .unwrap()
         .superseding(first.id.clone());
-        log.events.push(later);
+        std::sync::Arc::make_mut(&mut log.events).push(later);
         assert_eq!(
             live_value_event(&log, &TagName::project(), &shop)
                 .unwrap()
@@ -1041,7 +1041,7 @@ mod tests {
                 .as_str(),
             "tag_5"
         );
-        log.events.push(
+        std::sync::Arc::make_mut(&mut log.events).push(
             Event::new(
                 "rev_1",
                 datetime!(2026-03-03 00:00 UTC),

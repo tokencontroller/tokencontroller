@@ -368,7 +368,7 @@ pub(super) async fn set_my_rules(
     let scope = Scope::Person(person.clone());
     let mut new_events = Vec::new();
     let reversed = log.reversed();
-    for event in &log.events {
+    for event in log.events.iter() {
         if let Record::Rule(rule) = &event.record
             && rule.scope == scope
             && !reversed.contains(&event.id)

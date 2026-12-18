@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT md5(coalesce(string_agg(\n                concat_ws('|', provider, model, kind, per_million_nanos, valid_from, loaded_at),\n                ',' ORDER BY provider, model, kind, valid_from), '')) AS \"fingerprint!\"\n           FROM managed_price_rows",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "fingerprint!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4b96b92c71bdcd31497635aef7d2c2102733febc029cbc6786307fdc832413e9"
+}
