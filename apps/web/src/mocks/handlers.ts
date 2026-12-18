@@ -730,15 +730,38 @@ export const handlers = [
     const sendInvites = body.send_invites ?? true;
     const lines = body.csv.replace(/^\uFEFF/, "").split(/\r?\n/);
     const separator = (lines[0] ?? "").split(";").length > (lines[0] ?? "").split(",").length ? ";" : ",";
-    const headers = (lines[0] ?? "").split(separator).map((h) => h.trim().toLowerCase());
-    if (!headers.includes("email")) return error(400, "bad_request", "The file needs an email column, such as: email,name,team");
-    const columns = headers.filter((h) => h && !["email", "name", "role", "other_ids", "other ids"].includes(h));
-    const unknown = columns.find((c) => !db.attributeNames.some((n) => n.name === c));
-    if (unknown) return error(400, "bad_request", `The column "${unknown}" is no attribute name of the organization. Add it under Attributes, or leave the column out.`);
+    // A directory's export (Google Workspace's "Email Address [Required]",
+    // Entra's "mail") reads by its own column names; columns that are no
+    // attribute name are left out instead of refused, and so are accounts
+    // the directory says are suspended, archived or disabled.
+    let exported = false;
+    const headers = (lines[0] ?? "").split(separator).map((raw) => {
+      let h = raw.trim().toLowerCase();
+      const note = /^(.*?)\s*\[[^\]]*\]$/.exec(h);
+      if (note) { exported = true; h = note[1] ?? h; }
+      if (["email address", "e-mail", "mail", "primary email", "work email", "email_address"].includes(h)) { exported = true; return "email"; }
+      if (["display name", "displayname", "full name"].includes(h)) return "name";
+      if (["given name", "givenname", "firstname"].includes(h)) return "first name";
+      if (["surname", "family name", "lastname"].includes(h)) return "last name";
+      return h;
+    });
+    if (!headers.includes("email") && headers.includes("userprincipalname")) { exported = true; headers[headers.indexOf("userprincipalname")] = "email"; }
+    if (!headers.includes("email")) return error(400, "bad_request", "The file needs an email column, such as: email,name,team. A directory's export works too, such as Google Workspace's user download (Email Address [Required]) or Microsoft Entra's (mail).");
+    const isStatus = (h: string) => h === "accountenabled" || (exported && (h === "status" || h === "new status"));
+    const candidates = headers.filter((h) => h && !["email", "name", "role", "other_ids", "other ids", "first name", "last name", "userprincipalname"].includes(h) && !isStatus(h));
+    const unknown = candidates.find((c) => !db.attributeNames.some((n) => n.name === c));
+    if (unknown && !exported) return error(400, "bad_request", `The column "${unknown}" is no attribute name of the organization. Add it under Attributes, or leave the column out.`);
+    const columns = candidates.filter((c) => db.attributeNames.some((n) => n.name === c));
+    const leftOut = candidates.filter((c) => !columns.includes(c));
+    let inactive = 0;
     const newValues = new Set<string>();
     const seen = new Set<string>();
-    const rows = lines.slice(1).map((line, i) => ({ line: i + 2, cells: Object.fromEntries(headers.map((h, j) => [h, (line.split(separator)[j] ?? "").trim()])) })).filter((r) => Object.values(r.cells).some((v) => v)).map(({ line, cells }) => {
-      const email = (cells.email ?? "").toLowerCase();
+    const rows = lines.slice(1).map((line, i) => ({ line: i + 2, cells: Object.fromEntries(headers.map((h, j) => [h, (line.split(separator)[j] ?? "").trim()])) })).filter((r) => Object.values(r.cells).some((v) => v)).filter(({ cells }) => {
+      const off = Object.entries(cells).some(([h, v]) => isStatus(h) && (h === "accountenabled" ? v.toLowerCase() === "false" : ["suspended", "archived"].includes(v.toLowerCase())));
+      if (off) inactive += 1;
+      return !off;
+    }).map(({ line, cells }) => {
+      const email = (cells.email || cells.userprincipalname || "").toLowerCase();
       const found = db.people.find((p) => p.email === email && p.status !== "removed");
       const attributes = Object.fromEntries(columns.filter((c) => cells[c]).map((c) => [c, cells[c] ?? ""]));
       for (const [name, key] of Object.entries(attributes)) if (!db.attributeValues.some((v) => v.name === name && v.key === key)) newValues.add(`${name}: ${key}`);
@@ -751,7 +774,7 @@ export const handlers = [
       const taken = otherIds.find((id) => db.people.some((p) => p.email !== email && (p.email === id || p.other_ids.includes(id))));
       if (!problem && taken) problem = `${taken} already names another member.`;
       seen.add(email);
-      const name = cells.name || found?.name || "";
+      const name = cells.name || [cells["first name"], cells["last name"]].filter(Boolean).join(" ") || found?.name || "";
       const changes = found ? found.name !== name || found.other_ids.join() !== otherIds.join() || Object.entries(attributes).some(([n, k]) => found.attributes[n] !== k) : true;
       return {
         line,
@@ -762,14 +785,17 @@ export const handlers = [
         other_ids: otherIds,
         outcome: problem ? "error" : !found ? "invite" : changes ? "update" : "unchanged",
         error: problem,
-        // Messages on no person that carry the email or an other id move to them.
-        moves: problem ? 0 : db.telemetryPeople.no_person.filter((u) => carries(u, [email, ...otherIds])).reduce((sum, u) => sum + u.messages, 0),
+        // Messages on no person that carry the email or an other id move to
+        // them, except a claim through the shared token on someone with a
+        // token of their own, which stays.
+        moves: problem ? 0 : db.telemetryPeople.no_person.filter((u) => !u.claims_token_holder && carries(u, [email, ...otherIds])).reduce((sum, u) => sum + u.messages, 0),
+        stays: problem ? 0 : db.telemetryPeople.no_person.filter((u) => u.claims_token_holder === email).reduce((sum, u) => sum + u.messages, 0),
       } satisfies ImportRow;
     });
-    if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
+    if (!rows.length) return error(400, "bad_request", inactive ? "Every person in the file is suspended, archived or disabled in the directory." : "The file has a header and no people.");
     // Members in the file invited and never sent the invite: an import with invites sends theirs.
     const uninvited = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at && rows.some((r) => !r.error && r.email === p.email));
-    const answer = { rows, uninvited: uninvited.length, invites_sent: 0, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, moves: rows.reduce((sum, r) => sum + r.moves, 0), new_values: [...newValues].sort(), imported: false };
+    const answer = { rows, uninvited: uninvited.length, invites_sent: 0, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, moves: rows.reduce((sum, r) => sum + r.moves, 0), stay_claimed: rows.reduce((sum, r) => sum + r.stays, 0), stay_before_cutoff: 0, left_out_columns: leftOut, inactive, new_values: [...newValues].sort(), imported: false };
     if (body.preview) return HttpResponse.json(answer);
     const first = rows.find((r) => r.error);
     if (first) return error(400, "bad_request", `Line ${String(first.line)}: ${first.error ?? ""} Nothing was imported; fix the file and try again.`);
