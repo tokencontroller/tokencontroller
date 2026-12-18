@@ -39,6 +39,9 @@ export function SessionsPage(): ReactNode {
   const rows = sessions.data?.sessions ?? [];
   const open = rows.filter((s) => s.person === me.person.email && (s.submitted === "open" || s.submitted === "rejected"));
   const request = requests.data?.find((r) => !r.done);
+  // Messages count in reports as they arrive; a submit only confirms them. It
+  // is the page's main action only when approval needs it or someone asked.
+  const mustSubmit = me.organization.approval || request !== undefined;
   // Open and rejected sessions are the ones to check; the rest are muted in their own view.
   const [view, setView] = useState<"check" | "submitted">("check");
   const toCheck = rows.filter((s) => s.submitted === "open" || s.submitted === "rejected");
@@ -48,12 +51,19 @@ export function SessionsPage(): ReactNode {
       <PageHeader
         title="Check and submit"
         actions={
-          <Button variant="primary" onClick={() => submit.mutate()} disabled={submit.isPending || !open.length}>
+          <Button variant={mustSubmit ? "primary" : "secondary"} onClick={() => submit.mutate()} disabled={submit.isPending || !open.length}>
             Submit {open.length ? `${String(open.length)} sessions` : ""}
           </Button>
         }
       />
       {request ? <Note>Asked to submit by {formatDay(request.until)}{request.message ? `: ${request.message}` : "."}</Note> : null}
+      {open.length ? (
+        <p className="mb-4 text-small text-muted">
+          {me.organization.approval
+            ? "Your sessions already count in reports. Your organization approves submissions, so submit them once their splits look right."
+            : "Your sessions already count in reports as they arrive. Submitting is optional: it confirms that their splits are right."}
+        </p>
+      ) : null}
       <FormError error={submit.error} />
       <ContractQuestion sessions={open} />
       <Section
@@ -142,12 +152,18 @@ export function SessionsPage(): ReactNode {
 }
 
 /** How a contract was found, in the docs' words. */
-const contractByText: Record<string, string> = { hand: "hand", sender: "sender", rule: "rule", project_default: "project default", fallback: "only contract" };
+const contractByText: Record<string, string> = {
+  hand: "contract set by hand",
+  sender: "contract named by the sender",
+  rule: "contract by a rule",
+  project_default: "the project's contract",
+  fallback: "the only contract that fits",
+};
 
 /** How a session got its split and its contract: "no rule matched" only when neither came from anything. */
 function byText(s: Session): string {
-  const split = s.assigned_by === "default" ? null : `split by ${s.assigned_by}`;
-  const contract = s.contract_by.length ? `contract by ${s.contract_by.map((b) => contractByText[b] ?? b).join(", ")}` : null;
+  const split = s.assigned_by === "default" ? null : `split by ${s.assigned_by === "rule" ? "a rule" : s.assigned_by}`;
+  const contract = s.contract_by.length ? s.contract_by.map((b) => contractByText[b] ?? `contract by ${b}`).join(", ") : null;
   return [split, contract].filter(Boolean).join(" · ") || "no rule matched";
 }
 
