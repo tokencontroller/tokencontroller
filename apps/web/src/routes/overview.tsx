@@ -9,7 +9,7 @@ import { ErrorBox, Kpi, KpiRow, Loading, Note, PageHeader, Section, linkClass } 
 import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
-import { countOf, describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
+import { describeFilter, formatRange, lastMonth, thisMonth, counted } from "@/lib/format";
 import { fromDecimal, money as moneyOf, nanosOf, sum, toDecimal } from "@/lib/money";
 import { checkRows } from "@/lib/sessions";
 import { useMe, usePeople } from "@/lib/queries";
@@ -86,7 +86,7 @@ export function OverviewPage(): ReactNode {
           </KpiRow>
           {cost.data.count_errors || cost.data.not_priced_models.length ? (
             <Note tone="exception">
-              {cost.data.count_errors ? `${countOf(cost.data.count_errors, "message")} came without token counts (count errors). ` : ""}
+              {cost.data.count_errors ? `${counted(cost.data.count_errors, "message")} came without token counts (count errors). ` : ""}
               {cost.data.not_priced_models.length ? `Not priced yet: ${cost.data.not_priced_models.join(", ")}.` : ""} Their cost is not in these figures.
             </Note>
           ) : null}
@@ -134,7 +134,7 @@ export function OverviewPage(): ReactNode {
         />
       </Section>
 
-      <Section title="Your sessions to check" actions={<Link to="/sessions" className={toCheck.length ? buttonClass("primary", "sm") : linkClass}>Check and submit</Link>}>
+      <Section title="Your sessions to check" hint={me.organization.reporting_currency === "USD" ? undefined : "At the price table's US dollar prices, before any bill; reports show them in your reporting currency."} actions={<Link to="/sessions" className={toCheck.length ? buttonClass("primary", "sm") : linkClass}>Check and submit</Link>}>
         {open.data ? (
           toCheck.length ? (
             <ul className="-mx-5 flex flex-col text-body">
@@ -208,7 +208,7 @@ function FirstSteps() {
     },
     {
       title: "Add a bill",
-      detail: "Type in a seat plan or upload an invoice. Each bill is checked against its usage.",
+      detail: "Type in a seat plan's bill, upload an invoice or a cloud's cost export (AWS, Google Cloud, Azure), or connect a provider's API. Each bill is checked against its usage.",
       done: bills.data.length > 0,
       action: <Link to="/bills" className={linkClass}>Bills</Link>,
     },

@@ -61,7 +61,7 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await page.getByLabel("Group by").selectOption("client");
   const cost = page.getByRole("table", { name: "Cost report" });
   await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$200.00").filter({ visible: true })).toBeVisible();
-  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$0.00").filter({ visible: true }).first()).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "No client (internal)" }).getByText("$0.00").filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByLabel("Seat plan fees").getByText("$200.00").first()).toBeVisible();
   // The client's title beside its key, and cost and fees together, the
   // plan usage once, inside the fee: what to invoice, 800 - 350 + 200.
@@ -74,7 +74,7 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await expect(plans.getByText(/spread over \$400\.00 of its own messages, sent by 1 person/)).toBeVisible();
   // The anthropic-api bill's 20 that no message explains is on no client.
   await expect(page.getByLabel("Billed, no message explains").getByText("$20.00")).toBeVisible();
-  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$20.00").filter({ visible: true })).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "No client (internal)" }).getByText("$20.00").filter({ visible: true })).toBeVisible();
 
   await openFromMenu(page, "Bills");
   const contracts = page.getByRole("table", { name: "Contracts" });
@@ -95,7 +95,7 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await dialog.getByLabel("Percent for acme").fill("100");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(team.getByText("acme 100 %").filter({ visible: true })).toBeVisible();
+  await expect(team.getByText("Acme 100 %").filter({ visible: true })).toBeVisible();
 
   await openFromMenu(page, "Reports");
   await showMarch(page);
@@ -113,7 +113,7 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await showMarch(page);
   await page.getByLabel("Group by").selectOption("client");
   await expect(plans.getByText(/spread over \$950\.00 of all usage, as set for a chat-only plan, sent by 2 people/)).toBeVisible();
-  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$0.00").filter({ visible: true })).toHaveCount(0);
+  await expect(cost.locator("tr").filter({ hasText: "No client (internal)" }).getByText("$0.00").filter({ visible: true })).toHaveCount(0);
 });
 
 // Docs: Bills, seat plans and clients. A plan's fee that rests on a thin
@@ -200,12 +200,12 @@ test("a fixed share can stay internal, on no client", async ({ page }) => {
   await dialog.getByLabel("Percent for no client").fill("30");
   await expect(dialog.getByText("100 %")).toBeVisible();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(team.getByText("acme 70 %, no client 30 %").filter({ visible: true })).toBeVisible();
+  await expect(team.getByText("Acme 70 %, No client (internal) 30 %").filter({ visible: true })).toBeVisible();
 
   await openFromMenu(page, "Reports");
   await showMarch(page);
   await page.getByLabel("Group by").selectOption("client");
   const cost = page.getByRole("table", { name: "Cost report" });
   await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$140.00").filter({ visible: true })).toBeVisible();
-  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$60.00").filter({ visible: true })).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "No client (internal)" }).getByText("$60.00").filter({ visible: true })).toBeVisible();
 });

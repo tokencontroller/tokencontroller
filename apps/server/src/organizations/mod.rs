@@ -106,7 +106,7 @@ pub async fn create(conn: &mut PgConnection, name: &str, email: &str) -> Result<
     tags::create_defaults(&mut *conn, organization_id).await?;
     let log = crate::events::Log {
         organization_id,
-        events: Vec::new(),
+        events: std::sync::Arc::default(),
     };
     crate::grants::set_role_grants(
         &mut *conn,

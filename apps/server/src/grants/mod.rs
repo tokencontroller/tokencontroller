@@ -357,9 +357,9 @@ mod tests {
     fn a_role_is_read_from_the_grants_it_gave() {
         let id = Uuid::from_u128(7);
         let web = Filter(Tags::parse(["team=web"]).unwrap());
-        let log = |events| Log {
+        let log = |events: Vec<Event>| Log {
             organization_id: Uuid::nil(),
-            events,
+            events: events.into(),
         };
         for role in [Role::AgentManager, Role::PeopleManager, Role::OrgManager] {
             let events = role_log(id, role, std::slice::from_ref(&web));
@@ -417,7 +417,7 @@ mod tests {
         }
         let log = Log {
             organization_id: Uuid::nil(),
-            events,
+            events: events.into(),
         };
         assert_eq!(role_of(&log, id), Role::AgentManager);
         assert_eq!(role_filters(&log, id), Vec::<Tags>::new());
@@ -459,7 +459,7 @@ mod tests {
         );
         let log = Log {
             organization_id: Uuid::nil(),
-            events,
+            events: events.into(),
         };
         assert_eq!(role_filters(&log, id), vec![web.0, acme.0]);
         assert_eq!(role_filters(&log, Uuid::from_u128(8)), Vec::<Tags>::new());

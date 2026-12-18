@@ -337,7 +337,7 @@ function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: strin
       .map((p) => {
         const open = (p.split === "usage" || p.split === "all_usage") && !p.hidden && !share;
         const fixed = db.contracts.find((c) => c.key === p.contract)?.fee_shares;
-        return { contract: p.contract, contract_kind: p.kind, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null, thin_base: open && p.kind === "flat" && thinBase(p.fee, p.base) };
+        return { contract: p.contract, contract_kind: p.kind, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null, thin_base: open && p.kind === "flat" && thinBase(p.fee, p.base), follows_all_usage: db.contracts.find((c) => c.key === p.contract)?.fee_follows_all_usage ?? false };
       });
   return { ...beside, seatPlans };
 }

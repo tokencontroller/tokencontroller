@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, recorded_at, recorded_by, supersedes, payload\n         FROM events WHERE organization_id = $1 ORDER BY recorded_at, id",
+  "query": "SELECT id, recorded_at, recorded_by, supersedes, payload, seq\n         FROM events\n         WHERE organization_id = $1 AND seq > $2 AND NOT (kind = ANY($3))\n         ORDER BY seq",
   "describe": {
     "columns": [
       {
@@ -57,11 +57,24 @@
             "name": "payload"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "seq"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Int8",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -69,8 +82,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "9ef5bc9cc5594e23f9db17aebd966125a6092a1ff6a9e75252590031cdc3760e"
+  "hash": "10953d3559cac06e23baa770cc3d2cae400e8cfe3dcb515098656db8de0029e6"
 }

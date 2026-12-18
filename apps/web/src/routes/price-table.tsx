@@ -9,7 +9,7 @@ import { Empty, ErrorBox, Loading, PageHeader, Section } from "@/components/ui/d
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
-import { countOf, formatDateTime, formatTokens, kindName } from "@/lib/format";
+import { formatDateTime, formatTokens, kindName, counted } from "@/lib/format";
 import { refreshAll, usePersonName } from "@/lib/queries";
 import { today } from "@/lib/today";
 import { ClaudeCodePrices } from "@/components/claude-code-prices";
@@ -102,7 +102,7 @@ export function PriceTablePage(): ReactNode {
       <AddRowDialog open={adding} onOpenChange={setAdding} />
       {naming ? <SameAsDialog key={`${naming.provider}/${naming.model}`} start={naming} rows={table.data?.rows ?? []} onClose={() => setNaming(null)} /> : null}
       {missing.length ? (
-        <Section title={`${countOf(missing.length, "message")} without a cost`} flush hint="Count errors and models not priced yet have no cost, never zero. A bill's check shows them until the counts or the row arrive.">
+        <Section title={`${counted(missing.length, "message")} without a cost`} flush hint="Count errors and models not priced yet have no cost, never zero. A bill's check shows them until the counts or the row arrive.">
           <DataTable
             caption="Messages without a cost"
             stack

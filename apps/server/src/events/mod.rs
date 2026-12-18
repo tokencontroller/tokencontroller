@@ -13,10 +13,12 @@
 //! `<timestamp>_events_<what>.sql`.
 
 pub mod access;
+pub mod cache;
 mod http;
 pub mod json;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 use sqlx::PgConnection;
@@ -47,28 +49,38 @@ pub const MANAGED_ROW_PREFIX: &str = "prm_";
 pub struct Log {
     pub organization_id: Uuid,
     /// Every event in the order recorded, the managed price table rows
-    /// among them.
-    pub events: Vec<Event>,
+    /// among them. Shared with the server's [`cache`] and other requests:
+    /// `Arc::make_mut` copies it before a change.
+    pub events: Arc<Vec<Event>>,
 }
 
 impl Log {
-    /// Reads an organization's whole log and the managed price table rows.
+    /// Reads an organization's whole log and the managed price table rows:
+    /// from the database only what was added since this server last read
+    /// it ([`cache`]).
     ///
     /// # Errors
     ///
     /// Fails if a query fails or a stored event cannot be read back.
     pub async fn load(state: &AppState, organization_id: Uuid) -> Result<Self, ApiError> {
-        let mut events = read_all(&state.db, organization_id).await?;
-        let managed = managed_rows(state).await?;
-        events.extend(managed);
-        events.sort_by(|a, b| {
-            a.recorded_at
-                .cmp(&b.recorded_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
         Ok(Self {
             organization_id,
-            events,
+            events: cache::load(state, organization_id, cache::Scope::Whole).await?,
+        })
+    }
+
+    /// Reads an organization's log without its messages and activities:
+    /// the price table, contracts, tags, grants, splits and the rest a new
+    /// message or activity is checked against with [`Log::check_with`].
+    /// Most of a log is messages, so telemetry reads this.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a query fails or a stored event cannot be read back.
+    pub async fn load_reference(state: &AppState, organization_id: Uuid) -> Result<Self, ApiError> {
+        Ok(Self {
+            organization_id,
+            events: cache::load(state, organization_id, cache::Scope::Reference).await?,
         })
     }
 
@@ -82,7 +94,7 @@ impl Log {
     pub async fn load_grants(db: &sqlx::PgPool, organization_id: Uuid) -> Result<Self, ApiError> {
         Ok(Self {
             organization_id,
-            events: read_grants(db, organization_id).await?,
+            events: Arc::new(read_grants(db, organization_id).await?),
         })
     }
 
@@ -162,10 +174,8 @@ impl Log {
     ///
     /// [`ApiError::BadRequest`] naming what is wrong.
     pub fn check_with(&self, new: &[Event]) -> Result<(), ApiError> {
-        let mut events = self.events.clone();
-        events.extend(new.iter().cloned());
-        State::fold(
-            &events,
+        State::fold_all(
+            self.events.iter().chain(new),
             OffsetDateTime::now_utc().saturating_add(time::Duration::days(1)),
             Currency::USD,
         )
@@ -199,26 +209,28 @@ pub async fn write(state: &AppState, log: &Log, new: &[Event]) -> Result<(), Api
     append_all(&state.db, log.organization_id, new).await
 }
 
-async fn read_all(db: &sqlx::PgPool, organization_id: Uuid) -> Result<Vec<Event>, ApiError> {
-    sqlx::query!(
-        "SELECT id, recorded_at, recorded_by, supersedes, payload
-         FROM events WHERE organization_id = $1 ORDER BY recorded_at, id",
-        organization_id
+/// The ids among `ids` that are in an organization's log already.
+///
+/// # Errors
+///
+/// Fails if the query fails.
+pub async fn existing_ids(
+    db: &sqlx::PgPool,
+    organization_id: Uuid,
+    ids: &[String],
+) -> Result<BTreeSet<String>, ApiError> {
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM events WHERE organization_id = $1 AND id = ANY($2)",
+        organization_id,
+        ids
     )
     .fetch_all(db)
     .await?
     .into_iter()
-    .filter_map(|row| {
-        stored_event(
-            &row.id,
-            row.recorded_at,
-            row.recorded_by.as_deref(),
-            row.supersedes.as_deref(),
-            row.payload,
-        )
-        .transpose()
-    })
-    .collect()
+    .collect())
 }
 
 /// An organization's grants and the reversals of grants, in the order
@@ -431,6 +443,15 @@ pub async fn append(
 ) -> Result<(), ApiError> {
     let payload = serde_json::to_value(&event.record)
         .map_err(|error| ApiError::Internal(anyhow::anyhow!("event cannot be written: {error}")))?;
+    // One writer per organization at a time, until the transaction ends:
+    // an organization's rows then commit in the order of their `seq`, which
+    // the cache's reads of new rows rely on.
+    sqlx::query!(
+        r#"SELECT 1 AS "locked!" FROM (SELECT pg_advisory_xact_lock(hashtextextended($1, 7))) AS lock"#,
+        organization_id.to_string()
+    )
+    .fetch_one(&mut *conn)
+    .await?;
     let inserted = sqlx::query!(
         "INSERT INTO events (organization_id, id, recorded_at, recorded_by, supersedes, kind, payload)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -517,7 +538,7 @@ mod tests {
         let reversal = event(Record::Reversal(split.id.clone())).unwrap();
         let log = Log {
             organization_id: Uuid::nil(),
-            events: vec![split.clone(), reversal.clone()],
+            events: vec![split.clone(), reversal.clone()].into(),
         };
         assert!(!log.is_live(&split.id));
         assert!(log.is_live(&reversal.id));
@@ -534,7 +555,7 @@ mod tests {
         second.supersedes = Some(first.id.clone());
         let log = Log {
             organization_id: Uuid::nil(),
-            events: vec![first.clone(), second.clone()],
+            events: vec![first.clone(), second.clone()].into(),
         };
         let now = OffsetDateTime::now_utc();
         assert!(log.superseded(now).contains(&first.id));

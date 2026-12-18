@@ -12,7 +12,7 @@ import { Amount } from "@/components/controls";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
-import { countOf, describeFilter, displayName, formatDate } from "@/lib/format";
+import { describeFilter, displayName, formatDate, counted } from "@/lib/format";
 import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole, roleHint, roleLabel } from "@/lib/roles";
 import { FileDrop } from "@/routes/bills-upload";
@@ -261,7 +261,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
     <Section
       title="Spend on no person"
       flush
-      badge={data.no_person_messages ? <Badge tone="exception">{countOf(data.no_person_messages, "message")}</Badge> : undefined}
+      badge={data.no_person_messages ? <Badge tone="exception">{counted(data.no_person_messages, "message")}</Badge> : undefined}
       hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them."
     >
       {data.no_person_messages ? (

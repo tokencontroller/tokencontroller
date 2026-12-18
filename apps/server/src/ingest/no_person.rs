@@ -87,8 +87,10 @@ pub struct NoIdSpend {
 /// spend that came with none, and the unchecked ids that named members.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TelemetryPeople {
-    /// The currency of every cost: the organization's reporting currency
-    /// at today's rate, or US dollars while that rate is not known.
+    /// The currency of every cost: the organization's reporting currency,
+    /// each message at the rate of its month's last day as that month's
+    /// report shows it, or US dollars while one of those rates is not
+    /// known.
     pub currency: String,
     /// Messages on _no person_.
     pub no_person_messages: u64,
@@ -149,9 +151,10 @@ pub(super) async fn telemetry_people(
         })
         .collect();
     let money_error = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+    let shown = Shown::of(&state, member.organization_id, &fold).await?;
 
     let mut total_messages: u64 = 0;
-    let mut total_cost = Money::zero(currency);
+    let mut total_cost = Money::zero(shown.to);
     let mut unmatched = Unmatched::new();
     let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
     let mut no_id = NoIdGroups::default();
@@ -164,6 +167,7 @@ pub(super) async fn telemetry_people(
                 .get(&message.key())
                 .copied()
                 .unwrap_or_else(|| Money::zero(currency));
+            let cost = shown.convert(message.at, cost).map_err(money_error)?;
             total_messages = total_messages.saturating_add(1);
             total_cost = total_cost.checked_add(cost).map_err(money_error)?;
             let ids = ids_of(resource);
@@ -192,17 +196,14 @@ pub(super) async fn telemetry_people(
             add_host(&mut entry.hosts, host);
         }
     }
-    let shown = shown_rate(&state, member.organization_id, currency).await?;
-    let out = |money: Money| -> Result<String, ApiError> {
-        shown.convert(money).map(json::money).map_err(money_error)
-    };
+    let out = |money: Money| -> Result<String, ApiError> { Ok(json::money(money)) };
     let no_person = ids_on_no_person(unmatched, &out)?;
     let mut claimed: Vec<ClaimedId> = claimed.into_values().collect();
     for id in &mut claimed {
         id.hosts.sort();
     }
     Ok(Json(TelemetryPeople {
-        currency: shown.to().code(),
+        currency: shown.to.code(),
         no_person_messages: total_messages,
         no_person_cost: out(total_cost)?,
         no_person,
@@ -271,21 +272,72 @@ fn ids_on_no_person(
     Ok(ids)
 }
 
-/// The rate costs are shown at: to the reporting currency at today's rate,
-/// as reports are, or the fold's own currency while that rate is missing,
-/// which the answer's `currency` then says.
-async fn shown_rate(
-    state: &AppState,
-    organization_id: uuid::Uuid,
-    currency: tokencontroller_core::Currency,
-) -> Result<tokencontroller_core::ExchangeRate, ApiError> {
-    let reporting = crate::organizations::reporting_currency(&state.db, organization_id).await?;
-    let today = OffsetDateTime::now_utc().date();
-    Ok(
-        crate::bills::rates::between(&state.db, currency, reporting, today)
-            .await?
-            .unwrap_or_else(|_| tokencontroller_core::ExchangeRate::identity(currency)),
-    )
+/// The rates costs are shown at: each message in the reporting currency at
+/// the rate of the last day of its month, as a report of that month shows
+/// it, or all in the fold's own currency while one of those rates is
+/// missing, which the answer's `currency` then says.
+struct Shown {
+    to: tokencontroller_core::Currency,
+    /// The rate of each month's last day.
+    rates: BTreeMap<time::Date, tokencontroller_core::ExchangeRate>,
+}
+
+impl Shown {
+    async fn of(
+        state: &AppState,
+        organization_id: uuid::Uuid,
+        fold: &tokencontroller_core::state::State,
+    ) -> Result<Self, ApiError> {
+        let currency = fold.currency();
+        let reporting =
+            crate::organizations::reporting_currency(&state.db, organization_id).await?;
+        let months: BTreeSet<time::Date> = fold
+            .messages()
+            .filter(|recorded| recorded.value.person.as_str() == NO_PERSON)
+            .map(|recorded| month_end(recorded.value.at))
+            .collect();
+        let mut rates = BTreeMap::new();
+        for day in months {
+            match crate::bills::rates::between(&state.db, currency, reporting, day).await? {
+                Ok(rate) => {
+                    rates.insert(day, rate);
+                }
+                Err(_) => {
+                    return Ok(Self {
+                        to: currency,
+                        rates: BTreeMap::new(),
+                    });
+                }
+            }
+        }
+        Ok(Self {
+            to: if rates.is_empty() {
+                currency
+            } else {
+                reporting
+            },
+            rates,
+        })
+    }
+
+    /// A message's cost at the rate of its month's last day.
+    fn convert(
+        &self,
+        at: OffsetDateTime,
+        money: Money,
+    ) -> Result<Money, tokencontroller_core::MoneyError> {
+        match self.rates.get(&month_end(at)) {
+            Some(rate) => rate.convert(money),
+            None => Ok(money),
+        }
+    }
+}
+
+/// The last day of a moment's month, in UTC.
+fn month_end(at: OffsetDateTime) -> time::Date {
+    let day = tokencontroller_core::price::date_of(at);
+    let last = day.month().length(day.year());
+    day.replace_day(last).unwrap_or(day)
 }
 
 /// Spend with no id, grouped by agent and machine, with its cost and the

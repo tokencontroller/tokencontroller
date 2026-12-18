@@ -62,6 +62,7 @@ fn config() -> Config {
 
 struct Kestrel {
     app: Router,
+    state: AppState,
     forwarder: Arc<Forwarder>,
     organization_id: Uuid,
     session: String,
@@ -71,7 +72,8 @@ struct Kestrel {
 
 async fn kestrel(pool: &PgPool) -> TestResult<Kestrel> {
     let forwarder = Arc::new(Forwarder::default());
-    let app = router(AppState::new(pool.clone(), config(), forwarder.clone()));
+    let state = AppState::new(pool.clone(), config(), forwarder.clone());
+    let app = router(state.clone());
     let mut conn = pool.acquire().await?;
     let created = tokencontroller_server::organizations::create(
         &mut conn,
@@ -109,6 +111,7 @@ async fn kestrel(pool: &PgPool) -> TestResult<Kestrel> {
     let service = tokens.pop().ok_or("no service token")?;
     Ok(Kestrel {
         app,
+        state,
         forwarder,
         organization_id: created.organization_id,
         session: session.token,
@@ -1222,14 +1225,16 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
     assert!(people["no_id"][0]["cost"].is_string());
     assert!(people["no_id"][0]["last_at"].is_string());
     assert_eq!(people["currency"], "USD");
-    // In a euro organization the costs are in euros at today's rate, as
-    // reports are, never dollars under a euro heading.
+    // In a euro organization the costs are in euros at the rate of their
+    // month's last day, as that month's report shows them (today's while
+    // the month runs), never dollars under a euro heading.
     sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
         .bind(kestrel.organization_id)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES (CURRENT_DATE, 'USD', 1250000000)")
+    // The messages are from October: October's last rate counts.
+    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES ('2026-10-30', 'USD', 1250000000)")
         .execute(&pool)
         .await
         .unwrap();
@@ -2476,4 +2481,100 @@ async fn answers_and_report_rows_add_up_to_the_exact_total(pool: PgPool) {
         assert_eq!(row["amount"], "0.10", "{row}");
         assert_eq!(row["amount_exact"], "0.102", "{row}");
     }
+}
+
+/// A burst of telemetry like the one before the outage of 2026-12-17:
+/// a Claude Code fleet sends about 1,500 OTLP requests in five minutes to
+/// an organization with a long history. Every request is answered, none
+/// reads the organization's whole log, and each call is counted once.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_burst_of_telemetry_never_reads_the_whole_log(pool: PgPool) {
+    const HISTORY: i64 = 20_000;
+    const BURST: usize = 300;
+    let kestrel = kestrel(&pool).await.unwrap();
+    let answer = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        &kestrel.organization_token,
+        "application/json",
+        CLAUDE_CODE_LOGS.as_bytes().to_vec(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.json);
+    // A long history: copies of that call in sessions of their own.
+    sqlx::query(
+        "INSERT INTO events (organization_id, id, recorded_at, kind, payload)
+         SELECT e.organization_id, 'msg_history_' || g, e.recorded_at - g * interval '1 second', 'message',
+                jsonb_set(e.payload, '{message,session_id}', to_jsonb('history-' || g))
+         FROM events e, generate_series(1, $2) g
+         WHERE e.organization_id = $1 AND e.kind = 'message'
+         ORDER BY e.id LIMIT $2",
+    )
+    .bind(kestrel.organization_id)
+    .bind(HISTORY)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let whole_reads = kestrel.state.logs.whole_reads();
+
+    let started = std::time::Instant::now();
+    let mut burst = tokio::task::JoinSet::new();
+    for _ in 0..BURST {
+        let app = kestrel.app.clone();
+        let token = kestrel.organization_token.clone();
+        let body = CLAUDE_CODE_LOGS.replace(
+            "6d1f7a2e-3b4c-4d5e-8f90-1a2b3c4d5e6f",
+            &Uuid::new_v4().to_string(),
+        );
+        burst.spawn(async move {
+            send(
+                &app,
+                "/api/v1/ingest/otlp/v1/logs",
+                &token,
+                "application/json",
+                body.into_bytes(),
+                true,
+            )
+            .await
+            .map(|answer| (answer.status, answer.json))
+            .map_err(|error| error.to_string())
+        });
+    }
+    while let Some(joined) = burst.join_next().await {
+        let (status, json) = joined.unwrap().unwrap();
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["partialSuccess"]["rejectedLogRecords"], json!(0));
+    }
+    let took = started.elapsed();
+    let mut stderr = std::io::stderr().lock();
+    writeln!(
+        stderr,
+        "{BURST} OTLP requests over a log of {HISTORY} messages took {took:?}"
+    )
+    .unwrap();
+
+    assert_eq!(
+        kestrel.state.logs.whole_reads(),
+        whole_reads,
+        "telemetry read only the rows added since"
+    );
+    let messages: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM events WHERE organization_id = $1 AND kind = 'message'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let burst = i64::try_from(BURST).unwrap();
+    let expected = HISTORY.checked_add(2).unwrap();
+    assert_eq!(
+        messages,
+        burst
+            .checked_mul(2)
+            .and_then(|calls| calls.checked_add(expected))
+            .unwrap(),
+        "two calls per request, once each"
+    );
 }

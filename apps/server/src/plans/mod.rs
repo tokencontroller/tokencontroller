@@ -387,7 +387,8 @@ async fn add_estimate(
             .iter()
             .cloned()
             .chain(std::iter::once(event.clone()))
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
     }
     .fold(OffsetDateTime::now_utc().saturating_add(time::Duration::seconds(1)))?;
     Ok((
@@ -558,7 +559,8 @@ async fn accept_estimate(
             .iter()
             .cloned()
             .chain(std::iter::once(event.clone()))
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
     }
     .fold(now.saturating_add(time::Duration::seconds(1)))?;
     Ok((
@@ -659,7 +661,7 @@ async fn add_share(
 pub fn share_views(log: &Log, fold: &Fold, person: &TagValue) -> Vec<ShareView> {
     let shares = fold.shares();
     let mut views = Vec::new();
-    for event in &log.events {
+    for event in log.events.iter() {
         let Record::Share(share) = &event.record else {
             continue;
         };

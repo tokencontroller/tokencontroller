@@ -320,7 +320,7 @@ async fn reverse(
         && target.starts_with(&format!("{}role_", prefix::GRANT))
     {
         let mut after = log.clone();
-        after.events.push(reversal.clone());
+        std::sync::Arc::make_mut(&mut after.events).push(reversal.clone());
         crate::organizations::require_an_org_manager(&state.db, &after, None).await?;
     }
     super::append_all(
