@@ -88,7 +88,9 @@ A plan with no messages of its own that month keeps its whole fee on one line wi
 
 A plan used both for chat and by an agent, such as Claude Team (chat on claude.ai plus Claude Code), is measured only by the agent's messages, since chat never becomes a message. Fixed shares usually describe such a plan better.
 
-If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Bills API](/reference/api/bills#contracts)).
+When the usage a fee is spread over costs less than 5 % of the fee, the fee rests on a thin base: a few small runs decide where all of it goes, such as a Claude Team fee of 360 following 0.0032 of one person's Claude Code use. The bill's check, _Contracts_ (_thin base_), the _Change_ dialog and the report's line for the plan then say so. The split stays as you set it; if most seats are used for chat, choose _All usage_ or _Fixed shares_.
+
+If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. Part of the fee may stay with you: the row _No client (internal)_ keeps its share on no client, such as Acme 70 % and 30 % for your own work. The shares must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Bills API](/reference/api/bills#contracts)).
 
 For a plan used only for chat, whose seats send no messages Token Controller sees, choose _Change_ and _All usage_ instead: each month's fee then follows the cost of all messages that month, under any contract, as if the chat seats served all the work. It is a choice you make for the plan, never a fallback, so an idle agent plan still shows as unassigned overhead. With the API, send `"fee_follows_all_usage": true` with the terms; it cannot go with fixed shares.
 

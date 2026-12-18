@@ -284,6 +284,7 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         assert!(plans[0]["fixed_by"].is_null());
         assert_eq!(plans[0]["people"], 1);
         assert_eq!(plans[0]["base"], "400.00");
+        assert_eq!(plans[0]["thin_base"], false);
         // By feature, as the API reference shows it: all on KD-1, S1's.
         let by_feature = k
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=feature"))
@@ -368,10 +369,45 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
             .ok_or("claude-team")?;
         assert_eq!(team["fee_shares"]["by"], "client");
 
+        // A share may stay on no client, such as internal work.
+        let changed = k
+            .post(
+                &k.nadia,
+                "/tags/contract/values",
+                json!({
+                    "key": "claude-team",
+                    "contract": {
+                        "provider": "anthropic", "kind": "flat", "fee": "200",
+                        "fee_shares": {"by": "client", "percents": {"acme": 70}, "unassigned": 30}
+                    }
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(changed["contract"]["fee_shares"]["unassigned"], 30);
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(
+            text(row(&report, Some("acme")).ok_or("acme")?, "seat_fees"),
+            "140.00"
+        );
+        assert_eq!(
+            text(row(&report, None).ok_or("none")?, "seat_fees"),
+            "60.00"
+        );
+        assert_eq!(report["seat_fee_plans"][0]["split"], "fixed");
+        assert_eq!(report["seat_fee_plans"][0]["thin_base"], false);
+
         // Shares add up to 100, name values on record, and only a flat
         // contract has them.
         for (kind, shares) in [
             ("flat", json!({"by": "client", "percents": {"acme": 60}})),
+            (
+                "flat",
+                json!({"by": "client", "percents": {"acme": 60}, "unassigned": 30}),
+            ),
             ("flat", json!({"by": "client", "percents": {"nobody": 100}})),
             (
                 "flat",
@@ -447,6 +483,112 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
                 .await?;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
         }
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_seat_fee_on_a_thin_base_says_so(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // Claude Team's March bill restated at 9000: a fee on 400 of the
+        // plan's own messages, under 5 % of it.
+        k.post(
+            &k.nadia,
+            "/bills",
+            json!({
+                "provider": "anthropic", "contract": "claude-team", "contract_kind": "flat",
+                "from": "2026-03-01", "to": "2026-03-31",
+                "amount": "9000.00", "fee": "9000.00", "currency": "USD", "typed_in": true
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let plan = &report["seat_fee_plans"][0];
+        assert_eq!(plan["fee"], "9000.00", "{plan}");
+        assert_eq!(plan["base"], "400.00");
+        assert_eq!(plan["thin_base"], true);
+        let checks = |rows: &Value| -> Vec<(Value, Value, Value)> {
+            rows.as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| row["contract"] == "claude-team")
+                .map(|row| {
+                    (
+                        row["fee"].clone(),
+                        row["fee_base"].clone(),
+                        row["thin_base"].clone(),
+                    )
+                })
+                .collect()
+        };
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(
+            checks(&rows),
+            vec![(json!("9000.00"), json!("400.00"), json!(true))]
+        );
+        // Following all usage, the base is the month's 950: over 5 %.
+        k.post(
+            &k.nadia,
+            "/tags/contract/values",
+            json!({
+                "key": "claude-team",
+                "contract": {"provider": "anthropic", "kind": "flat", "fee_follows_all_usage": true}
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(report["seat_fee_plans"][0]["base"], "950.00");
+        assert_eq!(report["seat_fee_plans"][0]["thin_base"], false);
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert!(
+            checks(&rows)
+                .iter()
+                .all(|(_, base, thin)| *base == json!("950.00") && *thin == json!(false)),
+            "{rows}"
+        );
+        // Fixed shares follow no usage: no base, nothing thin.
+        k.post(
+            &k.nadia,
+            "/tags/contract/values",
+            json!({
+                "key": "claude-team",
+                "contract": {
+                    "provider": "anthropic", "kind": "flat",
+                    "fee_shares": {"by": "client", "percents": {"acme": 100}}
+                }
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert!(
+            checks(&rows)
+                .iter()
+                .all(|(_, base, thin)| base.is_null() && *thin == json!(false)),
+            "{rows}"
+        );
+        // A metered check has no fee base.
+        assert!(check_of(&rows, "anthropic-api")?["fee_base"].is_null());
         Ok(())
     }
     .await;

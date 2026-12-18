@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use time::Date;
 
 use crate::bill::Bill;
-use crate::contract::{ContractKind, ContractTerms};
+use crate::contract::{ContractKind, ContractTerms, FeeShares};
 use crate::event::{DateRange, EventId};
 use crate::money::{ExchangeRate, Money, MoneyError};
 use crate::state::State;
@@ -51,6 +51,27 @@ impl FeeSplitBy {
             Self::AllUsage => "all_usage",
             Self::Unsplit => "unsplit",
         }
+    }
+}
+
+/// A fee spread by usage rests on a thin base when that usage cost less
+/// than this percent of the fee (ADR 0040): each unit of usage then carries
+/// more than twenty of fee, so a few small runs decide where a whole seat
+/// plan goes, such as a 360 Claude Team fee on 0.0032 of one person's
+/// Claude Code use. Reports and bill checks warn and point to all usage or
+/// fixed shares; the split itself stays as the contract says.
+pub const THIN_BASE_PERCENT: u8 = 5;
+
+/// Whether a fee spread over `base` rests on a thin base: usage that cost
+/// something, but less than [`THIN_BASE_PERCENT`] of the fee. A base of
+/// nothing is not thin: such a fee is not spread at all.
+#[must_use]
+pub fn thin_base(fee: Money, base: Money) -> bool {
+    let scaled_base = i128::from(base.nanos()).checked_mul(100);
+    let scaled_fee = i128::from(fee.nanos()).checked_mul(i128::from(THIN_BASE_PERCENT));
+    match (scaled_base, scaled_fee) {
+        (Some(base), Some(fee)) => base.is_positive() && base < fee,
+        _ => false,
     }
 }
 
@@ -159,11 +180,8 @@ impl State {
                 }
             };
             let fixed = match terms.and_then(|terms| terms.fee_shares.as_ref()) {
-                Some(fixed) => spread(
-                    fee,
-                    self.fixed_weights(&contract, &fixed.by, &fixed.percents),
-                )?
-                .map(|parts| (parts, FeeSplitBy::Fixed)),
+                Some(fixed) => spread(fee, self.fixed_weights(&contract, fixed))?
+                    .map(|parts| (parts, FeeSplitBy::Fixed)),
                 None => None,
             };
             let all = terms.is_some_and(|terms| terms.fee_follows_all_usage);
@@ -227,22 +245,22 @@ impl State {
     }
 
     /// The fixed shares' values closed under their defaults, with the
-    /// contract, weighted by their percents.
-    fn fixed_weights(
-        &self,
-        contract: &TagValue,
-        by: &TagName,
-        percents: &BTreeMap<TagValue, u8>,
-    ) -> Vec<(Tags, u64)> {
-        percents
+    /// contract, weighted by their percents, and the share on no value with
+    /// only the contract.
+    fn fixed_weights(&self, contract: &TagValue, fixed: &FeeShares) -> Vec<(Tags, u64)> {
+        let mut unassigned = Tags::new();
+        unassigned.insert(TagName::contract(), contract.clone());
+        fixed
+            .percents
             .iter()
             .map(|(value, percent)| {
                 let mut tags = Tags::new();
-                tags.insert(by.clone(), value.clone());
+                tags.insert(fixed.by.clone(), value.clone());
                 let mut closed = self.values().close_tags(&tags);
                 closed.insert(TagName::contract(), contract.clone());
                 (closed, u64::from(*percent))
             })
+            .chain(std::iter::once((unassigned, u64::from(fixed.unassigned))))
             .collect()
     }
 
@@ -302,7 +320,6 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::FeeShares;
     use crate::event::{Event, Record};
     use crate::message::{Message, MessageId, ModelRef, SessionFacts, SessionId, Signals};
     use crate::money::Currency;
@@ -634,6 +651,7 @@ mod tests {
         let fixed = FeeShares {
             by: TagName::client(),
             percents: [(key("globex"), 100)].into_iter().collect(),
+            unassigned: 0,
         };
         let mut events = world(None);
         events.push(value(
@@ -677,6 +695,7 @@ mod tests {
         let fixed = FeeShares {
             by: TagName::client(),
             percents: [(key("acme"), 100)].into_iter().collect(),
+            unassigned: 0,
         };
         let mut events = world(Some(flat(Some("100"), Some(fixed))));
         events.push(bill("b1", "team", march(), None));
@@ -761,6 +780,7 @@ mod tests {
             percents: [(key("acme"), 25), (key("globex"), 75)]
                 .into_iter()
                 .collect(),
+            unassigned: 0,
         };
         let mut events = world(Some(flat(Some("120"), Some(fixed))));
         events.push(bill("b1", "team", march(), None));
@@ -783,6 +803,7 @@ mod tests {
         let none = FeeShares {
             by: TagName::client(),
             percents: [(key("acme"), 0)].into_iter().collect(),
+            unassigned: 0,
         };
         let mut events = world(Some(flat(Some("120"), Some(none))));
         events.push(bill("b1", "team", march(), None));
@@ -791,6 +812,64 @@ mod tests {
             by(&state, "client", march()),
             vec![(some("globex"), usd("120"))]
         );
+    }
+
+    #[test]
+    fn a_fixed_share_on_no_value_stays_on_no_client() {
+        let fixed = FeeShares {
+            by: TagName::client(),
+            percents: [(key("acme"), 70)].into_iter().collect(),
+            unassigned: 30,
+        };
+        let mut events = world(Some(flat(Some("120"), Some(fixed))));
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(
+            by(&state, "client", march()),
+            vec![(some("-"), usd("36")), (some("acme"), usd("84"))]
+        );
+        let shares = state.fee_shares().unwrap();
+        assert!(shares.iter().all(|share| share.by == FeeSplitBy::Fixed));
+        let internal = shares
+            .iter()
+            .find(|share| share.tags.get(&TagName::client()).is_none())
+            .unwrap();
+        assert_eq!(
+            internal.tags.iter().collect::<Vec<_>>(),
+            vec![(&TagName::contract(), &key("team"))]
+        );
+        // All of it on no value: one part, still fixed.
+        let all = FeeShares {
+            by: TagName::client(),
+            percents: BTreeMap::new(),
+            unassigned: 100,
+        };
+        let mut events = world(Some(flat(Some("120"), Some(all))));
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(by(&state, "client", march()), vec![(some("-"), usd("120"))]);
+        assert_eq!(
+            state.fee_shares().unwrap().first().unwrap().by,
+            FeeSplitBy::Fixed
+        );
+    }
+
+    #[test]
+    fn a_base_under_five_percent_of_the_fee_is_thin() {
+        assert_eq!(THIN_BASE_PERCENT, 5);
+        // 5 of 100 is exactly the line: not thin.
+        assert!(!thin_base(usd("100"), usd("5")));
+        assert!(thin_base(usd("100"), usd("4.999999999")));
+        assert!(thin_base(usd("360"), usd("0.0032")));
+        assert!(!thin_base(usd("100"), usd("400")));
+        // No usage: the fee is not spread, so it is not thin.
+        assert!(!thin_base(usd("100"), usd("0")));
+        assert!(!thin_base(usd("100"), usd("-1")));
+        assert!(!thin_base(usd("0"), usd("0.01")));
+        // The extremes do not overflow.
+        let most = Money::from_nanos(i64::MAX, Currency::USD);
+        assert!(thin_base(most, usd("1")));
+        assert!(!thin_base(usd("1"), most));
     }
 
     #[test]
