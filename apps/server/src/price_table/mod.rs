@@ -365,11 +365,38 @@ async fn price_as_model(
     Ok((StatusCode::CREATED, Json(views)))
 }
 
+/// What a row name has in front of `same_as` when it is one of
+/// `same_as`'s own rows: nothing for the model itself, else a long prompt
+/// prefix (`above_100k/`), then up to a tier and a region (`batch/`,
+/// `eu/`, `us-east-1/`), each a word of lower case letters, digits, `_`
+/// and `-`. `None` for any other name, such as another model's.
+fn same_as_prefix(name: &str, same_as: &str) -> Option<String> {
+    let under = tokencontroller_core::long_prompt_name(name).map_or(name, |(_, under)| under);
+    let rest = under.strip_suffix(same_as)?;
+    if !rest.is_empty() {
+        let segments = rest.strip_suffix('/')?;
+        let words: Vec<&str> = segments.split('/').collect();
+        let plain = |word: &str| {
+            !word.is_empty()
+                && word.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'_'
+                        || byte == b'-'
+                })
+        };
+        if words.len() > 2 || !words.iter().all(|word| plain(word)) {
+            return None;
+        }
+    }
+    name.strip_suffix(same_as).map(str::to_owned)
+}
+
 /// The organization's rows that price `model` as `same_as`: one for each
 /// token kind and valid-from date `same_as` has a row of its own for, at
 /// the price that counts on that day for every contract, and the same for
-/// its long prompt rows (`above_100k/<same_as>`). Rows already in
-/// force are left out.
+/// its long prompt, regional and tier rows (`above_100k/<same_as>`,
+/// `eu/<same_as>`, `batch/<same_as>`). Rows already in force are left out.
 ///
 /// # Errors
 ///
@@ -400,17 +427,11 @@ pub fn same_as_rows(
             "model and same_as are the same name".to_owned(),
         ));
     }
-    // The model's own rows and its long prompt rows (`above_100k/<model>`,
-    // ADR 0037), each copied under the same prefix in front of the name.
-    let prefix_of = |name: &str| -> Option<String> {
-        if name == same_as {
-            return Some(String::new());
-        }
-        let (_, under) = tokencontroller_core::long_prompt_name(name)?;
-        (under == same_as)
-            .then(|| name.strip_suffix(under).map(str::to_owned))
-            .flatten()
-    };
+    // The model's own rows, its long prompt rows (`above_100k/<model>`,
+    // ADR 0037), its regional and tier rows (`eu/<model>`,
+    // `regional/<model>`, `batch/us/<model>`, ADR 0032) and their long
+    // prompt rows, each copied under the same prefix in front of the name.
+    let prefix_of = |name: &str| same_as_prefix(name, same_as);
     let days: std::collections::BTreeSet<(String, &TokenKind, Date)> = table
         .rows()
         .filter(|row| row.provider == provider && row.contract.is_none() && row.attribute.is_none())
@@ -1102,13 +1123,10 @@ mod tests {
             "{kinds:?}"
         );
         for row in &rows {
-            // Sonnet 4.5 costs more over 200,000 prompt tokens on Bedrock.
+            // Sonnet 4.5 costs more over 200,000 prompt tokens on Bedrock,
+            // and may cost more in a region: each row keeps its prefix.
             let prefix = row.model.strip_suffix(arn).unwrap();
-            assert!(
-                prefix.is_empty() || prefix == "above_200k/",
-                "{}",
-                row.model
-            );
+            assert!(same_as_prefix(&row.model, arn).is_some(), "{}", row.model);
             assert_eq!(row.source, PriceSource::Organization);
             assert!(table.contains(&PriceRow {
                 model: format!("{prefix}{profile}"),
@@ -1184,6 +1202,59 @@ mod tests {
             .cost_of(Some(&counts), Some("aws_bedrock"), arn, at, None)
             .unwrap();
         assert_eq!(cost.amount.map(json::money_exact).as_deref(), Some("0.15"));
+    }
+
+    #[test]
+    fn a_name_priced_as_a_model_gets_its_regional_rows_too() {
+        let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
+        for row in built_in().unwrap() {
+            if row.provider == "azure_foundry" {
+                table.insert(row).unwrap();
+            }
+        }
+        // An Azure deployment in the EU data zone, named as Azure names it.
+        let deployment = "gpt51-ptu";
+        let rows = same_as_rows(&table, "azure_foundry", deployment, "gpt-5.1").unwrap();
+        let regional = format!("eu/{deployment}");
+        assert!(
+            rows.iter().any(|row| row.model == regional
+                && row.kind == TokenKind::INPUT
+                && json::money_exact(row.per_million) == "1.375"),
+            "{:?}",
+            rows.iter().map(|row| &row.model).collect::<Vec<_>>()
+        );
+        // Another model's rows, such as gpt-5.1-mini's, stay out.
+        assert!(rows.iter().all(|row| row.model.ends_with(deployment)));
+        assert_eq!(
+            same_as_prefix("eu/gpt-5.1", "gpt-5.1").as_deref(),
+            Some("eu/")
+        );
+        assert!(same_as_prefix("above_200k/batch/us/gpt-5.1", "gpt-5.1").is_some());
+        assert!(same_as_prefix("a/b/c/gpt-5.1", "gpt-5.1").is_none());
+        assert!(same_as_prefix("eu.x/gpt-5.1", "gpt-5.1").is_none());
+        assert!(same_as_prefix("eu/gpt-5.1-mini", "gpt-5.1").is_none());
+        for row in rows {
+            table.insert(row).unwrap();
+        }
+        let counts = tokencontroller_core::TokenCounts::new().with(TokenKind::INPUT, 1_000_000);
+        let at = time::macros::datetime!(2026-11-05 10:00 UTC);
+        let cost = |region: Option<&str>| {
+            table
+                .cost_for(
+                    Some(&counts),
+                    tokencontroller_core::price::Priced::model(Some("azure_foundry"), deployment)
+                        .in_region(region),
+                    at,
+                    None,
+                    &tokencontroller_core::Tags::new(),
+                )
+                .unwrap()
+                .amount
+                .map(json::money_exact)
+        };
+        // As the model itself costs there: 1.375 in the EU, 10 % above 1.25.
+        assert_eq!(cost(Some("eu")).as_deref(), Some("1.375"));
+        assert_eq!(cost(None).as_deref(), Some("1.25"));
     }
 
     #[test]
