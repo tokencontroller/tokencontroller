@@ -757,13 +757,15 @@ pub async fn cost(
         approved,
     );
     let (mut groups, total) = grouped(&setup, &lines)?;
+    // Every figure over the rows follows the same lines as the rows: what
+    // the caller may view, never the whole organization's.
     let cost = setup
         .fold
-        .cost(&setup.filter, setup.window)
+        .cost_of(lines.iter().copied())
         .map_err(|error| ApiError::Internal(error.into()))?;
     let kinds = setup
         .fold
-        .by_contract_kind(&setup.filter, setup.window)
+        .contract_kinds_of(lines.iter().copied())
         .map_err(|error| ApiError::Internal(error.into()))?;
     let rates = bill_rates(state, &setup.fold).await?;
     let fees = SeatFees::of(&setup, &rates)?;
@@ -1167,6 +1169,34 @@ fn past_windows(next: DateRange) -> Vec<DateRange> {
     windows
 }
 
+/// The cost of the lines the caller may view in each past window, per
+/// value of the grouping (`None` for all of them without one).
+fn past_costs(
+    setup: &Setup,
+    past: &[DateRange],
+    approved: bool,
+) -> Result<Vec<BTreeMap<Option<String>, Money>>, ApiError> {
+    let agents = agents(&setup.fold);
+    let mut costs = Vec::with_capacity(past.len());
+    for window in past {
+        let mut by_key: BTreeMap<Option<String>, Money> = BTreeMap::new();
+        for line in visible(&setup.fold, &setup.person, &setup.filter, *window, approved) {
+            let key = setup
+                .grouping
+                .as_ref()
+                .and_then(|grouping| key_of(line, grouping, &agents));
+            let amount = by_key
+                .entry(key)
+                .or_insert_with(|| Money::zero(setup.fold.currency()));
+            *amount = amount
+                .checked_add(line.amount)
+                .map_err(|error| ApiError::Internal(error.into()))?;
+        }
+        costs.push(by_key);
+    }
+    Ok(costs)
+}
+
 /// The forecast of the filter for the next range: `from` and `to` name the
 /// range ahead; the cost per day over the three ranges of that length
 /// before it, times its days.
@@ -1188,43 +1218,45 @@ async fn forecast_report(
     let setup = Setup::new(&state, &member, &query).await?;
     let approved = query.approved == Some(true);
     let past = past_windows(setup.window);
+    // Every past cost is of the lines the caller may view, per value of
+    // the grouping, so the forecast never reaches past what they may see.
+    let costs = past_costs(&setup, &past, approved)?;
     // The keys come from the past windows: the values that had cost.
-    let keys = match &setup.grouping {
-        None => vec![None],
-        Some(grouping) => {
-            let agents = agents(&setup.fold);
-            let mut keys: Vec<Option<String>> = Vec::new();
-            for window in &past {
-                for line in visible(&setup.fold, &setup.person, &setup.filter, *window, approved) {
-                    let key = key_of(line, grouping, &agents);
-                    if !keys.contains(&key) {
-                        keys.push(key);
-                    }
-                }
-            }
-            keys.sort();
-            keys
-        }
+    let keys = if setup.grouping.is_none() {
+        vec![None]
+    } else {
+        let mut keys: Vec<Option<String>> = costs
+            .iter()
+            .flat_map(|window| window.keys().cloned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
     };
+    let zero = Money::zero(setup.fold.currency());
+    let days = past.iter().map(|window| window.days()).sum::<u64>();
+    let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
     let mut rows = Vec::new();
     for key in keys {
         let filter = setup.row_filter(key.as_deref())?;
-        let forecast = setup
-            .fold
-            .forecast(&filter, &past, setup.window)
-            .map_err(|error| ApiError::Internal(error.into()))?;
         let mut windows = Vec::with_capacity(past.len());
-        for window in &past {
-            let cost = setup
-                .fold
-                .cost(&filter, *window)
-                .map_err(|error| ApiError::Internal(error.into()))?;
+        let mut total = zero;
+        for (window, window_costs) in past.iter().zip(&costs) {
+            let cost = window_costs.get(&key).copied().unwrap_or(zero);
+            total = total.checked_add(cost).map_err(internal)?;
             windows.push(PastWindow {
                 from: window.from,
                 to: window.to,
-                cost: setup.money(cost.amount)?,
+                cost: setup.money(cost)?,
             });
         }
+        let forecast = if days == 0 {
+            total
+        } else {
+            total
+                .checked_mul_ratio(setup.window.days(), days)
+                .map_err(internal)?
+        };
         rows.push(ForecastRow {
             key,
             filter: json::tags_map(&filter.0),

@@ -1228,6 +1228,13 @@ async fn an_agent_manager_reports_on_their_own_messages_only(pool: PgPool) {
             .ok(StatusCode::OK)?;
         assert_eq!(text(&report, "total"), "700.00");
         assert!(row(&report, None).is_none(), "Tom's untagged session shows");
+        // The lines over the rows are hers too, never the organization's:
+        // they add up to her 700, not to the month's 950.
+        assert_eq!(text(&report, "on_a_plan"), "400.00");
+        assert_eq!(text(&report, "metered"), "300.00");
+        assert_eq!(text(&report, "no_contract"), "0.00");
+        assert_eq!(report["not_priced_yet"]["messages"], 0);
+        assert_eq!(report["count_errors"], 0);
         let report = k
             .get(&k.tom, &format!("/reports/cost?{MARCH}"))
             .await?
@@ -1399,6 +1406,29 @@ async fn the_forecast_report_answers_for_the_months_ahead(pool: PgPool) {
         assert_eq!(text(&report, "currency"), "USD");
         assert_eq!(text(&report, "by"), "project");
         assert!(report["rows"].is_array());
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_agent_manager_forecasts_from_their_own_messages_only(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        let april = "/reports/forecast?from=2026-04-01&to=2026-04-30";
+        let everyone = k.get(&k.nadia, april).await?.ok(StatusCode::OK)?;
+        let hers = k.get(&k.mara, april).await?.ok(StatusCode::OK)?;
+        assert_eq!(text(&everyone["rows"][0], "forecast"), "316.67");
+        assert_eq!(text(&hers["rows"][0], "forecast"), "233.33");
+        assert_eq!(text(&hers["rows"][0]["past"][2], "cost"), "700.00");
+        let by_feature = k
+            .get(&k.mara, &format!("{april}&by=feature"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(count(&by_feature["rows"]), 2);
+        assert_eq!(text(&by_feature["rows"][0], "forecast"), "193.33");
+        assert_eq!(text(&by_feature["rows"][1], "forecast"), "40.00");
         Ok(())
     }
     .await;

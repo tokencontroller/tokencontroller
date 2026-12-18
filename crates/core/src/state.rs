@@ -1018,6 +1018,18 @@ impl State {
         self.sum(self.select(filter, window))
     }
 
+    /// The cost of some lines, such as those of [`Self::select`] a caller
+    /// may view: the amount with the count errors and the messages not
+    /// priced yet among them, so a report's every figure can follow the
+    /// same lines.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if the sum does not fit.
+    pub fn cost_of<'a>(&self, lines: impl Iterator<Item = &'a Line>) -> Result<Cost, MoneyError> {
+        self.sum(lines)
+    }
+
     /// `C(F, w)` partitioned by the values of one tag name. The `None` line
     /// holds the lines without the tag, so the lines add up to `C(F, w)`.
     ///
@@ -1075,13 +1087,26 @@ impl State {
         filter: &Filter,
         window: DateRange,
     ) -> Result<Vec<(Option<ContractKind>, Money)>, MoneyError> {
+        self.contract_kinds_of(self.select(filter, window))
+    }
+
+    /// [`Self::by_contract_kind`] of some lines, such as those a caller may
+    /// view.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn contract_kinds_of<'a>(
+        &self,
+        lines: impl Iterator<Item = &'a Line>,
+    ) -> Result<Vec<(Option<ContractKind>, Money)>, MoneyError> {
         let zero = Money::zero(self.currency());
         let mut groups = [
             (Some(ContractKind::Metered), zero),
             (Some(ContractKind::Flat), zero),
             (None, zero),
         ];
-        for line in self.select(filter, window) {
+        for line in lines {
             let kind = match (line.contract(), line.on_a_plan) {
                 (None, _) => None,
                 (Some(_), true) => Some(ContractKind::Flat),
@@ -1780,6 +1805,30 @@ mod tests {
         assert_eq!(
             state.cost(&Filter::default(), april).unwrap().amount,
             usd("0")
+        );
+    }
+
+    #[test]
+    fn some_lines_cost_what_they_add_up_to() {
+        let state = state();
+        let maras = filter(&["person=mara"]);
+        let lines = || state.select(&maras, march());
+        assert_eq!(state.cost_of(lines()).unwrap().amount, usd("700"));
+        assert_eq!(
+            state.cost_of(lines()).unwrap(),
+            state.cost(&maras, march()).unwrap()
+        );
+        assert_eq!(
+            state.contract_kinds_of(lines()).unwrap(),
+            state.by_contract_kind(&maras, march()).unwrap()
+        );
+        assert_eq!(
+            state.contract_kinds_of(lines()).unwrap(),
+            vec![
+                (Some(ContractKind::Metered), usd("700")),
+                (Some(ContractKind::Flat), usd("0")),
+                (None, usd("0")),
+            ]
         );
     }
 
