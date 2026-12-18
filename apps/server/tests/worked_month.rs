@@ -875,7 +875,7 @@ async fn a_provisioned_deployments_messages_without_a_contract_are_named_until_a
         assert_eq!(check["covered"], "0.00");
         assert_eq!(
             check["fee_models_no_contract"],
-            json!([{"model": "gpt51-ptu", "messages": 1, "cost": "1.26"}])
+            json!([{"model": "gpt51-ptu", "messages": 1, "not_priced": 0, "cost": "1.26"}])
         );
         // The rule the card offers: every message of the deployment on the
         // bill's contract.

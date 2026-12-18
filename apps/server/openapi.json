@@ -7105,12 +7105,13 @@
         "required": [
           "model",
           "messages",
+          "not_priced",
           "cost"
         ],
         "properties": {
           "cost": {
             "type": "string",
-            "description": "What they cost, in `currency`; zero while not priced yet.",
+            "description": "What the others cost, in `currency`.",
             "example": "2.52"
           },
           "messages": {
@@ -7123,6 +7124,12 @@
             "type": "string",
             "description": "The model as the messages name it.",
             "example": "gpt51-ptu"
+          },
+          "not_priced": {
+            "type": "integer",
+            "description": "How many of them have no cost figure yet (not priced yet, or a\ncount error); they add nothing to `cost`.",
+            "example": 0,
+            "minimum": 0
           }
         }
       },

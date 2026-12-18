@@ -110,7 +110,10 @@ pub struct ModelWithoutContract {
     pub model: String,
     /// How many messages, each counted once however it is split.
     pub messages: usize,
-    /// What they cost at the price table; zero while not priced yet.
+    /// How many of them have no cost figure: not priced yet, or a count
+    /// error. They add nothing to `cost`, which is no figure for them.
+    pub not_priced: usize,
+    /// What the others cost at the price table.
     pub cost: Money,
 }
 
@@ -418,11 +421,18 @@ impl State {
             let entry = found.entry(name).or_insert_with(|| ModelWithoutContract {
                 model: line.model.model.clone(),
                 messages: 0,
+                not_priced: 0,
                 cost: Money::zero(self.currency()),
             });
             entry.cost = entry.cost.checked_add(line.amount)?;
             if seen.insert(line.key()) {
                 entry.messages = entry.messages.checked_add(1).ok_or(MoneyError::Overflow)?;
+                if line.cost_label != crate::price::CostLabel::Priced {
+                    entry.not_priced = entry
+                        .not_priced
+                        .checked_add(1)
+                        .ok_or(MoneyError::Overflow)?;
+                }
             }
         }
         Ok(found.into_values().collect())
@@ -1331,6 +1341,7 @@ mod tests {
             vec![ModelWithoutContract {
                 model: "gpt51-ptu".to_owned(),
                 messages: 2,
+                not_priced: 0,
                 cost: usd("30"),
             }]
         );
@@ -1356,8 +1367,16 @@ mod tests {
         let mut sonnet = b1.clone();
         sonnet.fee_models = vec!["claude-sonnet-4-5".to_owned(), "other-model".to_owned()];
         let found = state.fee_models_without_contract(&sonnet).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found.first().map(|entry| entry.messages), Some(1));
+        // other-model has no price row: one message, not priced yet.
+        assert_eq!(
+            found,
+            vec![ModelWithoutContract {
+                model: "other-model".to_owned(),
+                messages: 1,
+                not_priced: 1,
+                cost: usd("0"),
+            }]
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import type { Bill, BillApi, Contract, ContractKind, Reconciliation } from "@/api/contract";
 import { api } from "@/api/endpoints";
-import { Amount } from "@/components/controls";
+import { Amount, SpendCost } from "@/components/controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -451,7 +451,7 @@ function ModelWithoutContract({ found, contract, title, currency }: { found: Rec
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 text-exception">
       <span>
-        {counted(found.messages, "message")} of <span className="font-mono text-caption">{found.model}</span> (<Amount value={found.cost} currency={currency} />) {found.messages === 1 ? "has" : "have"} no contract, so the fixed fee and this check leave {them} out. That happens when the agent names no provider, such as Codex on Azure.
+        {counted(found.messages, "message")} of <span className="font-mono text-caption">{found.model}</span> (<SpendCost cost={found.cost} messages={found.messages} notPriced={found.not_priced} currency={currency} inline />) {found.messages === 1 ? "has" : "have"} no contract, so the fixed fee and this check leave {them} out. That happens when the agent names no provider, such as Codex on Azure.
       </span>
       <Button size="sm" onClick={() => setOpen(true)}>Put {them} on {title}</Button>
       {open ? <ModelRuleDialog model={found.model} contract={contract} title={title} onClose={() => setOpen(false)} /> : null}

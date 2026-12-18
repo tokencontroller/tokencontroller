@@ -538,11 +538,12 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     ? costOf(own.filter((l) => named.has(l.message.model.toLowerCase())))
     : kind !== "flat" || terms?.fee_shares ? null : terms?.fee_follows_all_usage ? costOf(ls) : messages;
   // The named models' messages with no contract, which the fee cannot reach (core `fee_models_without_contract`).
-  const withoutContract = new Map<string, { model: string; keys: Set<string>; cost: number }>();
+  const withoutContract = new Map<string, { model: string; keys: Set<string>; notPriced: Set<string>; cost: number }>();
   if (provisioned) {
     for (const l of ls.filter((l) => !l.contract && named.has(l.message.model.toLowerCase()))) {
-      const found = withoutContract.get(l.message.model.toLowerCase()) ?? { model: l.message.model, keys: new Set<string>(), cost: 0 };
+      const found = withoutContract.get(l.message.model.toLowerCase()) ?? { model: l.message.model, keys: new Set<string>(), notPriced: new Set<string>(), cost: 0 };
       found.keys.add(`${l.session.session_id}/${l.message.message_id}`);
+      if (l.costLabel !== "priced") found.notPriced.add(`${l.session.session_id}/${l.message.message_id}`);
       found.cost += l.nanos ?? 0;
       withoutContract.set(l.message.model.toLowerCase(), found);
     }
@@ -569,7 +570,7 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     not_priced_messages: notPriced.size,
     fee_base: feeBase === null ? null : out(feeBase),
     thin_base: fee !== null && feeBase !== null && thinBase(fee, feeBase),
-    fee_models_no_contract: [...withoutContract.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, found]) => ({ model: found.model, messages: found.keys.size, cost: out(found.cost) })),
+    fee_models_no_contract: [...withoutContract.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, found]) => ({ model: found.model, messages: found.keys.size, not_priced: found.notPriced.size, cost: out(found.cost) })),
     currency: usdPer[reporting] === undefined ? "USD" : reporting,
     invoiced: dec(original.amount),
     invoiced_currency: original.currency,

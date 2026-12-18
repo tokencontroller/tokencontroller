@@ -253,7 +253,11 @@ pub struct FeeModelNoContract {
     /// How many messages.
     #[schema(example = 2)]
     pub messages: usize,
-    /// What they cost, in `currency`; zero while not priced yet.
+    /// How many of them have no cost figure yet (not priced yet, or a
+    /// count error); they add nothing to `cost`.
+    #[schema(example = 0)]
+    pub not_priced: usize,
+    /// What the others cost, in `currency`.
     #[schema(example = "2.52")]
     pub cost: String,
 }
@@ -749,6 +753,7 @@ async fn reconcile(
             Ok(FeeModelNoContract {
                 model: found.model,
                 messages: found.messages,
+                not_priced: found.not_priced,
                 cost: out(found.cost)?,
             })
         })
