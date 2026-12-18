@@ -275,6 +275,7 @@ fn records(world: &World, with_echoes: bool) -> Outcome<Vec<Record>> {
                 amount: usd("100")?,
                 fee: None,
                 extra_usage: None,
+                fee_models: Vec::new(),
             }));
         }
     }

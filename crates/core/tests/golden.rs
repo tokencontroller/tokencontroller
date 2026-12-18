@@ -564,20 +564,30 @@ fn value_events(case: &Path, push: &mut dyn FnMut(&Row, Record) -> Outcome<()>) 
 
 /// The rest of the event files: bills, plans, access, rules and the other
 /// events.
+/// A row of `bills.csv`.
+fn bill(row: &Row) -> Outcome<Bill> {
+    Ok(Bill {
+        provider: cell(row, "provider")?,
+        contract: optional_cell(row, "contract").map(value).transpose()?,
+        contract_kind: optional_cell(row, "contract_kind").map(word).transpose()?,
+        range: range(row)?,
+        amount: usd(&cell(row, "amount")?)?,
+        fee: optional_cell(row, "fee").map(usd).transpose()?,
+        extra_usage: optional_cell(row, "extra_usage").map(usd).transpose()?,
+        fee_models: names(row, "fee_models"),
+    })
+}
+
+/// A cell of names joined by `;`, none when empty or missing.
+fn names(row: &Row, column: &str) -> Vec<String> {
+    optional_cell(row, column)
+        .map(|names| names.split(';').map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 fn more_events(case: &Path, push: &mut dyn FnMut(&Row, Record) -> Outcome<()>) -> Outcome<()> {
     for row in rows(case, "bills.csv")?.unwrap_or_default() {
-        push(
-            &row,
-            Record::Bill(Bill {
-                provider: cell(&row, "provider")?,
-                contract: optional_cell(&row, "contract").map(value).transpose()?,
-                contract_kind: optional_cell(&row, "contract_kind").map(word).transpose()?,
-                range: range(&row)?,
-                amount: usd(&cell(&row, "amount")?)?,
-                fee: optional_cell(&row, "fee").map(usd).transpose()?,
-                extra_usage: optional_cell(&row, "extra_usage").map(usd).transpose()?,
-            }),
-        )?;
+        push(&row, Record::Bill(bill(&row)?))?;
     }
     for row in rows(case, "estimates.csv")?.unwrap_or_default() {
         push(

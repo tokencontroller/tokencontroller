@@ -134,6 +134,8 @@ export interface MockBill {
   /** Flat only, nanos of the bill's currency. */
   fee: number | null;
   extra_usage: number | null;
+  /** Metered with a fixed fee: the provisioned models the fee goes to (ADR 0043). */
+  fee_models?: string[];
   from: string;
   to: string;
   /** Nanos of the bill's currency. */

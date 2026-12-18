@@ -39,6 +39,13 @@ pub struct Bill {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_usage: Option<Money>,
+    /// The models or deployments a metered bill's own fee bought capacity
+    /// for, as messages name them, such as a Bedrock provisioned model ARN
+    /// or an Azure deployment (ADR 0043). The fee is spread over those
+    /// messages only; with none named it stays unassigned. A flat
+    /// contract's fee ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fee_models: Vec<String>,
 }
 
 impl Bill {
@@ -54,6 +61,7 @@ impl Bill {
             amount,
             fee: None,
             extra_usage: None,
+            fee_models: Vec::new(),
         }
     }
 

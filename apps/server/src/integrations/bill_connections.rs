@@ -572,6 +572,7 @@ pub(super) fn new_bill(
         contract_kind: None,
         fee,
         extra_usage,
+        fee_models: None,
         provider: bill.provider_name().to_owned(),
         range,
         amount: bill.net(),

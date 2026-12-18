@@ -125,6 +125,31 @@ test("a cloud's own cost export is one month's bill", async ({ page }) => {
   await expect(page.getByRole("group", { name: /^aws_bedrock/ })).toBeVisible();
 });
 
+// Docs: Bills, Provisioned throughput. The API bill restated with 100 of
+// provisioned throughput: until the provisioned model is named, the fixed
+// fee goes to no one; named, it follows that model's messages, 250 in March.
+test("a provisioned fee goes to the messages of the models named on the bill", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.evaluate(async () => {
+    await fetch("/api/v1/bills", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", contract: "anthropic-api", from: "2026-03-01", to: "2026-03-31", amount: "370.00", fee: "100.00", currency: "USD" }),
+    });
+  });
+  await page.reload();
+  const api = page.getByRole("group", { name: /^Anthropic API/ });
+  await expect(api.getByText("metered + fixed fee")).toBeVisible();
+  await expect(api.getByText("Fixed fee goes to no one in reports until you name the provisioned models or deployments.")).toBeVisible();
+  await api.getByRole("button", { name: "Name models" }).click();
+  const dialog = page.getByRole("dialog", { name: "Provisioned models" });
+  await dialog.getByLabel("Models or deployments, one per line").fill("claude-sonnet-4-5");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(api.getByText("claude-sonnet-4-5")).toBeVisible();
+  await expect(api.getByRole("button", { name: "Change" })).toBeVisible();
+});
+
 // Docs: Bills, Reconciliation. While the rate to the reporting currency is
 // missing, a check is shown in US dollars and says so.
 test("a check without a rate to the reporting currency says it is in US dollars", async ({ page }) => {

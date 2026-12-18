@@ -812,6 +812,7 @@ fn bill_events(nadia: &TagValue) -> anyhow::Result<Vec<Event>> {
                     contract_kind: Some(kind),
                     fee: parts.map(|(fee, _)| usd(fee)).transpose()?,
                     extra_usage: parts.map(|(_, extra)| usd(extra)).transpose()?,
+                    fee_models: Vec::new(),
                 }),
             )?
             .by(nadia.clone()),

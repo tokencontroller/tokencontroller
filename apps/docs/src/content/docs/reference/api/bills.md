@@ -10,6 +10,7 @@ A bill is a provider's figure for one contract over a date range. The service ch
 | `POST /bills` | Send a bill for a date range. | Org manager, signed in or with a service token |
 | `GET /bills` | The bills in force, newest range first, each with its reconciliation. | Org manager |
 | `GET /bills/{id}` | One bill and the bills it restated, oldest first. | Org manager |
+| `PUT /bills/{id}/fee-models` | Name the provisioned models or deployments a metered bill's fixed fee goes to. | Org manager, signed in or with a service token |
 | `POST /bills/csv/preview` | Read a CSV bill file and show the bills it holds, or the first problem. Saves nothing. | Org manager, signed in or with a service token |
 | `POST /bills/csv` | Upload a CSV bill file. Every bill is checked before any is stored. | Org manager, signed in or with a service token |
 | `GET /reconciliation` | Each bill against the cost of the messages with its contract in its range. | Org manager |
@@ -53,6 +54,7 @@ Authorization: Bearer tc_svc_…
   "contract_kind": "flat",
   "fee": "200.00",
   "extra_usage": "50.00",
+  "fee_models": [],
   "from": "2026-03-01",
   "to": "2026-03-31",
   "amount": "250.00",
@@ -90,11 +92,13 @@ Authorization: Bearer tc_svc_…
 }
 ```
 
-`contract` is the contract the bill is for: the one it named, else the one it went to. `contract_kind` is the kind of that contract, `metered` or `flat`; `fee` and `extra_usage` are what the bill named, or `null`. `source` is `api`, `csv`, `manual` or `pulled`. `exchange_rate` is to the organization's reporting currency at the bill's last day: given with the bill, else filled in from the reference rates, and `null` when the bill is already in the reporting currency or no rate for that day is known yet. `final` says whether the provider will no longer change the figures: a bill sent, uploaded or typed in is final; a pulled bill can come in before it is. `reconciliation` is the check described [below](#reconciliation), or `null` while the bill's currency cannot be converted.
+`contract` is the contract the bill is for: the one it named, else the one it went to. `contract_kind` is the kind of that contract, `metered` or `flat`; `fee` and `extra_usage` are what the bill named, or `null`; `fee_models` are the [provisioned models](#read) of a metered bill's fixed fee. `source` is `api`, `csv`, `manual` or `pulled`. `exchange_rate` is to the organization's reporting currency at the bill's last day: given with the bill, else filled in from the reference rates, and `null` when the bill is already in the reporting currency or no rate for that day is known yet. `final` says whether the provider will no longer change the figures: a bill sent, uploaded or typed in is final; a pulled bill can come in before it is. `reconciliation` is the check described [below](#reconciliation), or `null` while the bill's currency cannot be converted.
 
 ## Read bills {#read}
 
 `GET /bills` takes `from` to keep bills whose range starts on or after that day, `to` for those that end on or before it, `provider` for one provider, `reversed=true` to include restated bills, `as_of` for the bills known at a moment, and `format=csv`. `GET /bills/{id}` returns a list: the bill and every bill it restated, oldest first, so a restatement can be followed.
+
+`fee_models` lists the models or deployments a metered bill's fixed fee was provisioned for. `PUT /bills/{id}/fee-models` with `{"models": ["arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet"]}` sets them: it restates the bill in force with the same figures, lines and source, and answers `200` with the bill as it now stands. Names are compared without case; an empty list names none, which leaves the fee on no one. It answers `400` for a bill with no fixed fee or under a flat contract, or for more than 20 names or a name over 300 characters, and `404` for an id that is not a bill in force. See [Provisioned throughput](/account/bills#provisioned).
 
 ## CSV upload {#csv}
 
@@ -153,7 +157,7 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
 
 For a metered contract, `bill` = `messages` + `unexplained`: 270 = 250 + 20. A negative `unexplained` sets `a_message_is_wrong`: a wrong count, a wrong model, a price row too high, or a message under the wrong contract. For a flat contract, `bill` = `fee` + `extra_usage` + `unexplained`, and `covered` = `messages` − `extra_usage` is what the plan was worth: 400 − 50 = 350. `fee` comes from the bill, or from the contract for a whole month; `extra_usage` from the bill, or as the bill less the fee; `covered` is `null` while the fee is not known. A flat check says a message is wrong when `covered` is below zero. A metered contract's bill that gives a `fee`, such as a cloud's [provisioned throughput](/account/bills#provisioned), is checked as `fee` plus on-demand usage in `extra_usage` and keeps `contract_kind` `metered`: `covered` is `messages` − `extra_usage` and never below zero, and on-demand usage beyond every message is `unexplained`, not a wrong message.
 
-Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `fee_base` is, for a flat contract whose fee follows usage, the cost reports spread the fee over: its own messages, or all messages in the range when it follows all usage; `null` for fixed shares and a metered contract. `thin_base` is `true` when `fee_base` is above zero but under 5 % of `fee` ([Seat plans and clients](/account/bills#seat-fees)). `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `message_count` is how many messages have the bill's contract in its range, priced or not, and `not_priced_messages` how many of them are not priced yet, so their cost is not in `messages`. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
+Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `fee_base` is, for a flat contract whose fee follows usage, the cost reports spread the fee over: its own messages, or all messages in the range when it follows all usage, and for a metered bill with a fixed fee, the messages of the models in its `fee_models`; `null` for fixed shares and a bill with no fee. `thin_base` is `true` when `fee_base` is above zero but under 5 % of `fee` ([Seat plans and clients](/account/bills#seat-fees)). `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `message_count` is how many messages have the bill's contract in its range, priced or not, and `not_priced_messages` how many of them are not priced yet, so their cost is not in `messages`. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
 
 ## Contracts {#contracts}
 

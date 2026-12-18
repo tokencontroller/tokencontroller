@@ -4,6 +4,7 @@ import type {
   ApiTokenKind,
   BillCloud,
   BillInput,
+  FeeModelsInput,
   Filter,
   MemberChange,
   NewAttributeValue,
@@ -210,6 +211,7 @@ export const api = {
   disconnectBill: (id: string) => ok(typed.DELETE("/api/v1/bill-connections/{id}", path(id))),
   pullBills: (id: string) => ok(typed.POST("/api/v1/bill-connections/{id}/pull", path(id))),
   reconciliation: () => json(typed.GET("/api/v1/reconciliation")),
+  setFeeModels: (id: string, body: FeeModelsInput) => ok(typed.PUT("/api/v1/bills/{id}/fee-models", { ...path(id), body })),
   contracts: () => ok(typed.GET("/api/v1/contracts")),
   /** Sets one contract by hand on whole sessions; it wins over every rule. */
   assignContract: (contract: string, sessions: string[]) => ok(typed.POST("/api/v1/contract-assignments", { body: { contract, sessions } })),

@@ -177,6 +177,7 @@ pub fn new_bill(bill: &UploadedBill, recorded_by: TagValue) -> Result<NewBill, S
         contract_kind,
         fee: bill.fee,
         extra_usage: bill.extra_usage,
+        fee_models: None,
         range: bill.range,
         amount: bill.amount,
         exchange_rate,

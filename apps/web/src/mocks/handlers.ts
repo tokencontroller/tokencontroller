@@ -488,8 +488,12 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     covered = Math.max(beyond, 0);
     unexplained = b.amount - fee - extra + Math.max(-beyond, 0);
   }
-  // What reports spread a flat fee over when it follows usage (bills/mod.rs `fee_base`).
-  const feeBase = kind !== "flat" || terms?.fee_shares ? null : terms?.fee_follows_all_usage ? costOf(ls) : messages;
+  // What reports spread a fee over when it follows usage (core `fee_base`):
+  // a provisioned fee only the messages of the models the bill names.
+  const named = new Set((original.fee_models ?? []).map((name) => name.toLowerCase()));
+  const feeBase = provisioned
+    ? costOf(own.filter((l) => named.has(l.message.model.toLowerCase())))
+    : kind !== "flat" || terms?.fee_shares ? null : terms?.fee_follows_all_usage ? costOf(ls) : messages;
   // Shown in the reporting currency at the same rates (bills/mod.rs `reconcile`).
   const reporting = db.organization.reporting_currency;
   const shownRate = usdPer[reporting] ?? 1;
@@ -519,7 +523,7 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
 }
 
 function billView(db: Db, b: Db["bills"][number]) {
-  return { ...b, contract_kind: b.kind, fee: b.fee === null ? null : dec(b.fee), extra_usage: b.extra_usage === null ? null : dec(b.extra_usage), amount: dec(b.amount), lines: [], exchange_rate: null, exchange_rate_given: false, reversed_by: null, reconciliation: reconciliationOf(db, b) };
+  return { ...b, fee_models: b.fee_models ?? [], contract_kind: b.kind, fee: b.fee === null ? null : dec(b.fee), extra_usage: b.extra_usage === null ? null : dec(b.extra_usage), amount: dec(b.amount), lines: [], exchange_rate: null, exchange_rate_given: false, reversed_by: null, reconciliation: reconciliationOf(db, b) };
 }
 
 /** The contract a bill goes to: the one it names, else its provider's only contract of its kind. */
@@ -1180,7 +1184,7 @@ export const handlers = [
   // Bills and reconciliation
   http.get(`${API}/bills`, member(({ db }) => HttpResponse.json(db.bills.map((b) => billView(db, b))), "org_manager")),
   http.post(`${API}/bills`, member(async ({ db, me, request }) => {
-    const body = (await request.json()) as { provider: string; from: string; to: string; amount: string; currency: string; contract?: string | null; contract_kind?: string | null; fee?: string | null; extra_usage?: string | null };
+    const body = (await request.json()) as { provider: string; from: string; to: string; amount: string; currency: string; contract?: string | null; contract_kind?: string | null; fee?: string | null; extra_usage?: string | null; fee_models?: string[] | null };
     if (!body.provider.trim()) return error(400, "bad_request", "Give the provider.");
     if (!/^[a-z0-9_]+$/.test(body.provider.trim())) return error(400, "bad_request", `${JSON.stringify(body.provider.trim())} is not a provider: use lower-case letters, digits and _, such as anthropic`);
     if (!/^\d+(\.\d+)?$/.test(body.amount)) return error(400, "bad_request", "The amount is a decimal number, such as 1000.00.");
@@ -1189,15 +1193,28 @@ export const handlers = [
     const provider = body.provider.trim();
     const named = db.contracts.find((c) => c.key === body.contract?.trim());
     const kind = named?.kind ?? (body.contract_kind === "flat" ? "flat" : "metered");
-    if (kind === "metered" && (body.fee || body.extra_usage)) return error(400, "bad_request", "Only a flat contract's bill has a fee and extra usage.");
     const contract = billContract(db, provider, body.contract, kind);
     const fee = body.fee ? parseDec(body.fee) : null;
     // A contract a bill creates carries no fee of its own (core: contracts_of_records_and_bills).
     ensureContract(db, contract, provider, kind, null);
     const bill: MockBill = { id: nextId(db, "bil"), provider, contract, kind, fee, extra_usage: body.extra_usage ? parseDec(body.extra_usage) : null, from: body.from, to: body.to, amount: parseDec(body.amount), currency: body.currency.toUpperCase(), source: "manual", final: true, recorded_at: now(), recorded_by: me.email };
+    // A restated bill keeps the provisioned models of the bill in force unless it names its own.
+    const models = body.fee_models ?? db.bills.find((b) => b.contract === bill.contract && b.from === bill.from && b.to === bill.to)?.fee_models;
+    if (models) bill.fee_models = models;
     db.bills = db.bills.filter((b) => !(b.contract === bill.contract && b.from === bill.from && b.to === bill.to));
     db.bills.push(bill);
     return HttpResponse.json(billView(db, bill), { status: 201 });
+  }, "org_manager")),
+  // The provisioned models a metered bill's fixed fee goes to (bills/mod.rs `put_fee_models`).
+  http.put(`${API}/bills/:id/fee-models`, member(async ({ db, params, request }) => {
+    const body = (await request.json()) as { models: string[] };
+    const bill = db.bills.find((b) => b.id === params.id);
+    if (!bill) return error(404, "not_found", "Not found.");
+    if (bill.kind === "flat" || bill.fee === null) return error(400, "bad_request", "Only a metered bill with a fixed fee, such as provisioned throughput, names models. A seat plan's fee follows its own messages; set fixed shares under Contracts instead.");
+    const models = [...new Set(body.models.map((name) => name.trim()).filter((name) => name !== ""))];
+    if (models.length > 20 || models.some((name) => name.length > 300)) return error(400, "bad_request", "a fixed fee names at most 20 models or deployments, each at most 300 characters");
+    bill.fee_models = models;
+    return HttpResponse.json(billView(db, bill));
   }, "org_manager")),
   // A CSV bill file: what it holds, then the upload (mirrors integrations/bill_uploads.rs)
   http.post(`${API}/bills/csv/preview`, member(async ({ db, url, request }) => {

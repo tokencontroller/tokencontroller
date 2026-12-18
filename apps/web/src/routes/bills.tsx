@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Empty, ErrorBox, Figure, Hint, Loading, Note, PageHeader, Section } from "@/components/ui/display";
-import { Field, FormError, Input, Select } from "@/components/ui/form";
+import { Field, FormError, Input, Select, Textarea } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
@@ -63,7 +63,7 @@ export function BillsPage(): ReactNode {
       ) : rows.length || waiting.length ? (
         <>
           {waiting.map((b) => <Waiting key={b.id} bill={b} title={titleOf(b.contract)} />)}
-          {rows.map((r) => <Check key={r.bill_id} row={r} title={titleOf(r.contract)} allUsage={contracts.data?.find((c) => c.key === r.contract)?.fee_follows_all_usage ?? false} />)}
+          {rows.map((r) => <Check key={r.bill_id} row={r} bill={bills.data?.find((b) => b.id === r.bill_id)} title={titleOf(r.contract)} allUsage={contracts.data?.find((c) => c.key === r.contract)?.fee_follows_all_usage ?? false} />)}
         </>
       ) : (
         <Section title="Checks">
@@ -272,7 +272,7 @@ function Term({ text, help }: { text: string; help: string }) {
 }
 
 /** One bill's check under its contract: three to five figures, then what stands beside it. */
-function Check({ row: r, title, allUsage }: { row: Reconciliation; title: string; allUsage: boolean }) {
+function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: Bill | undefined; title: string; allUsage: boolean }) {
   const flat = r.contract_kind === "flat";
   // A metered bill with a fixed fee, such as a cloud's provisioned throughput.
   const provisioned = !flat && r.fee !== null && r.fee !== undefined;
@@ -314,7 +314,16 @@ function Check({ row: r, title, allUsage }: { row: Reconciliation; title: string
             </>
           )}
         </div>
-        {r.thin_base ? <div className="mt-4 [&>*]:mb-0"><ThinBase fee={r.fee} base={r.fee_base} currency={r.currency} all={allUsage} /></div> : null}
+        {provisioned && bill ? <FeeModels bill={bill} /> : null}
+        {r.thin_base && provisioned ? (
+          <div className="mt-4 [&>*]:mb-0">
+            <Note tone="exception">
+              <b>Thin base.</b> The fixed fee of {money(r.fee)} goes to people and clients by only {money(r.fee_base)} of the provisioned models' messages, under 5 % of the fee. A few small runs decide who carries all of it. Check that the names above are all the provisioned models and deployments.
+            </Note>
+          </div>
+        ) : r.thin_base ? (
+          <div className="mt-4 [&>*]:mb-0"><ThinBase fee={r.fee} base={r.fee_base} currency={r.currency} all={allUsage} /></div>
+        ) : null}
         {noRate ? (
           <p className="mt-4 border-t border-line pt-3 text-small text-exception">
             Shown in {r.currency}: no {r.currency} to {organization.reporting_currency} rate for {formatDate(r.to)} or an earlier day is known yet. The exchange rate refresh brings it, and the check then shows in {organization.reporting_currency}.
@@ -352,6 +361,61 @@ function Check({ row: r, title, allUsage }: { row: Reconciliation; title: string
         </ul>
       </Section>
     </div>
+  );
+}
+
+/**
+ * Which messages a metered bill's fixed fee goes to in reports (ADR 0043):
+ * those of the provisioned models or deployments the bill names, else no one.
+ */
+function FeeModels({ bill }: { bill: Bill }) {
+  const [open, setOpen] = useState(false);
+  const named = bill.fee_models;
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-small">
+      {named.length ? (
+        <span>
+          Fixed fee goes to the messages of <span className="font-mono text-caption">{named.join(", ")}</span>
+        </span>
+      ) : (
+        <span className="text-exception">Fixed fee goes to no one in reports until you name the provisioned models or deployments.</span>
+      )}
+      <Button size="sm" onClick={() => setOpen(true)}>{named.length ? "Change" : "Name models"}</Button>
+      {open ? <FeeModelsDialog bill={bill} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
+function FeeModelsDialog({ bill, onClose }: { bill: Bill; onClose: () => void }) {
+  const [text, setText] = useState(bill.fee_models.join("\n"));
+  const models = text.split(/[\n,]/).map((name) => name.trim()).filter((name) => name !== "");
+  const save = useMutation({
+    mutationFn: () => api.setFeeModels(bill.id, { models }),
+    onSuccess: async () => {
+      await refreshAll();
+      notify("Saved", models.length ? "Reports spread the fixed fee over these models' messages." : "The fixed fee stays on no one.");
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title="Provisioned models" description="Which messages the fixed fee paid for.">
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <Field label="Models or deployments, one per line" hint="As your agents send them: a Bedrock provisioned model ARN, an Azure deployment name. Messages of other models carry none of the fee.">
+          <Textarea rows={3} className="font-mono text-caption" value={text} onChange={(e) => setText(e.target.value)} />
+        </Field>
+        <FormError error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={save.isPending}>Save</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

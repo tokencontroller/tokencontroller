@@ -1584,6 +1584,15 @@ fn bill_cases(b: &Bravo) -> Vec<Case> {
             vec![get(format!("/api/v1/bills/{}", b.bill)).expect(NOT_FOUND)],
         ),
         case(
+            "PUT",
+            "/api/v1/bills/{id}/fee-models",
+            vec![
+                put(format!("/api/v1/bills/{}/fee-models", b.bill))
+                    .json(json!({"models": ["claude-sonnet-4-5"]}))
+                    .expect(NOT_FOUND),
+            ],
+        ),
+        case(
             "POST",
             "/api/v1/bills/csv/preview",
             vec![
@@ -2481,7 +2490,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 106, "{documented:?}");
+    assert_eq!(documented.len(), 107, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
