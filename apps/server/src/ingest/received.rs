@@ -73,6 +73,30 @@ pub struct Arrival<'a> {
     /// Sent with an organization token for one person: its records are
     /// `received_by`'s, whatever ids they carry.
     pub person_pinned: bool,
+    /// Sent with a gateway token: the `user.email` and `user.id` its
+    /// records carry name the member, also one with a token of their own.
+    pub through_gateway: bool,
+}
+
+/// The ids of the organization's received records that came with a gateway
+/// token. Whether a stored message came through a gateway is read here,
+/// never from its signals: messages stored before the service dropped
+/// sender-written `sent_with` may carry a forged one (ADR 0048).
+///
+/// # Errors
+///
+/// A database error.
+pub async fn through_gateway(
+    db: &sqlx::PgPool,
+    organization_id: Uuid,
+) -> Result<std::collections::BTreeSet<String>, ApiError> {
+    let ids = sqlx::query_scalar!(
+        "SELECT id FROM received_records WHERE organization_id = $1 AND through_gateway",
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Whether the organization keeps content text (prompts, responses, tool
@@ -147,8 +171,8 @@ pub async fn store(
     let id = format!("{ID_PREFIX}{}", Uuid::new_v4().simple());
     sqlx::query!(
         r#"INSERT INTO received_records
-             (id, organization_id, endpoint, received_by, content_type, body, bytes, content_kept, delete_after, person_pinned)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10)"#,
+             (id, organization_id, endpoint, received_by, content_type, body, bytes, content_kept, delete_after, person_pinned, through_gateway)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10, $11)"#,
         id,
         organization_id,
         arrival.endpoint.as_str(),
@@ -159,6 +183,7 @@ pub async fn store(
         arrival.content_kept,
         i32::try_from(RETENTION_DAYS).unwrap_or(i32::MAX),
         arrival.person_pinned,
+        arrival.through_gateway,
     )
     .execute(db)
     .await?;
@@ -413,7 +438,7 @@ pub async fn reread(state: &AppState, organization_id: Uuid) -> Result<Reread, A
     .fetch_one(&state.db)
     .await?;
     let records = sqlx::query!(
-        "SELECT id, endpoint, content_type, body, received_by, person_pinned FROM received_records
+        "SELECT id, endpoint, content_type, body, received_by, person_pinned, through_gateway FROM received_records
          WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
         organization_id,
     )
@@ -442,6 +467,7 @@ pub async fn reread(state: &AppState, organization_id: Uuid) -> Result<Reread, A
                 received: Some(record.id),
                 reread: true,
                 pinned: record.received_by.filter(|_| record.person_pinned),
+                gateway: record.through_gateway,
             },
         )
         .await?;

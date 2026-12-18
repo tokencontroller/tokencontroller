@@ -4,7 +4,7 @@ import { describeFilter, describeScope } from "./format";
 import { checkRows } from "./sessions";
 
 function session(id: string, agent: string, cost: string, name: string | null = null): Session {
-  return { session_id: id, agent_harness: agent, agent_name: name, cost, summary: id, parts: [] } as unknown as Session;
+  return { session_id: id, agent_harness: agent, agent_name: name, cost, shown_cost: cost, summary: id, parts: [] } as unknown as Session;
 }
 
 describe("checkRows", () => {
@@ -20,6 +20,13 @@ describe("checkRows", () => {
       { kind: "session", session: session("mine", "claude-code", "3.10") },
       { kind: "agent", agent: "support bot", sessions: 100, cost: "0.50" },
     ]);
+  });
+});
+
+describe("checkRows in a euro organization", () => {
+  it("adds up the cost shown in the reporting currency", () => {
+    const bot = Array.from({ length: 4 }, (_, i) => ({ ...session(`r${String(i)}`, "support-desk", "1.25", "support bot"), shown_cost: "1.00" }));
+    expect(checkRows(bot, "EUR")).toEqual([{ kind: "agent", agent: "support bot", sessions: 4, cost: "4.00" }]);
   });
 });
 

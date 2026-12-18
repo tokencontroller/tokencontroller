@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, name, shown_prefix, person_id, pins_person,\n                  revoked_at AS \"revoked_at!\", last_refused_at AS \"last_refused_at!\"\n           FROM api_tokens\n           WHERE organization_id = $1 AND ($2 OR person_id = $3)\n             AND revoked_at IS NOT NULL AND last_refused_at > revoked_at\n             AND last_refused_at > now() - make_interval(days => $4)\n           ORDER BY last_refused_at DESC",
+  "query": "SELECT id, kind, name, shown_prefix, person_id, pins_person, gateway,\n                  revoked_at AS \"revoked_at!\", last_refused_at AS \"last_refused_at!\"\n           FROM api_tokens\n           WHERE organization_id = $1 AND ($2 OR person_id = $3)\n             AND revoked_at IS NOT NULL AND last_refused_at > revoked_at\n             AND last_refused_at > now() - make_interval(days => $4)\n           ORDER BY last_refused_at DESC",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "gateway",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "gateway"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "revoked_at!",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "last_refused_at!",
         "type_info": "Timestamptz",
         "origin": {
@@ -107,9 +118,10 @@
       false,
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "b704b417fbe911dcc32b47dfb19f3d73b1091f552805debb269d57a04f7ea7e0"
+  "hash": "906a2d75f00233aac38e4bbf2181c6bb15021f7c1753849733fab9a5bdd3e7f2"
 }

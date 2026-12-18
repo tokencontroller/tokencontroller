@@ -104,15 +104,16 @@ function ApiTokens() {
   const [kind, setKind] = useState<ApiTokenKind>("service");
   const [name, setName] = useState("");
   // An organization token for one person: their telemetry is theirs by the token.
+  // "gateway": a token only a Claude apps gateway holds, whose sign-in names the person.
   const [forPerson, setForPerson] = useState("");
   const people = usePeople();
-  const [created, setCreated] = useState<{ token: string; kind: ApiTokenKind } | null>(null);
+  const [created, setCreated] = useState<{ token: string; kind: ApiTokenKind; gateway: boolean } | null>(null);
   const [open, setOpen] = useState(false);
   const create = useMutation({
-    mutationFn: () => api.createApiToken(kind, name, kind === "organization" && forPerson ? forPerson : undefined),
+    mutationFn: () => api.createApiToken(kind, name, kind === "organization" && forPerson && forPerson !== "gateway" ? forPerson : undefined, kind === "organization" && forPerson === "gateway"),
     onSuccess: async (t) => {
       await refreshAll();
-      setCreated({ token: t.token, kind });
+      setCreated({ token: t.token, kind, gateway: t.gateway });
       setName("");
       setForPerson("");
       setOpen(false);
@@ -153,7 +154,7 @@ function ApiTokens() {
       {created ? (
         <div className="px-5 [&>*]:mb-3">
           <Note>Store it now; it is never shown again: <code className="break-all">{created.token}</code></Note>
-          {created.kind === "organization" ? <AgentSettings token={created.token} /> : null}
+          {created.kind === "organization" ? (created.gateway ? <GatewaySettings token={created.token} /> : <AgentSettings token={created.token} />) : null}
         </div>
       ) : null}
       {!tokens.data ? (
@@ -176,7 +177,7 @@ function ApiTokens() {
               <span className="font-medium">Revoked, still sent.</span> Each use is refused, and the agent may show nothing. Remove the token from the machine's settings or token file.
               <ul aria-label="Revoked, still sent" className="mt-1">
                 {refused.data.map((t) => (
-                  <li key={t.id}>{`${t.name} · ${t.kind === "organization" && !t.pins_person ? "Everyone" : personName(t.person_id)} · `}<span className="font-mono text-caption">{t.shown_prefix}</span>{` · last refused use ${formatDateTime(t.last_refused_at)}`}</li>
+                  <li key={t.id}>{`${t.name} · ${t.gateway ? "Claude apps gateway" : t.kind === "organization" && !t.pins_person ? "Everyone" : personName(t.person_id)} · `}<span className="font-mono text-caption">{t.shown_prefix}</span>{` · last refused use ${formatDateTime(t.last_refused_at)}`}</li>
                 ))}
               </ul>
             </Note>
@@ -190,9 +191,9 @@ function ApiTokens() {
           empty={tokens.data.length ? "No token matches." : "No API tokens."}
           columns={[
             { key: "name", header: "Name", cell: (t) => <span className="font-medium">{t.name}</span> },
-            { key: "kind", header: "Access", cell: (t) => <span className="inline-flex gap-1"><Badge>{t.kind}</Badge>{t.pins_person ? <Badge tone="accent">one person</Badge> : null}</span> },
-            // An organization token for everyone is nobody's: each message lands on the member the agent names.
-            { key: "person", header: "Person", cell: (t) => (t.kind === "organization" && !t.pins_person ? <span className="inline-flex flex-col items-end sm:items-start">Everyone<span className="text-caption text-muted">made by {personName(t.person_id)}</span></span> : personName(t.person_id)) },
+            { key: "kind", header: "Access", cell: (t) => <span className="inline-flex gap-1"><Badge>{t.kind}</Badge>{t.pins_person ? <Badge tone="accent">one person</Badge> : null}{t.gateway ? <Badge tone="accent">gateway</Badge> : null}</span> },
+            // An organization token for everyone is nobody's: each message lands on the member the agent names, or the gateway signed in.
+            { key: "person", header: "Person", cell: (t) => (t.kind === "organization" && !t.pins_person ? <span className="inline-flex flex-col items-end sm:items-start">{t.gateway ? "Whoever the gateway signed in" : "Everyone"}<span className="text-caption text-muted">made by {personName(t.person_id)}</span></span> : personName(t.person_id)) },
             { key: "prefix", header: "Starts with", wide: true, cell: (t) => <span className="font-mono text-caption text-muted">{t.shown_prefix}</span> },
             { key: "used", header: "Last used", wide: true, cell: (t) => <span className="text-muted">{t.last_used_at ? formatDateTime(t.last_used_at) : "never"}</span> },
             // An organization token, also one made for you, is the org manager's to revoke.
@@ -234,9 +235,10 @@ function ApiTokens() {
             </Select>
           </Field>
           {kind === "organization" ? (
-            <Field label="For" hint="A token for one person puts everything sent with it on them, whatever the agent claims. Put it on their machine instead of the shared one.">
+            <Field label="For" hint={forPerson === "gateway" ? "Only your Claude apps gateway holds it, in gateway.yaml, and relays its signed-in sessions with it. The email its sign-in stamps names the person, also someone with a token of their own. Never put it on a machine." : "A token for one person puts everything sent with it on them, whatever the agent claims. Put it on their machine instead of the shared one."}>
               <Select value={forPerson} onChange={(e) => setForPerson(e.target.value)}>
                 <option value="">Everyone: each message is the member the agent names</option>
+                <option value="gateway">A Claude apps gateway: its sign-in names the person</option>
                 {(people.data ?? []).map((p) => <option key={p.id} value={p.id}>{`Only ${displayName(p)}`}</option>)}
               </Select>
             </Field>
@@ -256,6 +258,7 @@ function ApiTokens() {
 /** What stops when a token is revoked. It cannot be undone. */
 function revokeEffect(token: ApiToken, person: string): string {
   if (token.kind === "organization") {
+    if (token.gateway) return "Telemetry your Claude apps gateway relays stops arriving until gateway.yaml gets a new token. It cannot be undone.";
     return token.pins_person
       ? `Telemetry from ${person}'s agents stops arriving until their machine gets a new token. It cannot be undone.`
       : "Telemetry from every agent that sends with it stops arriving. It cannot be undone.";
@@ -345,6 +348,36 @@ function AgentSettings({ token }: { token: string }) {
           <a className="text-accent hover:underline" href="https://docs.tokencontroller.com/collect/telemetry/#send-email" target="_blank" rel="noreferrer">How</a>
         </p>
       ) : null}
+      {agent === "claude-code" ? (
+        <p className="mt-2 text-small text-muted">
+          Better on a cloud: a Claude apps gateway signs each person in with your identity provider and relays their telemetry, so nothing per person goes on any machine. Give it a token made for a Claude apps gateway instead of this one.{" "}
+          <a className="text-accent hover:underline" href="https://docs.tokencontroller.com/collect/telemetry/#claude-apps-gateway" target="_blank" rel="noreferrer">How</a>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// Docs: Telemetry push, through a Claude apps gateway. The gateway.yaml
+// destination with the new gateway token filled in. It stays in the
+// gateway's configuration: on a machine it would let anyone claim anyone.
+function GatewaySettings({ token }: { token: string }) {
+  const settings = [
+    "telemetry:",
+    "  forward_to:",
+    `    - url: ${window.location.origin}/api/v1/ingest/otlp`,
+    "      headers:",
+    `        Authorization: Bearer ${token}`,
+    "      metrics: true",
+    "      logs: true",
+  ].join("\n");
+  return (
+    <div className="rounded-md border border-line p-3" role="group" aria-label="Claude apps gateway settings">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <span className="text-small text-muted">For your Claude apps gateway: add this to gateway.yaml, with listen.public_url set. Keep it there: never in a policy&apos;s env or on a machine.</span>
+        <Button size="sm" onClick={() => void navigator.clipboard.writeText(settings).then(() => notify("Copied"))}>Copy</Button>
+      </div>
+      <pre className="overflow-x-auto rounded bg-hover p-3 font-mono text-caption">{settings}</pre>
     </div>
   );
 }
@@ -405,6 +438,7 @@ function PersonTokens() {
               make.mutate();
             }}
           >
+            <Note>Claude Code through a Claude apps gateway needs no token per person: relay it with a token made for the gateway under Create a token. Its sign-in then names people who also have a token here, such as for Codex.</Note>
             <Field label="For" hint="Your device management tool can put each person's token on their machine from the file.">
               <Select value={who} onChange={(e) => setWho(e.target.value as "everyone" | "these")}>
                 <option value="everyone">Everyone without a token of their own yet</option>

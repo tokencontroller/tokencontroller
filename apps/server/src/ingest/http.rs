@@ -260,6 +260,7 @@ async fn receive_entries(
             bytes: raw.len(),
             content_kept: keep,
             person_pinned: false,
+            through_gateway: false,
         },
     )
     .await?;
@@ -375,6 +376,7 @@ pub(super) async fn import_csv(
             bytes: body.len(),
             content_kept: keep,
             person_pinned: false,
+            through_gateway: false,
         },
     )
     .await?;
@@ -436,16 +438,19 @@ fn read_export(
 
 /// Whether the caller's organization token was made for one person, whose
 /// every message it then is.
-async fn pins_person(state: &AppState, caller: &Caller) -> Result<bool, ApiError> {
+/// How an organization token names people: `(pins_person, gateway)`.
+/// Other credentials do neither.
+async fn token_trust(state: &AppState, caller: &Caller) -> Result<(bool, bool), ApiError> {
     let Credential::Organization { token_id } = caller.credential else {
-        return Ok(false);
+        return Ok((false, false));
     };
-    Ok(
-        sqlx::query_scalar!("SELECT pins_person FROM api_tokens WHERE id = $1", token_id)
-            .fetch_optional(&state.db)
-            .await?
-            .unwrap_or(false),
+    Ok(sqlx::query!(
+        "SELECT pins_person, gateway FROM api_tokens WHERE id = $1",
+        token_id
     )
+    .fetch_optional(&state.db)
+    .await?
+    .map_or((false, false), |row| (row.pins_person, row.gateway)))
 }
 
 /// One OTLP export: checks the organization token, hands the batch to the
@@ -491,7 +496,7 @@ async fn receive(
         None => (encoding.content_type(), raw.as_slice()),
     };
     let person = caller.person()?;
-    let pinned = pins_person(state, caller).await?;
+    let (pinned, gateway) = token_trust(state, caller).await?;
     let id = received::store(
         &state.db,
         caller.organization_id,
@@ -507,6 +512,7 @@ async fn receive(
             bytes: raw.len(),
             content_kept: keep,
             person_pinned: pinned,
+            through_gateway: gateway,
         },
     )
     .await?;
@@ -522,6 +528,7 @@ async fn receive(
                 received: Some(id),
                 reread: false,
                 pinned: pinned.then(|| person.to_string()),
+                gateway,
             },
         )
         .await?

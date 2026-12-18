@@ -35,7 +35,8 @@ export function OverviewPage(): ReactNode {
   const deviations = [...(byProject.data?.rows ?? []), ...(byFeature.data?.rows ?? []), ...(mine.data?.rows ?? [])].filter((r) => r.deviation !== null && r.deviation !== undefined && !r.favourable);
   // Deviation reports come in the organization's reporting currency, all three the same.
   const deviationCurrency = (mine.data ?? byProject.data ?? byFeature.data)?.currency;
-  const toCheck = checkRows(open.data?.sessions.filter((s) => s.submitted === "open" || s.submitted === "rejected") ?? []);
+  const shownIn = open.data?.shown_currency ?? "USD";
+  const toCheck = checkRows(open.data?.sessions.filter((s) => s.submitted === "open" || s.submitted === "rejected") ?? [], shownIn);
   const name = me.person.name.split(" ")[0] ?? "";
   const lineOf = (label: string) => cost.data?.rows.find((r) => r.key === label)?.amount ?? "0.00";
   const checks = (reconciliation.data ?? []).filter((r) => r.from >= range.from && r.to <= range.to);
@@ -137,7 +138,7 @@ export function OverviewPage(): ReactNode {
         />
       </Section>
 
-      <Section title="Your sessions to check" hint={me.organization.reporting_currency === "USD" ? undefined : "At the price table's US dollar prices, before any bill; reports show them in your reporting currency."} actions={<Link to="/sessions" className={toCheck.length ? buttonClass("primary", "sm") : linkClass}>Check and submit</Link>}>
+      <Section title="Your sessions to check" hint={me.organization.reporting_currency === "USD" ? undefined : shownIn === me.organization.reporting_currency ? "At the price table's prices, before any bill, at the rate of each month's last day, as reports show them." : "In US dollars, the price table's currency: the exchange rate of one of these months is not known yet."} actions={<Link to="/sessions" className={toCheck.length ? buttonClass("primary", "sm") : linkClass}>Check and submit</Link>}>
         {open.data ? (
           toCheck.length ? (
             <ul className="-mx-5 flex flex-col text-body">
@@ -146,14 +147,14 @@ export function OverviewPage(): ReactNode {
                   <li key={row.session.session_id} className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 first:border-t-0">
                     <span className="min-w-0 flex-1 truncate">{row.session.summary}</span>
                     {row.session.parts.map((p) => <LabelBadge key={p.fraction + p.label} label={p.label} />)}
-                    <span className="w-24 text-right"><Amount value={row.session.cost} /></span>
+                    <span className="w-24 text-right"><Amount value={row.session.shown_cost} currency={shownIn} /></span>
                   </li>
                 ) : (
                   <li key={`agent:${row.agent}`} className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 first:border-t-0">
                     <span className="min-w-0 flex-1 truncate">
                       {row.agent} <span className="text-muted">· {row.sessions} sessions</span>
                     </span>
-                    <span className="w-24 text-right"><Amount value={row.cost} /></span>
+                    <span className="w-24 text-right"><Amount value={row.cost} currency={shownIn} /></span>
                   </li>
                 ),
               )}

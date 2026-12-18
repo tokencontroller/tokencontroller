@@ -1681,7 +1681,7 @@ async fn the_shared_token_cannot_name_a_member_who_has_a_token_of_their_own(pool
             (
                 "s-kira".to_owned(),
                 "no person".to_owned(),
-                None,
+                Some("claim_refused".to_owned()),
                 Some("user.email".to_owned())
             ),
         ]
@@ -1754,6 +1754,298 @@ async fn the_shared_token_cannot_name_a_member_who_has_a_token_of_their_own(pool
     .await
     .unwrap();
     assert_eq!(moved, (Some("user.email".to_owned()), None));
+}
+
+/// A message's session, person, `person_by`, `claim_refused` and
+/// `sent_with`.
+type SignalRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Resource attributes for [`export_with`].
+type Attributes<'a> = [(&'a str, &'a str)];
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_gateway_token_names_a_member_with_a_token_of_their_own_by_the_gateways_ids(
+    pool: PgPool,
+) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "kira@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let kira = invited["member"]["id"].as_str().unwrap().to_owned();
+    let (status, own) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Kira's Codex", "person_id": kira})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{own}");
+    // A gateway token is for everyone, and only an organization token is one.
+    for body in [
+        json!({"kind": "organization", "person_id": kira, "gateway": true}),
+        json!({"kind": "service", "gateway": true}),
+    ] {
+        let (status, _) = call(
+            &kestrel.app,
+            Method::POST,
+            "/api/v1/api-tokens",
+            &kestrel.session,
+            Some(body),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, gateway) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Claude apps gateway", "gateway": true})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{gateway}");
+    assert_eq!(gateway["gateway"], true);
+    assert_eq!(gateway["pins_person"], false);
+    let identity = [
+        ("user.email", "kira@acme.example"),
+        ("identity.source", "gateway-oidc"),
+    ];
+    // The same gateway-signed event for Kira, once relayed with the gateway
+    // token and once with the shared token. The identity.source text is the
+    // same on both: only the token decides. Then an enduser.id through the
+    // gateway token, which no gateway sign-in stamps, and a shared-token
+    // event that says itself it came with a gateway token.
+    let gateway_token = gateway["token"].as_str().unwrap();
+    let shared = kestrel.organization_token.as_str();
+    let sends: [(&str, &str, &Attributes); 4] = [
+        ("s-gw", gateway_token, &identity),
+        ("s-shared", shared, &identity),
+        (
+            "s-gw-enduser",
+            gateway_token,
+            &[("enduser.id", "kira@acme.example")],
+        ),
+        (
+            "s-forged",
+            shared,
+            &[
+                ("user.email", "kira@acme.example"),
+                ("sent_with", "gateway_token"),
+            ],
+        ),
+    ];
+    for (session, token, attributes) in sends {
+        let answer = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            token,
+            "application/json",
+            serde_json::to_vec(&export_with(session, attributes)).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer.status, StatusCode::OK);
+    }
+    let rows: Vec<SignalRow> = sqlx::query_as(
+        "SELECT e.payload->'message'->>'session_id', e.payload->'message'->>'person',
+                    e.payload->'message'->'signals'->'resource'->>'person_by',
+                    e.payload->'message'->'signals'->'resource'->>'claim_refused',
+                    e.payload->'message'->'signals'->'resource'->>'sent_with'
+             FROM events e WHERE e.organization_id = $1 AND e.kind = 'message'
+             ORDER BY 1",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let text = |value: &str| Some(value.to_owned());
+    assert_eq!(
+        rows,
+        [
+            (
+                "s-forged".to_owned(),
+                "no person".to_owned(),
+                text("claim_refused"),
+                text("user.email"),
+                None
+            ),
+            (
+                "s-gw".to_owned(),
+                "kira@acme.example".to_owned(),
+                text("user.email"),
+                None,
+                text("gateway_token")
+            ),
+            (
+                "s-gw-enduser".to_owned(),
+                "no person".to_owned(),
+                text("claim_refused"),
+                text("enduser.id"),
+                text("gateway_token")
+            ),
+            (
+                "s-shared".to_owned(),
+                "no person".to_owned(),
+                text("claim_refused"),
+                text("user.email"),
+                None
+            ),
+        ]
+    );
+    let through_gateway: bool = sqlx::query_scalar(
+        "SELECT through_gateway FROM received_records r JOIN events e
+           ON r.id = e.payload->'message'->>'received'
+         WHERE e.organization_id = $1 AND e.payload->'message'->>'session_id' = 's-gw'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(through_gateway);
+    let (_, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        people["claimed"],
+        json!([{
+            "person": "kira@acme.example",
+            "attribute": "user.email",
+            "id": "kira@acme.example",
+            "through_gateway": true,
+            "messages": 1,
+            "hosts": [],
+        }]),
+        "{people}"
+    );
+    assert_eq!(people["no_person_messages"], 3, "{people}");
+    let (_, tokens) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    let listed = tokens
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|token| token["id"] == gateway["id"])
+        .unwrap();
+    assert_eq!(listed["gateway"], true);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_gateway_message_on_no_person_moves_to_a_member_with_a_token_of_their_own(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "kira@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let kira = invited["member"]["id"].as_str().unwrap().to_owned();
+    for body in [
+        json!({"kind": "organization", "person_id": kira}),
+        json!({"kind": "organization", "gateway": true}),
+    ] {
+        let (status, created) = call(
+            &kestrel.app,
+            Method::POST,
+            "/api/v1/api-tokens",
+            &kestrel.session,
+            Some(body),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        if created["gateway"] == true {
+            // Her identity provider's address is not her member email yet,
+            // so both land on no person: through the gateway token and
+            // through the shared token.
+            for (session, token) in [
+                ("s-gw", created["token"].as_str().unwrap()),
+                ("s-shared", kestrel.organization_token.as_str()),
+            ] {
+                let answer = send(
+                    &kestrel.app,
+                    "/api/v1/ingest/otlp/v1/logs",
+                    token,
+                    "application/json",
+                    serde_json::to_vec(&export_with(
+                        session,
+                        &[("user.email", "kira@idp.example")],
+                    ))
+                    .unwrap(),
+                    false,
+                )
+                .await
+                .unwrap();
+                assert_eq!(answer.status, StatusCode::OK);
+            }
+        }
+    }
+    // A message stored before senders' own sent_with was dropped may carry
+    // one: the received record, not the signal, says it came through a
+    // gateway.
+    sqlx::query(
+        "UPDATE events SET payload = jsonb_set(payload, '{message,signals,resource,sent_with}', '\"gateway_token\"')
+         WHERE organization_id = $1 AND kind = 'message' AND payload->'message'->>'session_id' = 's-shared'",
+    )
+    .bind(kestrel.organization_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Giving her the address moves the gateway's message to her; the shared
+    // token's stays, as it cannot name someone with a token of their own.
+    let (status, _) = call(
+        &kestrel.app,
+        Method::PATCH,
+        &format!("/api/v1/members/{kira}"),
+        &kestrel.session,
+        Some(json!({"other_ids": ["kira@idp.example"]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        people_by_session(&pool, kestrel.organization_id)
+            .await
+            .unwrap(),
+        [
+            ("s-gw".to_owned(), "kira@acme.example".to_owned()),
+            ("s-shared".to_owned(), "no person".to_owned()),
+        ]
+    );
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
@@ -2091,6 +2383,97 @@ async fn anthropic_batch_and_us_only_calls_are_priced_at_their_own_rates(pool: P
     priority["usage"]["service_tier"] = json!("priority");
     let answer = post_json(&kestrel, &priority).await.unwrap();
     assert_eq!(answer.json["cost"], "4.13", "{}", answer.json);
+
+    // The messages list gives the same exact cost as the answer did, not
+    // one rounded to the cent.
+    let (status, messages) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/messages",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{messages}");
+    let mut costs: Vec<&str> = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["cost"].as_str().unwrap())
+        .collect();
+    costs.sort_unstable();
+    assert_eq!(costs, ["2.08", "2.285", "4.13", "4.54"], "{messages}");
+
+    // In a euro organization, sessions also show their cost in euros at
+    // the rate of their month's last day, as Reports show that month.
+    let (_, sessions) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/sessions",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sessions["shown_currency"], "USD", "{sessions}");
+    assert_eq!(
+        sessions["sessions"][0]["shown_cost"],
+        sessions["sessions"][0]["cost"]
+    );
+    sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
+        .bind(kestrel.organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, sessions) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/sessions",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    // No rate yet: dollars, and the list says so.
+    assert_eq!(sessions["shown_currency"], "USD", "{sessions}");
+    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES ('2026-03-31', 'USD', 1250000000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, sessions) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/sessions",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sessions["shown_currency"], "EUR", "{sessions}");
+    let mut shown: Vec<(&str, &str)> = sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| {
+            (
+                session["cost"].as_str().unwrap(),
+                session["shown_cost"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    shown.sort_unstable();
+    // 2.285 / 1.25 = 1.828: the session's own cost converts, unrounded.
+    assert_eq!(
+        shown,
+        [
+            ("2.08", "1.66"),
+            ("2.29", "1.83"),
+            ("4.13", "3.30"),
+            ("4.54", "3.63")
+        ],
+        "{sessions}"
+    );
 }
 
 /// A gpt-6.2-sol call with 40,000 tokens written to the cache for 12 hours.

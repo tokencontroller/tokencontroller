@@ -198,7 +198,7 @@ GET /api/v1/messages?from=2026-03-01&to=2026-03-31&session_id=S2&as_of=2026-04-0
 
 `provider` is the provider of the message's contract, else the one the sender reported, else `null`. `contract` is the message's contract, if it has one, and `contract_by` how it got it: `hand`, `sender`, `rule`, `project_default` or `fallback` (the provider has only one contract). Here OpenAI has one contract, so S2 got `openai-api` from the fallback. `on_a_plan` is `true` when the contract is flat, so a fee pays the message's cost. `tokens` holds every kind the message has, such as `cache_write_1h`; `input`, `output`, `cache_read` and `cache_write` are always written, zero or not.
 
-`currency` is the currency of every `cost`: the price table's, US dollars, whatever the organization's reporting currency; [reports](/reference/api/reports) give the same figures in the reporting currency. `cost_label` is `priced`, `count_error` or `not_priced_yet`; with the last two, `cost` is `null`, never zero. A message is not priced yet when no price row fits for certain, such as a model with no provider that providers price differently; see [Not priced yet](/reference/pricing-tables#unknown). Each part of `parts` is one piece of the message's split: `assigned` is what the split said, `tags` the tag set with its [defaults](/account/tags#defaults) added, with the contract, the person and their attributes, which is what filters and reports see. `assigned_by` is `hand`, `rule` or `default`. `signals` holds the named signals, written even when empty, and any other signal by its name. `submitted` is `open`, `submitted`, `approved` or `rejected`.
+`currency` is the currency of every `cost`: the price table's, US dollars, whatever the organization's reporting currency; [reports](/reference/api/reports) give the same figures in the reporting currency. A message's `cost` and its parts' `amount` have every digit they have, at least to the cent (`"1.375"`, `"300.00"`), as the [token entries answer](/reference/api/messages#token-entries) gives them, so parts and messages add up without rounding; round them only for display. `cost_label` is `priced`, `count_error` or `not_priced_yet`; with the last two, `cost` is `null`, never zero. A message is not priced yet when no price row fits for certain, such as a model with no provider that providers price differently; see [Not priced yet](/reference/pricing-tables#unknown). Each part of `parts` is one piece of the message's split: `assigned` is what the split said, `tags` the tag set with its [defaults](/account/tags#defaults) added, with the contract, the person and their attributes, which is what filters and reports see. `assigned_by` is `hand`, `rule` or `default`. `signals` holds the named signals, written even when empty, and any other signal by its name. `submitted` is `open`, `submitted`, `approved` or `rejected`.
 
 ### How a message found its person {#person-by}
 
@@ -208,7 +208,10 @@ A message that came by [telemetry](/collect/telemetry#person) carries `signals.r
 | --- | --- |
 | `token` | It was sent with an [organization token for one person](/collect/telemetry#claims): the token named the person, whatever ids the agent sent. This is proof. |
 | An attribute name, such as `user.email` or `enduser.id` | No token for one person; that attribute's value, as the agent sent it and beside it in `resource`, is the member's email or one of their other ids. This is a claim nobody checked. |
-| missing | The message names no member and is on _no person_. With `claim_refused` beside it, such as `"claim_refused": "user.email"`, that attribute's id names a member who holds an organization token of their own, and the message came with the shared token, which cannot name them ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)). |
+| `claim_refused` | The message is on _no person_ although an id names a member: the attribute in `claim_refused` beside it, such as `"claim_refused": "user.email"`, names a member who holds an organization token of their own, and the message came with the shared token, which cannot name them ([why](/collect/telemetry#token-helper)). When that token is revoked, the next change to members moves the message and sets `person_by` to the attribute. |
+| no `person_by` key | The message names no member and is on _no person_. Giving a member one of its ids moves it. |
+
+A message relayed by a Claude apps gateway with a [gateway token](/collect/telemetry#gateway-token) also carries `"sent_with": "gateway_token"`. Its `user.email` or `user.id` then names the member even when they have a token of their own; `person_by` is that attribute. `person_by`, `claim_refused` and `sent_with` are written only by Token Controller: a sender's own values for them are dropped.
 
 The ids the agent sent stay in `resource` either way, so a message with `"person_by": "token"` and another member's `user.email` shows both; _People_ lists such messages under [Tokens for one person that named someone else](/account/people#claims). Messages from token entries and the CSV import have no `person_by`: their person is the sender's, or the one the entry names.
 
@@ -220,6 +223,7 @@ The ids the agent sent stay in `resource` either way, so a message with `"person
 {
   "as_of": "2026-04-05T23:59:59.999999999Z",
   "currency": "USD",
+  "shown_currency": "USD",
   "sessions": [
     {
       "session_id": "S4",
@@ -230,6 +234,7 @@ The ids the agent sent stay in `resource` either way, so a message with `"person
       "ended_at": "2026-03-25T11:00:00Z",
       "messages": 1,
       "cost": "150.00",
+      "shown_cost": "150.00",
       "count_errors": 0,
       "not_priced_models": [],
       "contracts": ["anthropic-api"],
@@ -249,7 +254,7 @@ The ids the agent sent stay in `resource` either way, so a message with `"person
 }
 ```
 
-`started_at` and `ended_at` are the times of the session's first and last message. `cost` adds up its priced messages; `count_errors` and `not_priced_models` name what is left out. `contracts` are the contracts of its messages, and `contract_by` how they were found, each way once: `hand`, `sender`, `rule`, `project_default` or `fallback`. `no_contract` counts the messages with no contract, which the [review list](/attribute/review) asks about, and `provider_unknown` those of them whose provider is not known either. S4 ran on an API key and Anthropic has two contracts, so Tom answered the review list by hand: `no_contract` was 1 before, and 0 after the [contract assignment](#contract-assignments).
+`started_at` and `ended_at` are the times of the session's first and last message. `cost` adds up its priced messages, in `currency`, rounded to the cent. `shown_cost` is the same cost in `shown_currency`: the organization's reporting currency, each message at the rate of its month's last day, as that month's report shows it, or `currency` while one of those rates is not known yet. Kestrel reports in US dollars, so both are the same; `count_errors` and `not_priced_models` name what is left out. `contracts` are the contracts of its messages, and `contract_by` how they were found, each way once: `hand`, `sender`, `rule`, `project_default` or `fallback`. `no_contract` counts the messages with no contract, which the [review list](/attribute/review) asks about, and `provider_unknown` those of them whose provider is not known either. S4 ran on an API key and Anthropic has two contracts, so Tom answered the review list by hand: `no_contract` was 1 before, and 0 after the [contract assignment](#contract-assignments).
 
 ## Splits {#splits}
 

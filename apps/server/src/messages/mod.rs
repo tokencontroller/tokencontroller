@@ -107,8 +107,10 @@ pub struct MessageView {
     pub agent_name: Option<String>,
     #[schema(value_type = Option<Object>)]
     pub tokens: Option<tokencontroller_core::TokenCounts>,
-    /// `C(e)` in US dollars, or `null` with a cost label other than
-    /// `priced`.
+    /// `C(e)` in US dollars with every digit it has, at least to the cent
+    /// (`1.375`, `3.00`), as the token entries answer gives it, or `null`
+    /// with a cost label other than `priced`. Parts' amounts are exact too,
+    /// so they add up to it.
     pub cost: Option<String>,
     /// `priced`, `count_error` or `not_priced_yet`.
     pub cost_label: &'static str,
@@ -139,6 +141,13 @@ pub struct SessionView {
     pub messages: usize,
     /// The cost of every priced message, in US dollars.
     pub cost: String,
+    /// The same cost in the list's `shown_currency`: each message at the
+    /// rate of its month's last day, as that month's report shows it.
+    pub shown_cost: String,
+    /// The cost by the last day of each message's month, for
+    /// `shown_cost`.
+    #[serde(skip)]
+    by_month: BTreeMap<time::Date, tokencontroller_core::Money>,
     pub count_errors: usize,
     pub not_priced_models: Vec<String>,
     /// The contracts of the session's messages.
@@ -185,6 +194,11 @@ pub struct SessionList {
     /// show the same figures in the reporting currency.
     #[schema(example = "USD")]
     pub currency: String,
+    /// The currency of every `shown_cost`: the organization's reporting
+    /// currency, or `currency` while the rate of one of the sessions'
+    /// months is not known.
+    #[schema(example = "EUR")]
+    pub shown_currency: String,
     pub sessions: Vec<SessionView>,
 }
 
@@ -284,7 +298,7 @@ fn part_views(lines: &[&Line]) -> Vec<PartView> {
             },
             assigned: json::tags_map(&line.assigned),
             tags: json::tags_map(&line.tags),
-            amount: json::money(line.amount),
+            amount: json::money_full(line.amount),
             label: line.label.as_str(),
         })
         .collect()
@@ -344,7 +358,7 @@ pub fn message_views(
                 agent_harness: message.agent_harness.clone(),
                 agent_name: message.agent_name.clone(),
                 tokens: message.tokens.clone(),
-                cost: cost.cost.amount.map(json::money),
+                cost: cost.cost.amount.map(json::money_full),
                 cost_label: cost_label(cost.cost.label),
                 reported_cost: message.reported_cost.map(json::money_exact),
                 assigned_by: assigned_by(first.assigned_by),
@@ -440,6 +454,22 @@ fn count_message(
     }
 }
 
+/// Adds a message's lines to its session's cost by month.
+fn add_by_month(
+    session: &mut SessionView,
+    at: OffsetDateTime,
+    lines: &[&Line],
+    currency: tokencontroller_core::Currency,
+) {
+    let month = session
+        .by_month
+        .entry(crate::bills::rates::month_end(at))
+        .or_insert_with(|| tokencontroller_core::Money::zero(currency));
+    for line in lines {
+        *month = month.checked_add(line.amount).unwrap_or(*month);
+    }
+}
+
 /// The sessions of the fold as views, newest first.
 #[must_use]
 pub fn session_views(
@@ -485,6 +515,8 @@ pub fn session_views(
                 ended_at: message.at,
                 messages: 0,
                 cost: String::new(),
+                shown_cost: String::new(),
+                by_month: BTreeMap::new(),
                 count_errors: 0,
                 not_priced_models: Vec::new(),
                 contracts: Vec::new(),
@@ -509,6 +541,7 @@ pub fn session_views(
             }
         }
         count_message(session, first, message);
+        add_by_month(session, message.at, &lines, fold.currency());
         let session_parts = parts.entry(key.0.clone()).or_default();
         for line in lines {
             let tags = json::tags_map(&line.tags);
@@ -529,6 +562,7 @@ pub fn session_views(
         .map(|(id, mut session)| {
             let session_parts = parts.remove(&id).unwrap_or_default();
             let (cost, parts) = session_part_views(fold.currency(), session_parts);
+            session.shown_cost.clone_from(&cost);
             session.cost = cost;
             session.parts = parts;
             session
@@ -588,10 +622,36 @@ async fn list_sessions(
     let log = Log::load(&state, member.organization_id).await?;
     let fold = log.fold(crate::dates::as_of(query.as_of.as_deref())?)?;
     let person = member.person()?;
+    let mut sessions = session_views(&fold, &person, &filter, window, &query);
+    let reporting =
+        crate::organizations::reporting_currency(&state.db, member.organization_id).await?;
+    let rates = crate::bills::rates::MonthEndRates::of(
+        &state.db,
+        fold.currency(),
+        reporting,
+        sessions
+            .iter()
+            .flat_map(|session| session.by_month.keys().copied())
+            .collect::<Vec<_>>(),
+    )
+    .await?;
+    for session in &mut sessions {
+        let mut shown = tokencontroller_core::Money::zero(rates.to);
+        for (month, amount) in &session.by_month {
+            let amount = rates
+                .convert(*month, *amount)
+                .map_err(|error| ApiError::Internal(error.into()))?;
+            shown = shown
+                .checked_add(amount)
+                .map_err(|error| ApiError::Internal(error.into()))?;
+        }
+        session.shown_cost = json::money(shown);
+    }
     Ok(Json(SessionList {
         as_of: fold.as_of(),
         currency: fold.currency().code(),
-        sessions: session_views(&fold, &person, &filter, window, &query),
+        shown_currency: rates.to.code(),
+        sessions,
     }))
 }
 

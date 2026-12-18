@@ -813,7 +813,7 @@ export const handlers = [
         for (const moved of t.no_person.filter((u) => carries(u, others))) {
           t.no_person_messages -= moved.messages;
           t.no_person_cost = (Number(t.no_person_cost) - Number(moved.cost)).toFixed(2);
-          t.claimed.push({ person: person.email, attribute: moved.attribute, id: moved.id, messages: moved.messages, hosts: moved.hosts });
+          t.claimed.push({ person: person.email, attribute: moved.attribute, id: moved.id, through_gateway: false, messages: moved.messages, hosts: moved.hosts });
         }
         t.no_person = t.no_person.filter((u) => !carries(u, others));
       }
@@ -939,7 +939,7 @@ export const handlers = [
       .filter(({ view }) => !unassigned || view.assigned_by === "default")
       .sort((a, b) => b.s.started_at.localeCompare(a.s.started_at))
       .map(({ view }) => view);
-    return HttpResponse.json({ as_of: now(), currency: "USD", sessions });
+    return HttpResponse.json({ as_of: now(), currency: "USD", shown_currency: "USD", sessions });
   })),
   http.get(`${API}/messages`, member(({ db, me, url }) => {
     const one = url.searchParams.get("session_id");
@@ -1508,12 +1508,13 @@ export const handlers = [
   http.get(`${API}/api-tokens/refused`, member(({ db, me }) => HttpResponse.json((db.refusedTokens ?? []).filter((t) => me.role === "org_manager" || t.person_id === me.id)))),
   http.get(`${API}/api-tokens`, member(({ db, me }) => HttpResponse.json(db.tokens.filter((t) => me.role === "org_manager" || t.person_id === me.id)))),
   http.post(`${API}/api-tokens`, member(async ({ db, me, request }) => {
-    const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string; person_id?: string | null };
+    const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string; person_id?: string | null; gateway?: boolean };
     if (body.kind === "organization" && me.role !== "org_manager") return error(403, "forbidden", "Only an org manager creates an organization token.");
     if (body.person_id && body.kind !== "organization") return error(400, "bad_request", "Only an organization token is made for one person.");
     if (body.person_id && !db.people.some((p) => p.id === body.person_id && p.status !== "removed")) return error(400, "bad_request", "The token's person must be a member of the organization.");
+    if (body.gateway && (body.kind !== "organization" || body.person_id)) return error(400, "bad_request", "Only an organization token for everyone is a gateway token.");
     const secret = `tc_${body.kind.slice(0, 3)}_${crypto.randomUUID().replace(/-/g, "")}`;
-    const token = { id: nextId(db, "tok"), name: body.name?.trim() || body.kind, kind: body.kind, person_id: body.person_id ?? me.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: Boolean(body.person_id) };
+    const token = { id: nextId(db, "tok"), name: body.name?.trim() || body.kind, kind: body.kind, person_id: body.person_id ?? me.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: Boolean(body.person_id), gateway: Boolean(body.gateway) };
     db.tokens.push(token);
     return HttpResponse.json({ ...token, token: secret }, { status: 201 });
   })),
@@ -1534,7 +1535,7 @@ export const handlers = [
     const name = body.name?.trim() || "telemetry";
     const created = chosen.map((p) => {
       const secret = `tc_org_${crypto.randomUUID().replace(/-/g, "")}`;
-      const token = { id: nextId(db, "tok"), name, kind: "organization" as const, person_id: p.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: true };
+      const token = { id: nextId(db, "tok"), name, kind: "organization" as const, person_id: p.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: true, gateway: false };
       db.tokens.push(token);
       return { ...token, email: p.email, token: secret };
     });

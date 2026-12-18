@@ -50,21 +50,27 @@ pub struct UnmatchedId {
     #[schema(value_type = String, format = DateTime)]
     pub last_at: OffsetDateTime,
     /// The member these messages named who holds an organization token of
-    /// their own, so the shared token could not name them (ADR 0046): sent
-    /// by someone without their token file, maybe not them. Empty when the
-    /// ids name no such member.
+    /// their own, so the shared token could not name them: sent by someone
+    /// without their token file, maybe not them. Empty when the ids name no
+    /// such member.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claims_token_holder: Option<String>,
 }
 
 /// One id by which telemetry named a member. The agent sent it, nobody
-/// checked it: anyone with the organization token can send any id.
+/// checked it: anyone with the organization token can send any id. Unless
+/// it came with a gateway token, whose gateway signed the person in.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ClaimedId {
     /// The member's email.
     pub person: String,
     pub attribute: String,
     pub id: String,
+    /// Sent with a gateway token as an id the gateway's sign-in stamps
+    /// (`user.email`, `user.id`): the gateway checked it, so it is not a
+    /// bare claim. Such ids are listed apart from the same id sent with the
+    /// shared token.
+    pub through_gateway: bool,
     pub messages: u64,
     /// The machines they came from, where the agent named one. More than
     /// one may be fine (a laptop and a desktop), or someone else's machine
@@ -195,14 +201,16 @@ pub(super) async fn telemetry_people(
 
     let mut total_messages: u64 = 0;
     let mut total_not_priced: u64 = 0;
-    let mut total_cost = Money::zero(shown.to);
+    let mut total_cost = Money::zero(shown.0.to);
     let mut unmatched = Unmatched::new();
-    let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
+    let mut claimed = Claims::new();
     let mut no_id = NoIdGroups::default();
     let matched = fold.matched();
     let people =
         crate::organizations::other_ids::people_by_id(&state.db, member.organization_id).await?;
     let mut mismatches = Mismatches::new();
+    let gateway_records =
+        super::received::through_gateway(&state.db, member.organization_id).await?;
     for recorded in fold.messages() {
         let message = &recorded.value;
         // A message matched to another source's counts there, as in reports.
@@ -231,21 +239,11 @@ pub(super) async fn telemetry_people(
             && attribute != BY_TOKEN
             && let Some(id) = resource.get(attribute)
         {
-            let entry = claimed
-                .entry((
-                    message.person.to_string(),
-                    attribute.clone(),
-                    id.to_lowercase(),
-                ))
-                .or_insert_with(|| ClaimedId {
-                    person: message.person.to_string(),
-                    attribute: attribute.clone(),
-                    id: id.clone(),
-                    messages: 0,
-                    hosts: Vec::new(),
-                });
-            entry.messages = entry.messages.saturating_add(1);
-            add_host(&mut entry.hosts, host);
+            let gateway = message
+                .received
+                .as_ref()
+                .is_some_and(|id| gateway_records.contains(id));
+            add_claim(&mut claimed, message, (attribute, id), gateway, host);
         } else if resource.get(PERSON_BY).is_some_and(|by| by == BY_TOKEN)
             && let Some(other) = other_member(&people, message, resource)
         {
@@ -263,7 +261,7 @@ pub(super) async fn telemetry_people(
         mismatch.hosts.sort();
     }
     Ok(Json(TelemetryPeople {
-        currency: shown.to.code(),
+        currency: shown.0.to.code(),
         no_person_messages: total_messages,
         no_person_cost: out(total_cost)?,
         no_person_not_priced: total_not_priced,
@@ -272,6 +270,39 @@ pub(super) async fn telemetry_people(
         claimed,
         token_mismatches,
     }))
+}
+
+/// Ids that named members by person, attribute, lowercased id and whether a
+/// gateway token's gateway id named them.
+type Claims = BTreeMap<(String, String, String, bool), ClaimedId>;
+
+/// Counts a message under the id that named its member. `gateway`: it came
+/// with a gateway token, by its received record.
+fn add_claim(
+    claimed: &mut Claims,
+    message: &tokencontroller_core::Message,
+    (attribute, id): (&str, &str),
+    gateway: bool,
+    host: Option<&String>,
+) {
+    let through_gateway = store::may_name_token_holder(gateway, attribute);
+    let entry = claimed
+        .entry((
+            message.person.to_string(),
+            attribute.to_owned(),
+            id.to_lowercase(),
+            through_gateway,
+        ))
+        .or_insert_with(|| ClaimedId {
+            person: message.person.to_string(),
+            attribute: attribute.to_owned(),
+            id: id.to_owned(),
+            through_gateway,
+            messages: 0,
+            hosts: Vec::new(),
+        });
+    entry.messages = entry.messages.saturating_add(1);
+    add_host(&mut entry.hosts, host);
 }
 
 /// Mismatches by the token's person, attribute and lowercased id.
@@ -401,11 +432,7 @@ fn ids_on_no_person(
 /// the rate of the last day of its month, as a report of that month shows
 /// it, or all in the fold's own currency while one of those rates is
 /// missing, which the answer's `currency` then says.
-struct Shown {
-    to: tokencontroller_core::Currency,
-    /// The rate of each month's last day.
-    rates: BTreeMap<time::Date, tokencontroller_core::ExchangeRate>,
-}
+struct Shown(crate::bills::rates::MonthEndRates);
 
 impl Shown {
     async fn of(
@@ -413,36 +440,16 @@ impl Shown {
         organization_id: uuid::Uuid,
         fold: &tokencontroller_core::state::State,
     ) -> Result<Self, ApiError> {
-        let currency = fold.currency();
         let reporting =
             crate::organizations::reporting_currency(&state.db, organization_id).await?;
-        let months: BTreeSet<time::Date> = fold
+        let months = fold
             .messages()
             .filter(|recorded| recorded.value.person.as_str() == NO_PERSON)
-            .map(|recorded| month_end(recorded.value.at))
-            .collect();
-        let mut rates = BTreeMap::new();
-        for day in months {
-            match crate::bills::rates::between(&state.db, currency, reporting, day).await? {
-                Ok(rate) => {
-                    rates.insert(day, rate);
-                }
-                Err(_) => {
-                    return Ok(Self {
-                        to: currency,
-                        rates: BTreeMap::new(),
-                    });
-                }
-            }
-        }
-        Ok(Self {
-            to: if rates.is_empty() {
-                currency
-            } else {
-                reporting
-            },
-            rates,
-        })
+            .map(|recorded| crate::bills::rates::month_end(recorded.value.at));
+        Ok(Self(
+            crate::bills::rates::MonthEndRates::of(&state.db, fold.currency(), reporting, months)
+                .await?,
+        ))
     }
 
     /// A message's cost at the rate of its month's last day.
@@ -451,18 +458,8 @@ impl Shown {
         at: OffsetDateTime,
         money: Money,
     ) -> Result<Money, tokencontroller_core::MoneyError> {
-        match self.rates.get(&month_end(at)) {
-            Some(rate) => rate.convert(money),
-            None => Ok(money),
-        }
+        self.0.convert(crate::bills::rates::month_end(at), money)
     }
-}
-
-/// The last day of a moment's month, in UTC.
-fn month_end(at: OffsetDateTime) -> time::Date {
-    let day = tokencontroller_core::price::date_of(at);
-    let last = day.month().length(day.year());
-    day.replace_day(last).unwrap_or(day)
 }
 
 /// Spend with no id, grouped by agent and machine, with its cost and the
@@ -591,9 +588,11 @@ pub async fn claim(
     let log = Log::load(state, organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
-    // A member with a token of their own is named by it alone (ADR 0046).
+    // A member with a token of their own is named by it alone (ADR 0046),
+    // or by the gateway ids sent with a gateway token (ADR 0048).
     let owners =
         crate::organizations::other_ids::with_own_token(&state.db, organization_id).await?;
+    let gateway_records = super::received::through_gateway(&state.db, organization_id).await?;
     let may_adjust = access::require(&fold, by, Capability::Adjust, &Filter::default()).is_ok();
     let cutoff = fold.cutoff();
     let mut done = Claimed::default();
@@ -609,7 +608,15 @@ pub async fn claim(
         let Some((email, attribute)) = store::person_and_attribute(&people, &ids) else {
             continue;
         };
-        if owners.contains(&email.to_lowercase()) {
+        if owners.contains(&email.to_lowercase())
+            && !store::may_name_token_holder(
+                message
+                    .received
+                    .as_ref()
+                    .is_some_and(|id| gateway_records.contains(id)),
+                attribute,
+            )
+        {
             continue;
         }
         if !may_adjust
