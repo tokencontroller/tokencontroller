@@ -36,6 +36,9 @@ test("the org manager's overview is the worked month", async ({ page }) => {
   const invoice = page.getByRole("table", { name: "To invoice" });
   const acme = invoice.locator("tr").filter({ hasText: /Acme/ });
   await expect(acme.getByText("$650.00").filter({ visible: true })).toBeVisible();
+  // The 20 no message explains: no card offers Put these on, so the hint says it stays internal (onboarding round 8).
+  await expect(page.getByText(/No agent reported the usage behind it, so it stays internal/)).toBeVisible();
+  await expect(page.getByText(/Put these on/)).toHaveCount(0);
   // All the lines add up to the three bills: 270 + 300 + 250.
   await expect(page.getByText("All, as billed plus usage no bill covers yet").locator("..").getByText("$820.00")).toBeVisible();
 });
@@ -146,4 +149,42 @@ test("first steps say they are done until hidden", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("heading", { name: "Your sessions to check" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
+});
+
+// Docs: Bills, a Claude sign-in's contract. Usage on a sign-in's own contract
+// that nobody named counts on top of the bills: the Overview asks about it,
+// above the figures and under Checks, until it is named or sent (onboarding round 8).
+test("the overview asks to name a Claude sign-in's contract with usage", async ({ page }) => {
+  await signIn(page, "nadia");
+  await expect(page.getByText("Claude Code usage with no bill yet:")).toHaveCount(0);
+  // An April session lands on the sign-in's contract.
+  await page.evaluate(async () => {
+    await fetch("/api/v1/contract-assignments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contract: "anthropic-6f1e2a3b", sessions: ["apr-s6"] }) });
+  });
+  await page.reload();
+  const note = page.getByText("Claude Code usage with no bill yet:").locator("..");
+  await expect(note).toBeVisible();
+  await expect(note.getByText("anthropic-6f1e2a3b")).toBeVisible();
+  const row = page.getByRole("list", { name: "Checks" }).locator("li").filter({ hasText: "anthropic-6f1e2a3b" });
+  await expect(row.getByText("no bill")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Name or send it" })).toBeVisible();
+  await note.getByRole("button", { name: "Name or send it" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: /^Its messages belong to/ }).selectOption("claude-team");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Claude Code usage with no bill yet:")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Checks" }).getByText("anthropic-6f1e2a3b")).toHaveCount(0);
+});
+
+// Docs: Reports, what to invoice. Where a bill's card offers Put these on,
+// the hint under No client names that card (onboarding round 8).
+test("the to-invoice hint names the card that offers Put these on", async ({ page }) => {
+  await signIn(page, "nadia");
+  // Without Tom's hand assignment, S4 has no contract beside the API bill.
+  await page.evaluate(async () => {
+    await fetch("/api/v1/reversals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event_id: "con_seed_s4" }) });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Last month" }).click();
+  await expect(page.getByText(/The Anthropic API card under Bills shows messages with no contract/)).toBeVisible();
 });

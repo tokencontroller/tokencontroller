@@ -207,7 +207,12 @@ export const api = {
 
   // Bills and reconciliation (org managers)
   bills: () => json(typed.GET("/api/v1/bills")),
-  addBill: (body: BillInput) => ok(typed.POST("/api/v1/bills", { body })),
+  /** A bill, and whether it was stored: the service answers 200, not 201, when the same figures were already there. */
+  addBill: async (body: BillInput) => {
+    const request = typed.POST("/api/v1/bills", { body });
+    const bill = await ok(request);
+    return { bill, stored: (await request).response.status === 201 };
+  },
   billConnections: () => ok(typed.GET("/api/v1/bill-connections")),
   connectBill: (body: NewBillConnection) => ok(typed.POST("/api/v1/bill-connections", { body })),
   disconnectBill: (id: string) => ok(typed.DELETE("/api/v1/bill-connections/{id}", path(id))),

@@ -722,7 +722,7 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
   const newTitle = (newName.trim() || suggested).trim();
   const add = useMutation({
     mutationFn: async () => {
-      const bill = await api.addBill({
+      const added = await api.addBill({
         provider,
         from,
         to,
@@ -734,12 +734,13 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
         ...(kind === "flat" && extra.trim() ? { extra_usage: extra.trim() } : {}),
       });
       // The bill made the contract with its terms; the title keeps them.
-      if (!chosen && newTitle && newTitle !== newKey) await api.addTagValue("contract", { key: newKey, title: newTitle });
-      return bill;
+      if (added.stored && !chosen && newTitle && newTitle !== newKey) await api.addTagValue("contract", { key: newKey, title: newTitle });
+      return added;
     },
-    onSuccess: async () => {
+    onSuccess: async ({ stored }) => {
       await refreshAll();
-      notify("Bill added", `${chosen?.title ?? chosen?.key ?? newTitle}, ${formatRange(from, to)}`);
+      // The same bill a second time changes nothing; say so rather than "added" (onboarding round 8).
+      notify(stored ? "Bill added" : "This bill was already there", `${chosen?.title ?? chosen?.key ?? newTitle}, ${formatRange(from, to)}${stored ? "" : ": same figures, nothing changed"}`);
       setAmount("");
       setFee("");
       setExtra("");

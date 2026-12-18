@@ -952,7 +952,11 @@ export const handlers = [
       .filter(({ view }) => !unassigned || view.assigned_by === "default")
       .sort((a, b) => b.s.started_at.localeCompare(a.s.started_at))
       .map(({ view }) => view);
-    return HttpResponse.json({ as_of: now(), currency: "USD", shown_currency: "USD", sessions });
+    // shown_cost in the reporting currency at the bills' rates (sessions.rs, ADR 0048).
+    const reporting = db.organization.reporting_currency;
+    const rate = usdPer[reporting];
+    const shown = rate === undefined ? sessions : sessions.map((v) => ({ ...v, shown_cost: dec(Math.round((Number(v.cost) * 1e9) / rate)) }));
+    return HttpResponse.json({ as_of: now(), currency: "USD", shown_currency: rate === undefined ? "USD" : reporting, sessions: shown });
   })),
   http.get(`${API}/messages`, member(({ db, me, url }) => {
     const one = url.searchParams.get("session_id");
@@ -1268,6 +1272,9 @@ export const handlers = [
     // A restated bill keeps the provisioned models of the bill in force unless it names its own.
     const models = body.fee_models ?? db.bills.find((b) => b.contract === bill.contract && b.from === bill.from && b.to === bill.to)?.fee_models;
     if (models) bill.fee_models = models;
+    // The same figures as the bill in force change nothing: 200 with that bill (bills/mod.rs `post_bill`).
+    const inForce = db.bills.find((b) => b.contract === bill.contract && b.from === bill.from && b.to === bill.to);
+    if (inForce && inForce.amount === bill.amount && inForce.currency === bill.currency && inForce.fee === bill.fee && inForce.extra_usage === bill.extra_usage) return HttpResponse.json(billView(db, inForce), { status: 200 });
     db.bills = db.bills.filter((b) => !(b.contract === bill.contract && b.from === bill.from && b.to === bill.to));
     db.bills.push(bill);
     return HttpResponse.json(billView(db, bill), { status: 201 });

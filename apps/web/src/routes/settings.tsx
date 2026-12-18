@@ -235,7 +235,7 @@ function ApiTokens() {
             </Select>
           </Field>
           {kind === "organization" ? (
-            <Field label="For" hint={forPerson === "gateway" ? "Only your Claude apps gateway holds it, in gateway.yaml, and relays its signed-in sessions with it. The email its sign-in stamps names the person, also someone with a token of their own. Never put it on a machine." : "A token for one person puts everything sent with it on them, whatever the agent claims. Put it on their machine instead of the shared one."}>
+            <Field label="For" hint={forPerson === "gateway" ? "A Claude apps gateway is a server your IT may run so people sign in to Claude Code with your company's single sign-on. Only the gateway holds this token, in gateway.yaml, and relays its signed-in sessions with it. The email its sign-in stamps names the person, also someone with a token of their own. Never put it on a machine." : "A token for one person puts everything sent with it on them, whatever the agent claims. Put it on their machine instead of the shared one. A Claude apps gateway is a server your IT may run for signing in to Claude Code with single sign-on: choose it only if you have one, else Everyone."}>
               <Select value={forPerson} onChange={(e) => setForPerson(e.target.value)}>
                 <option value="">Everyone: each message is the member the agent names</option>
                 <option value="gateway">A Claude apps gateway: its sign-in names the person</option>
@@ -292,7 +292,8 @@ function agentSettings(agent: Agent, token: string): { text: string; where: stri
           null,
           2,
         ),
-        where: "Paste this under claude.ai Organization settings, Claude Code, Managed settings. To try it first, put it in one person's ~/.claude/settings.json.",
+        // Anthropic's Monitoring page: an Enterprise Admin Console OTLP endpoint wins over this, even in managed settings.
+        where: "Paste this under claude.ai Organization settings, Claude Code, Managed settings. To try it first, put it in one person's ~/.claude/settings.json. On Claude Enterprise, an OTLP endpoint set in the Admin Console under Telemetry & updates wins over this one: change that field there.",
         anchor: "claude-code",
       };
     case "codex":

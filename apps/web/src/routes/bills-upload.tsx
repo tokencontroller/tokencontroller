@@ -160,10 +160,11 @@ export function UploadCsvDialog({ open, onOpenChange }: { open: boolean; onOpenC
       await refreshAll();
       const count = stored.bills.length;
       const same = count - stored.changed;
-      notify(
-        `${String(count)} bill${count === 1 ? "" : "s"} uploaded`,
-        `${String(stored.changed)} new bill event${stored.changed === 1 ? "" : "s"}${same ? `, ${String(same)} already stored with the same figures` : ""}.`,
-      );
+      // In plain words, not events (onboarding round 8): added, corrected, already there.
+      const added = Math.min(bills.filter((b) => standingOf(b).kind === "new").length, stored.changed);
+      const corrected = stored.changed - added;
+      const parts = [added ? `${String(added)} added` : "", corrected ? `${String(corrected)} corrected with new figures` : "", same ? `${String(same)} already there with the same figures, nothing changed` : ""].filter(Boolean);
+      notify(`${String(count)} bill${count === 1 ? "" : "s"} uploaded`, `${parts.join(", ")}.`);
       close();
     },
   });
