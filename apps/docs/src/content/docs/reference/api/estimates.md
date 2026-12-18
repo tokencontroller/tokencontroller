@@ -7,7 +7,7 @@ An estimate is what a described piece of work will cost: a probability distribut
 
 | Endpoint | What it does | Who |
 | --- | --- | --- |
-| `POST /estimates` | Ask the estimator for an estimate, or type one. | Any signed-in person; plan on the tag set when one is given |
+| `POST /estimates` | Ask the estimator for an estimate, or type one. | A signed-in person or a service token (whose creator is the estimator); plan on the tag set when one is given |
 | `GET /estimates` | The estimates you may view, newest first, each with whether it is the plan and the cost so far. | View on the tag set |
 | `GET /estimates/{id}` | One estimate with the cost of its tag set and the labelled deviation. | View on the tag set |
 | `POST /estimates/{id}/accept` | Make an estimate the plan for its tag set. | Plan on the tag set, in the web app |

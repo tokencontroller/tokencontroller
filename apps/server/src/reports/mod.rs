@@ -64,7 +64,10 @@ pub struct ReportQuery {
     /// `agent_name`, `model` or `day`.
     #[param(example = "project")]
     pub by: Option<String>,
-    /// A filter, such as `client:acme,team:web`.
+    /// A filter, such as `client:acme,team:web`: tag or attribute names,
+    /// `person` and `contract`. The cost report also takes
+    /// `agent_harness`, `agent_name`, `model` and `label`. Any other name
+    /// is refused with the names there are.
     #[param(example = "client:acme")]
     pub filter: Option<String>,
     /// `true` shows approved messages only.
@@ -421,6 +424,70 @@ fn key_of(
     }
 }
 
+/// Filter names that select messages by what no tag holds, as the cost
+/// report groups by them. Only the cost report takes them.
+const LINE_FILTERS: [&str; 4] = ["agent_harness", "agent_name", "label", "model"];
+
+/// A report's filter: the tags, and what each message must be beside them.
+struct ReportFilter {
+    tags: Filter,
+    lines: Vec<(Grouping, String)>,
+}
+
+impl ReportFilter {
+    /// Reads `name:value,…`, refusing a name that is neither a tag or
+    /// attribute name on record, `person`, `contract` nor a line filter,
+    /// with the names there are.
+    fn parse(text: Option<&str>, known: &[String]) -> Result<Self, ApiError> {
+        let mut tag_parts = Vec::new();
+        let mut lines = Vec::new();
+        for part in text
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            match part.split_once([':', '=']) {
+                Some((name, value)) if LINE_FILTERS.contains(&name.trim()) => {
+                    if let Some(grouping) = Grouping::parse(Some(name))? {
+                        lines.push((grouping, value.trim().to_owned()));
+                    }
+                }
+                _ => tag_parts.push(part),
+            }
+        }
+        let tags = json::filter(Some(&tag_parts.join(",")))?;
+        for (name, _) in tags.0.iter() {
+            let built_in = name.as_str() == "person" || *name == TagName::contract();
+            if !built_in && !known.iter().any(|known| known == name.as_str()) {
+                let mut names: Vec<&str> = known.iter().map(String::as_str).collect();
+                names.extend(["person", "contract"]);
+                names.extend(LINE_FILTERS);
+                names.sort_unstable();
+                names.dedup();
+                return Err(ApiError::BadRequest(format!(
+                    "{name} is not a filter name; use one of: {}",
+                    names.join(", ")
+                )));
+            }
+        }
+        Ok(Self { tags, lines })
+    }
+
+    /// Whether a line is one of the messages the line filters select: a
+    /// model matches by its report key (`openai/gpt-6.2-sol`) or its name.
+    fn selects(
+        &self,
+        line: &Line,
+        agents: &BTreeMap<(String, String), (String, Option<String>)>,
+    ) -> bool {
+        self.lines.iter().all(|(grouping, value)| {
+            key_of(line, grouping, agents).as_deref() == Some(value.as_str())
+                || (*grouping == Grouping::Model && line.model.model == *value)
+        })
+    }
+}
+
 /// The lines of the fold the caller may view, in the filter and range.
 fn visible<'a>(
     fold: &'a Fold,
@@ -443,6 +510,9 @@ struct Setup {
     as_of: OffsetDateTime,
     window: DateRange,
     filter: Filter,
+    /// What each message must be beside its tags, such as its agent
+    /// harness. Only the cost report takes it.
+    lines: ReportFilter,
     grouping: Option<Grouping>,
     currency: Currency,
     rate: tokencontroller_core::ExchangeRate,
@@ -485,7 +555,9 @@ impl Setup {
         let person = caller.person()?;
         let as_of = crate::dates::as_of(query.as_of.as_deref())?;
         let window = crate::dates::range(query.from.as_deref(), query.to.as_deref())?;
-        let filter = json::filter(query.filter.as_deref())?;
+        let known = crate::tags::known_names(&state.db, caller.organization_id).await?;
+        let lines = ReportFilter::parse(query.filter.as_deref(), &known)?;
+        let filter = lines.tags.clone();
         let grouping = Grouping::parse(query.by.as_deref())?;
         let log = Log::load(state, caller.organization_id).await?;
         let fold = log.fold(as_of)?;
@@ -521,6 +593,7 @@ impl Setup {
             as_of,
             window,
             filter,
+            lines,
             grouping,
             currency,
             rate,
@@ -545,6 +618,17 @@ impl Setup {
             .convert(amount)
             .map_err(|error| ApiError::Internal(error.into()))?;
         Ok(json::money_full(converted))
+    }
+
+    /// Refuses the line filters for a report other than the cost report.
+    fn tags_only(&self, report: &str) -> Result<(), ApiError> {
+        match self.lines.lines.first() {
+            Some((grouping, _)) => Err(ApiError::BadRequest(format!(
+                "the {report} report filters by tag, attribute, person or contract; {} filters the cost report only",
+                grouping.word()
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The filter of one row: the report's filter plus the row's value.
@@ -743,26 +827,41 @@ pub async fn cost(
 ) -> Result<CostReport, ApiError> {
     let setup = Setup::new(state, caller, query).await?;
     let approved = query.approved == Some(true);
-    let lines = visible(
+    let agents = agents(&setup.fold);
+    let selects = |line: &&Line| setup.lines.selects(line, &agents);
+    let mut lines = visible(
         &setup.fold,
         &setup.person,
         &setup.filter,
         setup.window,
         approved,
     );
+    lines.retain(selects);
     let (mut groups, total) = grouped(&setup, &lines)?;
-    let cost = setup
-        .fold
-        .cost(&setup.filter, setup.window)
-        .map_err(|error| ApiError::Internal(error.into()))?;
-    let kinds = setup
-        .fold
-        .by_contract_kind(&setup.filter, setup.window)
-        .map_err(|error| ApiError::Internal(error.into()))?;
+    let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+    let selected = || {
+        setup
+            .fold
+            .select(&setup.filter, setup.window)
+            .filter(selects)
+    };
+    let cost = setup.fold.cost_of(selected()).map_err(internal)?;
+    let kinds = setup.fold.contract_kinds_of(selected()).map_err(internal)?;
     let rates = bill_rates(state, &setup.fold).await?;
-    let fees = SeatFees::of(&setup, &rates)?;
+    // Seat fees and what bills leave unexplained belong to no agent,
+    // model or label: a line filter leaves them out.
+    let by_lines = !setup.lines.lines.is_empty();
+    let fees = if by_lines {
+        SeatFees::of_parts(&setup, std::iter::empty())?
+    } else {
+        SeatFees::of(&setup, &rates)?
+    };
     fees.add_rows(&mut groups, setup.fold.currency());
-    let unexplained = SeatFees::of_parts(&setup, unexplained_parts(&setup, &rates)?)?;
+    let unexplained = if by_lines {
+        SeatFees::of_parts(&setup, std::iter::empty())?
+    } else {
+        SeatFees::of_parts(&setup, unexplained_parts(&setup, &rates)?)?
+    };
     unexplained.add_rows(&mut groups, setup.fold.currency());
     let kind_total = |kind: Option<ContractKind>| {
         kinds
@@ -1061,6 +1160,7 @@ async fn deviation_report(
     Query(query): Query<ReportQuery>,
 ) -> Result<Response, ApiError> {
     let setup = Setup::new(&state, &member, &query).await?;
+    setup.tags_only("deviation")?;
     let approved = query.approved == Some(true);
     let classifier = crate::plans::Classifier::from_config(&state.config);
     // The cost of each row is the cost of its own lines, the same
@@ -1182,6 +1282,7 @@ async fn forecast_report(
     Query(query): Query<ReportQuery>,
 ) -> Result<Response, ApiError> {
     let setup = Setup::new(&state, &member, &query).await?;
+    setup.tags_only("forecast")?;
     let approved = query.approved == Some(true);
     let past = past_windows(setup.window);
     // The keys come from the past windows: the values that had cost.

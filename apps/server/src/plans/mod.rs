@@ -27,7 +27,7 @@ use crate::AppState;
 use crate::error::ApiError;
 use crate::events::json::{self, Amount, TagsSchema};
 use crate::events::{self, Log, access};
-use crate::sign_in::Member;
+use crate::sign_in::{Caller, CredentialKind, Member};
 
 pub use classifier::{Classifier, DeviationLabelled};
 
@@ -266,10 +266,23 @@ fn find_estimate<'a>(
         .ok_or(ApiError::NotFound)
 }
 
+/// The range an estimate asks about: from today, or the day sent, for 30
+/// days unless `to` says otherwise.
+fn estimate_range(request: &NewEstimate) -> Result<DateRange, ApiError> {
+    let today = date_of(OffsetDateTime::now_utc());
+    let from = crate::dates::parse_optional(request.from.as_deref())?.unwrap_or(today);
+    let to = match crate::dates::parse_optional(request.to.as_deref())? {
+        Some(to) => to,
+        None => from.saturating_add(time::Duration::days(29)),
+    };
+    crate::dates::range_of(from, to)
+}
+
 /// Ask any estimator for an estimate: the classifier from `work` and the
 /// history of every tag value, or yourself by sending `median` and, if you
-/// like, `distribution`. Any token can ask. Needs plan on the tag set
-/// when one is given.
+/// like, `distribution`. A signed-in person (also through `tc connect`) or
+/// a service token asks, as for `POST /token-entries`; the service token's
+/// creator is the estimator. Needs plan on the tag set when one is given.
 #[utoipa::path(
     post,
     path = "/estimates",
@@ -278,15 +291,20 @@ fn find_estimate<'a>(
     responses(
         (status = CREATED, body = EstimateView),
         (status = BAD_REQUEST, body = crate::error::ErrorBody),
-        (status = FORBIDDEN, body = crate::error::ErrorBody),
+        (status = UNAUTHORIZED, description = "No token, or a token that is not valid or was revoked", body = crate::error::ErrorBody),
+        (status = FORBIDDEN, description = "A read or organization token, or no plan on the tag set; the message names what is needed", body = crate::error::ErrorBody),
         (status = CONFLICT, description = "No classifier is set up; send a median", body = crate::error::ErrorBody),
     ),
 )]
 async fn add_estimate(
     State(state): State<AppState>,
-    member: Member,
+    member: Caller,
     Json(request): Json<NewEstimate>,
 ) -> Result<(StatusCode, Json<EstimateView>), ApiError> {
+    member.require_credential(&[CredentialKind::Session, CredentialKind::Service])?;
+    if member.credential.kind() == CredentialKind::Session && member.person_removed {
+        return Err(ApiError::Unauthorized);
+    }
     let work = request.work.trim();
     if work.is_empty() || work.chars().count() > 50_000 {
         return Err(ApiError::BadRequest(
@@ -301,13 +319,7 @@ async fn add_estimate(
             "the markup is at most 1,000 percent".to_owned(),
         ));
     }
-    let today = date_of(OffsetDateTime::now_utc());
-    let from = crate::dates::parse_optional(request.from.as_deref())?.unwrap_or(today);
-    let to = match crate::dates::parse_optional(request.to.as_deref())? {
-        Some(to) => to,
-        None => from.saturating_add(time::Duration::days(29)),
-    };
-    let range = crate::dates::range_of(from, to)?;
+    let range = estimate_range(&request)?;
     let log = Log::load(&state, member.organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let person = member.person()?;

@@ -2067,7 +2067,10 @@ async fn a_field_of_the_wrong_type_is_refused_by_name_in_plain_words(pool: PgPoo
         .await
         .unwrap();
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
-    assert_eq!(answer.json["message"], "token entry 1: model is missing");
+    assert_eq!(
+        answer.json["message"],
+        "token entry 1 (counting from 0): model is missing"
+    );
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
@@ -2187,7 +2190,7 @@ async fn a_token_kind_nothing_prices_is_refused_and_named(pool: PgPool) {
         answer.json["message"]
             .as_str()
             .unwrap()
-            .starts_with("token entry 1: tokens.outptu is not"),
+            .starts_with("token entry 1 (counting from 0): tokens.outptu is not"),
         "{}",
         answer.json
     );

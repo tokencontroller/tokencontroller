@@ -46,12 +46,12 @@ Send a token in the `Authorization` header, such as `Authorization: Bearer tc_re
 
 | Token | For | May call |
 | --- | --- | --- |
-| `tc_svc_…` | Service tokens for agents that report messages. The creator is the person of every message. | `POST /token-entries`, `POST /bills`, `POST /bills/csv` and its preview, `POST /reversals`, `POST /reports/saved` |
+| `tc_svc_…` | Service tokens for agents that report messages. The creator is the person of every message, and the estimator of every estimate. | `POST /token-entries`, `POST /estimates`, `POST /bills`, `POST /bills/csv` and its preview, `POST /reversals`, `POST /reports/saved` |
 | `tc_read_…` | Read tokens for reports, spreadsheets and the [MCP server](/reference/api/mcp). | Every `GET`, inside what the creator's grants cover, and `POST /mcp` |
 | `tc_org_…` | The organization token for OpenTelemetry. Org managers create it. | `POST /ingest/otlp/v1/logs`, `/v1/traces`, `/v1/metrics` |
 | `tc_cli_…` | Kept on the machine by `tc connect`, which signs in with a magic link. | What its person does: report and import their own messages, split them, set their contract, submit, ask for estimates, edit their own rules, and every `GET` |
 
-The web app signs in with a [magic link](/reference/api/sign-in) and keeps a session cookie, `tc_session`. Changes to the organization itself, such as members, tag names, the price table, the cutoff, grants, connections and received records, are made by a person in the web app, not by a token. A call with no token or an unknown one gets `401`; a token that may not make that call gets `403`.
+The web app signs in with a [magic link](/reference/api/sign-in) and keeps a session cookie, `tc_session`. Changes to the organization itself, such as members, tag names, the price table, the cutoff, grants, connections and received records, are made by a person in the web app, not by a token. A call with no token gets `401` "sign in first"; a token the service does not know, mistyped or revoked, gets `401` "this token is not valid or was revoked". A token that may not make that call gets `403` naming the tokens that may, such as "a read token (tc_read_) cannot make this call; it takes a service token (tc_svc_) or a signed-in person".
 
 ## Errors {#errors}
 
@@ -63,7 +63,7 @@ Every error is JSON with a stable code and a sentence:
 
 | Status | `error` | When |
 | --- | --- | --- |
-| `400` | `bad_request` | The body or a parameter cannot be read. The message names the field. |
+| `400` | `bad_request` | The body or a parameter cannot be read. The message names the field, and in a list the entry, counting from 0. |
 | `401` | `unauthorized` | No token, an unknown token, or a token whose person left the organization. |
 | `403` | `forbidden` | The token may not make this call, or the caller lacks the [capability](/account/roles#capabilities) it needs on that filter. |
 | `404` | `not_found` | No such record inside what the caller may view. |
@@ -89,7 +89,7 @@ Every answer carries an `x-request-id` header; quote it when you write to suppor
 
 **Tags** are a JSON object of tag name to key, such as `{"feature": "KD-1", "client": "acme"}`. One value per tag name.
 
-**Filters** in a query string are comma-separated `name:value` pairs, such as `filter=client:acme,team:web`. An empty filter is the whole organization. A read answers inside the caller's view grants; a filter outside them gets `403`.
+**Filters** in a query string are comma-separated `name:value` pairs, such as `filter=client:acme,team:web`. An empty filter is the whole organization. A name that is no tag or attribute name of the organization gets `400` with the names there are. A read answers inside the caller's view grants; a filter outside them gets `403`.
 
 **Lists** are newest first and take `limit`; the [event log](/reference/api/reports#events) runs the other way, the latest last. There is no page cursor: narrow with `from`, `to` and `filter`. Tables also come as CSV with `format=csv`.
 

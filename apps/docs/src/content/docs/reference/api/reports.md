@@ -25,7 +25,7 @@ The three reports take the same parameters:
 | `from`, `to` | The date range, `YYYY-MM-DD` in UTC, both days included. Required. For the forecast, the range ahead. |
 | `as_of` | The moment up to which the log is read: a day (its last moment) or an RFC 3339 time. Default now. The [cutoff](/account/cutoff) gives the frozen figures. |
 | `by` | What to group by: a tag or attribute name such as `feature`, `team` or `contract`, or `person`, `label`, `agent_harness`, `agent_name`, `model` or `day`. Left out, one row for the whole filter. |
-| `filter` | Such as `client:acme,team:web`. Left out, the whole organization, inside your view grants. |
+| `filter` | Such as `client:acme,team:web`. Left out, the whole organization, inside your view grants. Takes tag and attribute names, `person` and `contract`; the cost report also takes `agent_harness`, `agent_name`, `model` (as `by=model` names it, such as `openai/gpt-6.2-sol`, or the model alone) and `label`. Any other name gets `400` with the names you may use. With `agent_harness`, `agent_name`, `model` or `label`, `seat_fees` and `unexplained_bills` are left out: they belong to no agent. |
 | `approved` | `true` counts approved messages only. |
 | `currency` | Show money in another currency, such as `EUR`, at the reference rates of the range's last day. Default: the organization's reporting currency. `409` when no rate is known. |
 | `view` | `money` (the default) or `share`, each amount as its fraction of the total. |
