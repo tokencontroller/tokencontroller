@@ -952,6 +952,16 @@ fn token_cases(alpha: &Alpha, b: &Bravo) -> Vec<Case> {
             ],
         ),
         case(
+            "POST",
+            "/api/v1/api-tokens/for-people",
+            vec![
+                // Bravo's member is no member here: nothing is made.
+                post(format!("{tokens}/for-people"))
+                    .json(json!({"emails": ["bruno@bravo.example"]}))
+                    .expect(BAD_REQUEST),
+            ],
+        ),
+        case(
             "DELETE",
             "/api/v1/api-tokens/{id}",
             vec![

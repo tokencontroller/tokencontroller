@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Loading, Note, PageHeader, Section } from "@/components/ui/display";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, FormError, Input, Select, SettingRow } from "@/components/ui/form";
+import { Field, FormError, Input, Select, SettingRow, Textarea } from "@/components/ui/form";
 import { Switch } from "@/components/ui/switch";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
-import { downloadFile } from "@/lib/csv";
+import { downloadFile, parseCsv, toCsv } from "@/lib/csv";
 import { displayName, formatDateTime } from "@/lib/format";
 import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
@@ -121,7 +121,12 @@ function ApiTokens() {
       title="API tokens"
       flush
       hint="Messages sent with a service token have the token's person: whoever created it."
-      actions={<Button size="sm" onClick={() => setOpen(true)}>Create a token</Button>}
+      actions={
+        <span className="inline-flex gap-2">
+          {hasRole(me.person, "org_manager") ? <PersonTokens /> : null}
+          <Button size="sm" onClick={() => setOpen(true)}>Create a token</Button>
+        </span>
+      }
     >
       {created ? <div className="px-5 [&>*]:mb-3"><Note>Store it now; it is never shown again: <code className="break-all">{created}</code></Note></div> : null}
       {!tokens.data ? (
@@ -174,6 +179,86 @@ function ApiTokens() {
         </form>
       </Dialog>
     </Section>
+  );
+}
+
+/**
+ * The emails in pasted text or a CSV file: the column named email, else
+ * every cell that looks like an address.
+ */
+function emailsIn(text: string): string[] {
+  const rows = parseCsv(text.replaceAll(";", ","));
+  const header = rows[0]?.map((c) => c.trim().toLowerCase()) ?? [];
+  const column = header.indexOf("email");
+  const cells = column >= 0 ? rows.slice(1).map((r) => r[column] ?? "") : rows.flat();
+  return [...new Set(cells.map((c) => c.trim()).filter((c) => /^[^\s@]+@[^\s@]+$/.test(c)))];
+}
+
+// Docs: Telemetry push, a token for one person. One organization token per
+// member at once, as a file of email and token for device management.
+function PersonTokens() {
+  const [open, setOpen] = useState(false);
+  const [who, setWho] = useState<"everyone" | "these">("everyone");
+  const [text, setText] = useState("");
+  const [name, setName] = useState("");
+  const [done, setDone] = useState<{ count: number; skipped: number } | null>(null);
+  const emails = who === "these" ? emailsIn(text) : null;
+  const make = useMutation({
+    mutationFn: () => api.createPersonTokens(emails, name),
+    onSuccess: async (answer) => {
+      await refreshAll();
+      if (answer.created.length) {
+        downloadFile("tokens-for-each-person.csv", toCsv(["email", "token"], answer.created.map((t) => [t.email, t.token])));
+      }
+      setDone({ count: answer.created.length, skipped: answer.skipped.length });
+    },
+  });
+  const close = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setDone(null);
+      setText("");
+      make.reset();
+    }
+  };
+  return (
+    <>
+      <Button size="sm" onClick={() => setOpen(true)}>Tokens for each person</Button>
+      <Dialog open={open} onOpenChange={close} title="Tokens for each person" description="An organization token per member, for their machine. Everything sent with it is theirs.">
+        {done ? (
+          <div className="flex flex-col gap-4">
+            <Note>{done.count ? `${String(done.count)} tokens are in tokens-for-each-person.csv, with each person's email. Store the file now; the tokens are never shown again.` : "Nobody needed a token."}{done.skipped ? ` ${String(done.skipped)} people already had one.` : ""}</Note>
+            <div className="flex justify-end"><Button variant="primary" onClick={() => close(false)}>Done</Button></div>
+          </div>
+        ) : (
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              make.mutate();
+            }}
+          >
+            <Field label="For" hint="Your device management tool can put each person's token on their machine from the file.">
+              <Select value={who} onChange={(e) => setWho(e.target.value as "everyone" | "these")}>
+                <option value="everyone">Everyone without a token of their own yet</option>
+                <option value="these">These people</option>
+              </Select>
+            </Field>
+            {who === "these" ? (
+              <Field label="Emails" hint={`One per line, or paste a CSV file with an email column. ${String(emails?.length ?? 0)} found.`}>
+                <Textarea aria-label="Emails" value={text} onChange={(e) => setText(e.target.value)} />
+              </Field>
+            ) : null}
+            <Field label="Token name" hint="Empty: telemetry"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+            <FormError error={make.error} />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => close(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={make.isPending || (who === "these" && !emails?.length)}>Create and download</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+    </>
   );
 }
 

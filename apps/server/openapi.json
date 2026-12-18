@@ -70,6 +70,55 @@
         }
       }
     },
+    "/api/v1/api-tokens/for-people": {
+      "post": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Make an organization token for each of many members at once: those\nnamed, or everyone without one yet. Everything sent with a member's\ntoken is theirs. Org managers only, signed in.",
+        "operationId": "create_for_people",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPersonTokens"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonTokens"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An email is no member, or too many people",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/api-tokens/{id}": {
       "delete": {
         "tags": [
@@ -7880,6 +7929,29 @@
           }
         }
       },
+      "NewPersonTokens": {
+        "type": "object",
+        "description": "Whom to make tokens for.",
+        "properties": {
+          "emails": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The members, by email. Left out: every member who has no\norganization token of their own yet."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A label for every token, such as `telemetry`. Left out: `telemetry`."
+          }
+        }
+      },
       "NewPriceConnection": {
         "type": "object",
         "description": "A price source to connect.",
@@ -8810,6 +8882,53 @@
           },
           "person": {
             "type": "string"
+          }
+        }
+      },
+      "PersonToken": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiToken"
+          },
+          {
+            "type": "object",
+            "required": [
+              "email",
+              "token"
+            ],
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "token": {
+                "type": "string",
+                "description": "The token itself. Store it now; it is never shown again."
+              }
+            }
+          }
+        ],
+        "description": "One token made for one member: the only time its secret is shown."
+      },
+      "PersonTokens": {
+        "type": "object",
+        "description": "The tokens made, and the members left out because they already have\none.",
+        "required": [
+          "created",
+          "skipped"
+        ],
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonToken"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Emails of members who already had an organization token of their\nown, when no emails were given."
           }
         }
       },
@@ -10521,7 +10640,7 @@
         "additionalProperties": {
           "type": "integer",
           "format": "int64",
-          "description": "Any other kind, by its name: small letters, digits and `_`.",
+          "description": "Any other kind, by its name: `cache_write_5m`, `cache_write_1h`,\n`cache_write_30m`, `cache_write_12h`, `web_search`, or a kind the\norganization's price table has a row for. Any other name gets `400`.",
           "minimum": 0
         }
       },
