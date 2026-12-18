@@ -56,3 +56,32 @@ test("a token made for a person is the org manager's to revoke", async ({ page }
   await expect(ci).toHaveCount(0);
   await expect(hers).toHaveCount(1);
 });
+
+// Docs: Telemetry push, the helper script. With a token for each of many
+// people, the list finds one by name or person and shows the tokens that
+// never sent anything, whose machines have not got them yet.
+test("the token list finds a token and shows the ones never used", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  await page.getByRole("button", { name: "Create a token" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Create a token" });
+  await dialog.getByLabel("Access").selectOption("organization");
+  await dialog.getByRole("combobox", { name: /^For/ }).selectOption({ label: "Only Mara Ortner" });
+  await dialog.getByLabel("Token name").fill("Mara's laptop");
+  await dialog.getByRole("button", { name: "Create a token" }).click();
+  const tokens = page.getByRole("table", { name: "API tokens" });
+  const bot = tokens.locator("tr").filter({ hasText: "review bot" });
+  const mara = tokens.locator("tr").filter({ hasText: "Mara's laptop" });
+  await expect(bot).toHaveCount(1);
+
+  await page.getByLabel("Show tokens").selectOption("never");
+  await expect(bot).toHaveCount(0);
+  await expect(mara).toHaveCount(1);
+  await page.getByLabel("Show tokens").selectOption("all");
+
+  await page.getByLabel("Search tokens").fill("tom");
+  await expect(bot).toHaveCount(1);
+  await expect(mara).toHaveCount(0);
+  await page.getByLabel("Search tokens").fill("nobody here");
+  await expect(tokens).toContainText("No token matches.");
+});
