@@ -1,12 +1,17 @@
 // CSV from every table (docs: Exports). The file holds exactly what the table
 // shows, with its filters.
 
-export function toCsv(header: string[], rows: (string | number | null)[][]): string {
+/**
+ * Rows end in CRLF, as spreadsheets expect. A file that a script reads line
+ * by line, such as tokens for a device management tool, takes `"\n"`:
+ * `cut` and `while read` would otherwise keep a `\r` on the last cell.
+ */
+export function toCsv(header: string[], rows: (string | number | null)[][], lineEnd: "\r\n" | "\n" = "\r\n"): string {
   const cell = (value: string | number | null) => {
     const text = value === null ? "" : String(value);
     return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
-  return [header, ...rows].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
+  return [header, ...rows].map((row) => row.map(cell).join(",")).join(lineEnd) + lineEnd;
 }
 
 export function downloadFile(name: string, content: BlobPart, type = "text/csv;charset=utf-8"): void {

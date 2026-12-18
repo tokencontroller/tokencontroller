@@ -245,7 +245,7 @@ function PersonTokens() {
     onSuccess: async (answer) => {
       await refreshAll();
       if (answer.created.length) {
-        downloadFile("tokens-for-each-person.csv", toCsv(["email", "token"], answer.created.map((t) => [t.email, t.token])));
+        downloadFile("tokens-for-each-person.csv", toCsv(["email", "token"], answer.created.map((t) => [t.email, t.token]), "\n"));
       }
       setDone({ count: answer.created.length, skipped: answer.skipped.length });
     },

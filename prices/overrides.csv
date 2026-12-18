@@ -31,3 +31,15 @@ azure_foundry,above_200k/claude-sonnet-4-5,cache_write,7.5,2025-01-01
 azure_foundry,above_200k/claude-sonnet-4-5,cache_write_1h,12,2025-01-01
 azure_foundry,above_200k/claude-sonnet-4-5,input,6,2025-01-01
 azure_foundry,above_200k/claude-sonnet-4-5,output,22.5,2025-01-01
+github,above_272k/gpt-6.3-astra,cache_read,0.8,2025-01-01
+github,above_272k/gpt-6.3-astra,cache_write,20,2025-01-01
+github,above_272k/gpt-6.3-astra,input,16,2025-01-01
+github,above_272k/gpt-6.3-astra,output,60,2025-01-01
+github,claude-sonnet-4,cache_read,0.3,2025-01-01
+github,claude-sonnet-4,cache_write,3.75,2025-01-01
+github,claude-sonnet-4,input,3,2025-01-01
+github,claude-sonnet-4,output,15,2025-01-01
+github,gpt-6.3-astra,cache_read,0.4,2025-01-01
+github,gpt-6.3-astra,cache_write,10,2025-01-01
+github,gpt-6.3-astra,input,8,2025-01-01
+github,gpt-6.3-astra,output,40,2025-01-01
