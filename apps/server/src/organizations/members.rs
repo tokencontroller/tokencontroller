@@ -507,6 +507,19 @@ pub(super) async fn resend_invite(
 }
 
 /// The invite mail's text and HTML: with nothing to install when the
+/// The role as an invite names it, with what it lets the person do.
+const fn role_in_mail(role: Role) -> &'static str {
+    match role {
+        Role::AgentManager => {
+            "agent manager, which lets you send your own agents' usage and see what it costs"
+        }
+        Role::PeopleManager => {
+            "people manager, which lets you see and approve the cost of the teams or clients you were given"
+        }
+        Role::OrgManager => "org manager, which lets you see and manage the whole organization",
+    }
+}
+
 /// organization sends telemetry, else with the steps to connect agents.
 const fn invite_templates(sends_telemetry: bool) -> (&'static str, &'static str) {
     if sends_telemetry {
@@ -537,7 +550,7 @@ pub(super) async fn send_invite(
     .fetch_one(&state.db)
     .await?;
     let log = Log::load_grants(&state.db, row.organization_id).await?;
-    let role = grants::role_of(&log, person_id).to_string();
+    let role = role_in_mail(grants::role_of(&log, person_id));
     let sends_telemetry = super::sends_telemetry(&state.db, row.organization_id).await?;
     let (text, html) = invite_templates(sends_telemetry);
     let logo = mail::logo_url(&state.config.public_url);
@@ -546,7 +559,7 @@ pub(super) async fn send_invite(
         ("email", row.email.as_str()),
         ("organization", row.organization.as_str()),
         ("inviter", row.inviter.as_str()),
-        ("role", role.as_str()),
+        ("role", role),
         ("invite_url", invite_url),
         ("host", mail::host_of(&state.config.public_url)),
     ];

@@ -302,16 +302,16 @@ export function SignUpPage(): ReactNode {
           <Input autoComplete="name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
         </Field>
         <fieldset>
-          <legend className="mb-1.5 text-small font-medium text-ink-soft">Do you manage agents, or do you manage people?</legend>
+          <legend className="mb-1.5 text-small font-medium text-ink-soft">Who uses the AI agents?</legend>
           <div className="grid grid-cols-2 gap-2">
-            {(["agents", "people"] as const).map((value) => (
+            {([["people", "My team does"], ["agents", "I do, myself"]] as const).map(([value, label]) => (
               <label key={value} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-body ${choices.manages === value ? "border-accent bg-accent-tint" : "border-line-strong bg-surface hover:bg-hover"}`}>
                 <input type="radio" name="manages" value={value} checked={choices.manages === value} onChange={() => setChoices((c) => ({ ...c, manages: value }))} className="accent-[var(--tc-ink)]" />
-                I manage {value}
+                {label}
               </label>
             ))}
           </div>
-          <p className="mt-1.5 text-caption text-muted">Agents include your own app&apos;s calls to an AI API, sent with a service token.</p>
+          <p className="mt-1.5 text-caption text-muted">This only picks your first steps; you can invite people either way. Agents include your own app&apos;s calls to an AI API, sent with a service token.</p>
         </fieldset>
         <Field label="Reporting currency" hint="The one currency your organization computes in.">
           <Select value={choices.reporting_currency} onChange={(e) => setChoices((c) => ({ ...c, reporting_currency: e.target.value }))}>

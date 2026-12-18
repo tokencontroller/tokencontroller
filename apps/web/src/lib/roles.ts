@@ -13,3 +13,10 @@ export const roleLabel: Record<Role, string> = {
   people_manager: "People manager",
   org_manager: "Org manager",
 };
+
+/** What each role lets a person do, in a few words, beside its name. */
+export const roleHint: Record<Role, string> = {
+  agent_manager: "Own agents' usage and cost",
+  people_manager: "Also the teams or clients granted",
+  org_manager: "The whole organization",
+};

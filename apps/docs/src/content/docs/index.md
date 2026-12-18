@@ -6,8 +6,8 @@ description: "What Token Controller is, how its pieces fit, and how to get start
 When your team works with AI agents, you may need to explain the AI bill: what each bill paid for, which project or client the work was for, and whether the bill matches what your agents used. Token Controller collects every model call your agents make as a message, prices it with a price table, and lets you check each bill against the messages under the same contract. You can start small, with only messages and one bill, and add tags, plans and approval later.
 
 <div class="cards">
-  <a class="card" href="#managers"><i></i><b>I manage people</b><span>Create the organization, bring in the bills, add tags, invite people.</span></a>
-  <a class="card b" href="#engineers"><i></i><b>I manage agents</b><span>Install the Claude Code mod or the CLI, check your sessions, submit.</span></a>
+  <a class="card" href="#managers"><i></i><b>My team uses AI agents</b><span>Create the organization, bring in the bills, add tags, invite people.</span></a>
+  <a class="card b" href="#engineers"><i></i><b>I use AI agents myself</b><span>Install the Claude Code mod or the CLI, check your sessions, submit.</span></a>
   <a class="card s" href="#self-hosting"><i></i><b>I host it myself</b><span>One Docker image, one Postgres. The same features as the hosted Team plan.</span></a>
   <a class="card" href="#api"><i></i><b>I build on the API</b><span>Report usage from any agent, read every report, ask what work may cost.</span></a>
 </div>
