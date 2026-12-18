@@ -16,7 +16,7 @@ Self-hosted Token Controller is the same product as the hosted Team plan, from t
 ## Getting started {#steps}
 
 :::caution[The 1.0 image is older than these pages]
-The `:1.0` image was built before the data model these pages describe, and its screens and commands differ. The hosted service runs `:main`. Until a new 1.0 image is published, expect differences, and set up email before the first sign-up: the first person signs in by email link only.
+The `:1.0` image was built before the data model these pages describe, and its screens and commands differ. The hosted service runs `:main`. Until a new 1.0 image is published, expect differences. On `:1.0`, set up email before the first sign-up; from `:main`, the first person can [sign in without mail](/self-hosting/configuration#sign-in-without-mail).
 :::
 
 <ol class="steps">
@@ -37,7 +37,7 @@ services:
       DATABASE_URL: postgres://tc:secret@db/tc
       TC_PUBLIC_URL: https://tc.example.com
       TC_SECRET_KEY: change-me # at least 32 random characters, such as from openssl rand -hex 32
-      TC_SMTP_URL: smtp://user:pass@mail.example.com:587
+      TC_SMTP_URL: smtp://user:pass@mail.example.com:587 # or leave it out to try the instance without mail
     depends_on: [db]
   db:
     image: postgres:17
@@ -53,7 +53,7 @@ volumes:
 docker compose up -d
 ```
 
-The service listens on port 8080; put a reverse proxy with TLS in front of it. The person who signs up creates the organization and becomes its org manager. Every variable is listed under [Configuration](/self-hosting/configuration).
+The service listens on port 8080; put a reverse proxy with TLS in front of it. The person who signs up creates the organization and becomes its org manager. Without a mail server, the first sign-up's link is in the service's log; see [Sign-in without mail](/self-hosting/configuration#sign-in-without-mail). Behind a TLS-inspecting proxy, see [A company certificate authority](/self-hosting/configuration#company-ca). Every variable is listed under [Configuration](/self-hosting/configuration).
 
 ## Postgres {#postgres}
 

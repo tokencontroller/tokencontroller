@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sign_up_organization_name AS \"organization_name!\", sign_up_person_name,\n                  sign_up_reporting_currency, sign_up_manages\n           FROM sign_in_links\n           WHERE email = $1 AND sign_up_organization_name IS NOT NULL\n             AND created_at > now() - interval '1 day'\n           ORDER BY created_at DESC\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sign_in_links",
+            "name": "sign_up_organization_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sign_up_person_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sign_in_links",
+            "name": "sign_up_person_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sign_up_reporting_currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sign_in_links",
+            "name": "sign_up_reporting_currency"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sign_up_manages",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sign_in_links",
+            "name": "sign_up_manages"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "978a95ddc8e2568c1e21c3af92fc2b6a9d16b229f68e8abd64287ef5aec83f4a"
+}
