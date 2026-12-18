@@ -21,7 +21,7 @@ use time::Date;
 use crate::bill::Bill;
 use crate::contract::{ContractKind, ContractTerms};
 use crate::event::{DateRange, EventId};
-use crate::money::{Money, MoneyError};
+use crate::money::{ExchangeRate, Money, MoneyError};
 use crate::state::State;
 use crate::tags::{Filter, TagName, TagValue, Tags};
 
@@ -111,12 +111,30 @@ fn spread(
 impl State {
     /// Every flat contract's fee spread over tag sets, one part per tag
     /// set, for every bill of a flat contract whose fee is known and in the
-    /// currency of the prices. The parts of one bill add up to its fee.
+    /// currency of the prices. The parts of one bill add up to its fee. See
+    /// [`Self::fee_shares_at`] for fees in another currency.
     ///
     /// # Errors
     ///
     /// [`MoneyError::Overflow`] if a sum does not fit.
     pub fn fee_shares(&self) -> Result<Vec<FeeShare>, MoneyError> {
+        self.fee_shares_at(&BTreeMap::new())
+    }
+
+    /// [`Self::fee_shares`], with a fee in another currency than the prices
+    /// converted at its bill's rate, such as a seat plan invoiced in euros.
+    /// `rates` holds the rate of each bill by its event id, to the currency
+    /// of the prices, of the bill's last day; a fee whose bill has none is
+    /// not spread.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit, or
+    /// [`MoneyError::CurrencyMismatch`] for a rate from another currency.
+    pub fn fee_shares_at(
+        &self,
+        rates: &BTreeMap<EventId, ExchangeRate>,
+    ) -> Result<Vec<FeeShare>, MoneyError> {
         let mut shares = Vec::new();
         for bill in self.bills() {
             let contract = self.contract_of_bill(&bill.value);
@@ -124,9 +142,14 @@ impl State {
             let Some(fee) = fee_of(&bill.value, terms) else {
                 continue;
             };
-            if fee.currency() != self.currency() {
-                continue;
-            }
+            let fee = if fee.currency() == self.currency() {
+                fee
+            } else {
+                match rates.get(&bill.id) {
+                    Some(rate) if rate.to() == self.currency() => rate.convert(fee)?,
+                    _ => continue,
+                }
+            };
             let fixed = match terms.and_then(|terms| terms.fee_shares.as_ref()) {
                 Some(fixed) => spread(
                     fee,
@@ -209,8 +232,23 @@ impl State {
     ///
     /// [`MoneyError::Overflow`] if a sum does not fit.
     pub fn fees(&self, filter: &Filter, window: DateRange) -> Result<Vec<FeeShare>, MoneyError> {
+        self.fees_at(filter, window, &BTreeMap::new())
+    }
+
+    /// [`Self::fees`] with fees in another currency converted at their
+    /// bill's rate ([`Self::fee_shares_at`]).
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] or [`MoneyError::CurrencyMismatch`].
+    pub fn fees_at(
+        &self,
+        filter: &Filter,
+        window: DateRange,
+        rates: &BTreeMap<EventId, ExchangeRate>,
+    ) -> Result<Vec<FeeShare>, MoneyError> {
         Ok(self
-            .fee_shares()?
+            .fee_shares_at(rates)?
             .into_iter()
             .filter(|share| filter.matches(&share.tags) && window.contains(share.on))
             .collect())
@@ -558,6 +596,50 @@ mod tests {
         let mut events = world(Some(flat(Some("100"), None)));
         events.push(bill("b1", "team", half, None));
         assert!(fold(&events).fee_shares().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_fee_in_another_currency_is_spread_at_its_bills_rate() {
+        let euros = |text: &str| Money::parse(text, Currency::EUR).unwrap();
+        let mut events = world(Some(flat(None, None)));
+        events.push(
+            Event::new(
+                "b1",
+                JANUARY,
+                Record::Bill(Bill {
+                    provider: "anthropic".to_owned(),
+                    contract: Some(key("team")),
+                    contract_kind: None,
+                    range: march(),
+                    amount: euros("80"),
+                    fee: Some(euros("80")),
+                    extra_usage: None,
+                }),
+            )
+            .unwrap(),
+        );
+        let state = fold(&events);
+        // Without its rate the fee is not spread.
+        assert!(state.fee_shares().unwrap().is_empty());
+        let mut rates = BTreeMap::new();
+        rates.insert(
+            EventId::new("b1").unwrap(),
+            ExchangeRate::new(Currency::EUR, Currency::USD, "1.25").unwrap(),
+        );
+        let shares = state
+            .fees_at(&Filter(Tags::new()), march(), &rates)
+            .unwrap();
+        let total = Money::sum(shares.iter().map(|share| share.amount), Currency::USD).unwrap();
+        assert_eq!(total, usd("100"));
+        // All of it on the plan's own message (ADR 0040).
+        assert_eq!(shares.len(), 1);
+        // A rate to another currency than the prices spreads nothing.
+        let mut wrong = BTreeMap::new();
+        wrong.insert(
+            EventId::new("b1").unwrap(),
+            ExchangeRate::new(Currency::EUR, Currency::new("GBP").unwrap(), "0.85").unwrap(),
+        );
+        assert!(state.fee_shares_at(&wrong).unwrap().is_empty());
     }
 
     #[test]

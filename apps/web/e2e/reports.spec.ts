@@ -56,6 +56,9 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$200.00").filter({ visible: true })).toBeVisible();
   await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$0.00").filter({ visible: true })).toBeVisible();
   await expect(page.getByLabel("Seat plan fees").getByText("$200.00")).toBeVisible();
+  // The anthropic-api bill's 20 that no message explains is on no client.
+  await expect(page.getByLabel("Billed, no message explains").getByText("$20.00")).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$20.00").filter({ visible: true })).toBeVisible();
 
   await openFromMenu(page, "Bills");
   const contracts = page.getByRole("table", { name: "Contracts" });

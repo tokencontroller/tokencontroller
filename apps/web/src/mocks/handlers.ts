@@ -300,7 +300,22 @@ function contractView(c: Db["contracts"][number]) {
 
 /** Seat fees per row of a cost report and their total (core: fees_by_tag), or no rows when the grouping holds none. */
 function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
-  const parts = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter) && canSee(db, me, p.tags));
+  return besideCost(me, db, feeParts(db), filter, w, by);
+}
+
+/** What each bill starting in the window has that no message explains, on its contract only (reports/mod.rs `unexplained_parts`). */
+function unexplainedBills(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
+  const parts = db.bills.flatMap((b) => {
+    const check = reconciliationOf(db, b);
+    const nanos = check ? parseDec(check.unexplained) : 0;
+    return nanos > 0 ? [{ on: b.from, tags: { contract: b.contract }, nanos }] : [];
+  });
+  return besideCost(me, db, parts, filter, w, by);
+}
+
+/** Parts beside a report's cost, grouped like its rows, or no rows when the grouping holds none. */
+function besideCost(me: Member, db: Db, all: { on: string; tags: Tags; nanos: number }[], filter: Tags, w: { from: string; to: string }, by: string | null) {
+  const parts = all.filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter) && canSee(db, me, p.tags));
   const total = parts.reduce((sum, p) => sum + p.nanos, 0);
   if (by && ["label", "agent_harness", "agent_name", "model", "day"].includes(by)) return { rows: null, total };
   const rows = new Map<string | null, number>();
@@ -1241,13 +1256,16 @@ export const handlers = [
     const total = costOf(ls);
     const fees = seatFees(db, me, q.filter, w, q.by);
     const grouped = groups(ls, q.by);
-    for (const key of fees.rows?.keys() ?? []) if (!grouped.has(key)) grouped.set(key, []);
+    const unexplained = unexplainedBills(db, me, q.filter, w, q.by);
+    for (const key of [...(fees.rows?.keys() ?? []), ...(unexplained.rows?.keys() ?? [])]) if (!grouped.has(key)) grouped.set(key, []);
     const rows = [...grouped.entries()].map(([key, group]) => {
       const amount = costOf(group);
       const share = total ? (amount / total).toFixed(6) : "0";
       const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
       const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
-      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees };
+      const open = unexplained.rows ? (unexplained.rows.get(key) ?? 0) : null;
+      const unexplained_bills = open === null ? null : q.share ? (unexplained.total ? (open / unexplained.total).toFixed(6) : "0") : dec(open);
+      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1266,6 +1284,7 @@ export const handlers = [
       unpriced_kinds: [...new Set(ls.flatMap((l) => l.unpricedKinds))].sort(),
       ...contractParts(db, ls, total, q.share),
       seat_fees: dec(fees.total),
+      unexplained_bills: dec(unexplained.total),
     };
     return HttpResponse.json(report);
   })),
