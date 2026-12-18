@@ -12,11 +12,14 @@ the review, not a workflow, switches auto merge on (Jan, 2026-10-29).
           to GITHUB_OUTPUT. `review` reads the diff; `arm` only switches auto
           merge on, for a commit that was reviewed already, the label
           `review-waived`, a diff of only generated files or one too large
-          to read; `none` for a draft, the label `hold` (auto merge is
-          switched off again), a bug, or a review that said needs-jan.
+          to read; `none` for a draft, the label `hold`, a bug, or a review
+          that said needs-jan. For `hold` and needs-jan an auto merge left
+          on by an earlier commit is switched off, and the check fails
+          when that is refused, so such a commit never merges on it.
   after   Reads the review's structured output, posts one summary comment
           on the pull request with a marker that carries the verdict, and
-          exits 1 when the verdict is `bug`.
+          exits 1 when the verdict is `bug`, or when it is needs-jan and
+          auto merge from an earlier commit cannot be switched off.
   armed   Says whether auto merge is on, after the `arm` step.
 
 The verdict is `bug` only for a defect Claude confirmed in the changed code:
@@ -89,6 +92,31 @@ def arm(verdict: str) -> int:
     return 0
 
 
+def keep_off(reason: str) -> int:
+    """Make sure this commit cannot merge on an auto merge an earlier commit
+    switched on. Auto merge stays on across pushes, so a commit reviewed
+    needs-jan, or one pushed under the label hold, would otherwise merge as
+    soon as its checks pass. Switch it off; when that is refused (the job's
+    token may not), fail the check instead, which blocks the merge."""
+    if not auto_merge_on():
+        print(f"{reason}: auto merge stays off")
+        return 0
+    try:
+        gh("pr", "merge", PR, "--repo", REPO, "--disable-auto")
+    except subprocess.CalledProcessError as error:
+        print(f"::error::{reason}, but auto merge is still on from an earlier commit and"
+              f" switching it off failed ({error}). This check fails so the pull request"
+              " cannot merge. Switch auto merge off, or add the label review-waived"
+              " once Jan's words cover the change, then run this check again.")
+        return 1
+    if auto_merge_on():
+        print(f"::error::{reason}, but auto merge is still on after switching it off."
+              " This check fails so the pull request cannot merge.")
+        return 1
+    print(f"{reason}: auto merge switched off")
+    return 0
+
+
 def before() -> int:
     event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
     pr = event["pull_request"]
@@ -98,13 +126,8 @@ def before() -> int:
         output(mode="none", verdict="")
         return 0
     if "hold" in labels:
-        if auto_merge_on():
-            gh("pr", "merge", PR, "--repo", REPO, "--disable-auto")
-            print("Label hold: auto merge switched off")
-        else:
-            print("Label hold: auto merge stays off")
         output(mode="none", verdict="")
-        return 0
+        return keep_off("Label hold")
     if "review-waived" in labels:
         print("Label review-waived: the review does not block this pull request")
         return arm("waived")
@@ -114,9 +137,8 @@ def before() -> int:
         output(mode="none", verdict=verdict)
         return 1
     if verdict == "needs-jan":
-        print("This commit was reviewed already: needs Jan; auto merge stays off")
         output(mode="none", verdict=verdict)
-        return 0
+        return keep_off("This commit was reviewed already: needs Jan")
     if verdict in {"clean", "skipped", "unfinished"}:
         print(f"This commit was reviewed already: {verdict}")
         return arm(verdict)
@@ -207,6 +229,8 @@ def after() -> int:
         bugs = [{"title": "see the inline comments"}]
     post(verdict, str(result.get("summary") or "").strip(), bugs)
     print(f"Verdict: {verdict}")
+    if verdict == "needs-jan":
+        return keep_off("Verdict needs-jan")
     return 1 if verdict == "bug" else 0
 
 
