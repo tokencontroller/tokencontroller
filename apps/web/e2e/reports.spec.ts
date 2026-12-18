@@ -142,6 +142,41 @@ test("a seat fee on a thin base says so where it is set and read", async ({ page
   await expect(page.getByLabel("Fee per plan").getByText(/Thin base: the usage is under 5 % of the fee/)).toBeVisible();
 });
 
+// Docs: Bills, seat plans and clients. On a plan already set to All usage,
+// a thin base points to fixed shares, not back to All usage; and a month
+// with no usage at all says so, not that the plan had no messages of its own.
+test("an all-usage plan on a thin base or with no usage says what it lacked", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  const team = page.getByRole("table", { name: "Contracts" }).locator("tr").filter({ hasText: "Claude Team plan" });
+  await team.getByRole("button", { name: "Change" }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Fee of Claude Team plan/ });
+  await dialog.getByRole("button", { name: "All usage" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(team.getByText("by all usage").filter({ visible: true })).toBeVisible();
+  for (const [from, to, fee] of [["2026-03-01", "2026-03-31", "30000"], ["2026-01-01", "2026-01-31", "200"]] as const) {
+    await page.getByRole("button", { name: "Add a bill" }).click();
+    const add = page.getByRole("dialog", { name: "Add a bill" });
+    await add.getByLabel("First day").fill(from);
+    await add.getByLabel("Last day").fill(to);
+    await add.getByLabel("Plan fee").fill(fee);
+    await add.getByRole("combobox", { name: /^Currency/ }).selectOption("USD");
+    await add.getByRole("button", { name: "Add the bill" }).click();
+    await expect(add).toHaveCount(0);
+  }
+  await team.getByRole("button", { name: "Change" }).filter({ visible: true }).click();
+  await expect(dialog.getByText(/All usage still suits a chat-only plan; for a steadier split, such as by headcount, choose Fixed shares above/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await openFromMenu(page, "Reports");
+  await showMarch(page);
+  await page.getByLabel("Group by").selectOption("client");
+  await expect(page.getByLabel("Fee per plan").getByText(/Thin base: all usage this month cost under 5 % of the fee/)).toBeVisible();
+  await page.getByLabel("From").fill("2026-01-01");
+  await page.getByLabel("To", { exact: true }).fill("2026-01-31");
+  await expect(page.getByLabel("Fee per plan").getByText("no usage this month: unassigned, on no client")).toBeVisible();
+});
+
 // Docs: Bills, seat plans and clients. Fixed shares need not all go to
 // clients: 30 % of Claude Team's 200 stays on no client, as internal work.
 test("a fixed share can stay internal, on no client", async ({ page }) => {

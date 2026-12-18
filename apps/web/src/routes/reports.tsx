@@ -148,7 +148,7 @@ function ModelKey({ value }: { value: string }) {
 type SeatFeePlan = CostReport["seat_fee_plans"][number];
 
 /** What a seat plan's fee was spread over, beside the fee: the base, or that its shares are fixed. */
-function FeeBase({ plan: p, currency }: { plan: SeatFeePlan; currency: string }) {
+function FeeBase({ plan: p, currency, allUsage }: { plan: SeatFeePlan; currency: string; allUsage: boolean }) {
   const sent = (people: number | null | undefined) => (people === null || people === undefined ? "" : `, sent by ${String(people)} ${people === 1 ? "person" : "people"}`);
   const over = (what: string) =>
     p.base === null || p.base === undefined ? (
@@ -162,7 +162,9 @@ function FeeBase({ plan: p, currency }: { plan: SeatFeePlan; currency: string })
     <span className="block text-exception">
       {metered
         ? "Thin base: the provisioned models' messages cost under 5 % of the fee, so a few small runs decide who carries it. Check the models named on the bill under Bills."
-        : `Thin base: the usage is under 5 % of the fee, so a few small runs decide which client pays it. If most seats are used for chat, set ${p.split === "usage" ? "All usage or " : ""}Fixed shares on the contract under Bills.`}
+        : p.split === "all_usage"
+          ? "Thin base: all usage this month cost under 5 % of the fee, so a few small runs decide which client pays it. All usage still suits a chat-only plan; for a steadier split, such as by headcount, set Fixed shares on the contract under Bills."
+          : "Thin base: the usage is under 5 % of the fee, so a few small runs decide which client pays it. If most seats are used for chat, set All usage or Fixed shares on the contract under Bills."}
     </span>
   ) : null;
   switch (p.split) {
@@ -173,12 +175,14 @@ function FeeBase({ plan: p, currency }: { plan: SeatFeePlan; currency: string })
     case "fixed":
       return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
     default:
-      return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : <>no messages of its own: unassigned, on no client</>;
+      // A plan set to all usage has no messages of its own by design: what it lacked was any usage at all.
+      return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : allUsage ? <>no usage this month: unassigned, on no client</> : <>no messages of its own: unassigned, on no client</>;
   }
 }
 
 function CostTab({ query }: { query: ReportQuery }) {
   const report = useQuery({ queryKey: ["report-cost", query], queryFn: () => api.cost(query) });
+  const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
   const keyText = useKeyText(query.by);
   if (report.error) return <ErrorBox error={report.error} />;
   if (!report.data) return <Loading />;
@@ -214,7 +218,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label={feeTitle}>
           {feeTitle}, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
-          <Hint label={`About ${feeTitle.toLowerCase()}`}>Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays on no client until it gets one of those. Provisioned throughput on a cloud bill is a fixed fee too: it goes to each row by its share of the cost of the messages under that contract, and to no client in a month without any.</Hint>
+          <Hint label={`About ${feeTitle.toLowerCase()}`}>Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays on no client until it gets one of those. Provisioned throughput on a cloud bill is a fixed fee too: it goes to each row by its share of the cost of the messages of the provisioned models named on the bill, and to no one until they are named or in a month without any.</Hint>
           <ul className="w-full" aria-label="Fee per plan">
             {data.seat_fee_plans.map((p) => (
               <li key={`${p.contract} ${p.split}`}>
@@ -222,7 +226,7 @@ function CostTab({ query }: { query: ReportQuery }) {
                 {p.contract_kind === "metered" ? <>provisioned throughput{" "}</> : null}
                 <span className="text-ink">{data.view === "share" ? shareText(p.fee) : <Amount value={p.fee} currency={data.currency} />}</span>
                 {" · "}
-                <FeeBase plan={p} currency={data.currency} />
+                <FeeBase plan={p} currency={data.currency} allUsage={contracts.data?.find((c) => c.key === p.contract)?.fee_follows_all_usage ?? false} />
               </li>
             ))}
           </ul>
