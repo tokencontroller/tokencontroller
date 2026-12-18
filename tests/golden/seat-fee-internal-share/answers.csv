@@ -1,0 +1,9 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2026-04-05T00:00:00Z,cost,,2026-03-01,2026-03-31,,,500.00,
+2026-04-02T12:00:00Z,fees_by,,2026-03-01,2026-03-31,client,globex,150.00,
+2026-04-05T00:00:00Z,fees_by,,2026-03-01,2026-03-31,client,,60.00,
+2026-04-05T00:00:00Z,fees_by,,2026-03-01,2026-03-31,client,acme,90.00,
+2026-04-05T00:00:00Z,fees_by,,2026-03-01,2026-03-31,person,,150.00,
+2026-04-05T00:00:00Z,fees_by,,2026-03-01,2026-03-31,contract,claude-team,150.00,
+2026-04-05T00:00:00Z,fees,,2026-03-01,2026-03-31,,b2,90.00,fixed; client=acme;contract=claude-team
+2026-04-05T00:00:00Z,fees,,2026-03-01,2026-03-31,,b2,60.00,fixed; contract=claude-team
