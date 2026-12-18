@@ -12,6 +12,11 @@
 //! as idle seats or chat seats without fixed shares, leaves the fee in one
 //! part with no tags but the contract: unassigned overhead. The parts of
 //! one fee always add up to the fee.
+//!
+//! A metered contract's bill that gives a fee of its own, such as a cloud
+//! bill's provisioned throughput (ADR 0032, ADR 0038), is spread the same
+//! way (ADR 0043): over the messages under its contract in the bill's
+//! range, else unassigned. A metered contract's terms never give a fee.
 
 use std::collections::BTreeMap;
 
@@ -97,16 +102,16 @@ pub struct FeeShare {
     pub base: Option<Money>,
 }
 
-/// The fee of a flat contract's bill, when known: the bill's own, else the
-/// contract's when the bill is for one whole month. `None` for a bill of a
-/// metered contract.
+/// The fee of a bill, when known. A flat contract's bill: the bill's own,
+/// else the contract's when the bill is for one whole month. A metered
+/// contract's bill: only its own, such as provisioned throughput.
 fn fee_of(bill: &Bill, terms: Option<&ContractTerms>) -> Option<Money> {
     let kind = terms
         .map(|terms| terms.kind)
         .or(bill.contract_kind)
         .unwrap_or(ContractKind::Metered);
     if kind != ContractKind::Flat {
-        return None;
+        return bill.fee;
     }
     bill.fee.or_else(|| {
         terms
@@ -138,9 +143,10 @@ fn spread(fee: Money, weighted: Vec<(Tags, u64)>) -> Result<Option<Vec<Part>>, M
 }
 
 impl State {
-    /// Every flat contract's fee spread over tag sets, one part per tag
-    /// set, for every bill of a flat contract whose fee is known and in the
-    /// currency of the prices. The parts of one bill add up to its fee. See
+    /// Every fixed fee spread over tag sets, one part per tag set, for
+    /// every bill whose fee is known and in the currency of the prices: a
+    /// flat contract's fee, or a metered bill's own fee such as
+    /// provisioned throughput. The parts of one bill add up to its fee. See
     /// [`Self::fee_shares_at`] for fees in another currency.
     ///
     /// # Errors
@@ -891,10 +897,10 @@ mod tests {
     }
 
     #[test]
-    fn metered_bills_zero_fees_and_other_currencies_spread_nothing() {
+    fn zero_fees_and_other_currencies_spread_nothing() {
         let mut events = world(Some(flat(Some("0"), None)));
         events.push(bill("b1", "team", march(), None));
-        events.push(bill("b2", "api", march(), Some("40")));
+        events.push(bill("b2", "api", march(), None));
         assert!(fold(&events).fee_shares().unwrap().is_empty());
 
         let mut events = world(Some(flat(None, None)));
@@ -943,6 +949,47 @@ mod tests {
             by(&fold(&events), "contract", march()),
             vec![(some("seats"), usd("10"))]
         );
+    }
+
+    #[test]
+    fn a_metered_bills_own_fee_follows_its_contracts_messages() {
+        // Provisioned throughput on the api contract's bill: Mara's 30 on
+        // shop and Tom's 10 on no project are its March messages.
+        let mut events = world(Some(flat(None, None)));
+        events.push(bill("b1", "api", march(), Some("40")));
+        let state = fold(&events);
+        assert_eq!(
+            by(&state, "person", march()),
+            vec![(some("mara"), usd("30")), (some("tom"), usd("10"))]
+        );
+        assert_eq!(
+            by(&state, "contract", march()),
+            vec![(some("api"), usd("40"))]
+        );
+        assert!(
+            state
+                .fee_shares()
+                .unwrap()
+                .iter()
+                .all(|share| share.by == FeeSplitBy::Usage)
+        );
+        // A metered contract with a fee in its terms gives none to a bill
+        // without one: only the bill's own fee counts.
+        let mut terms = ContractTerms::metered("anthropic");
+        terms.fee = Some(usd("70"));
+        let mut events = world(Some(terms));
+        events.push(bill("b2", "team", march(), None));
+        assert!(fold(&events).fee_shares().unwrap().is_empty());
+        // A month with none of the contract's messages leaves it unsplit.
+        let mut events = world(Some(flat(None, None)));
+        let february = DateRange::new(date!(2026 - 02 - 01), date!(2026 - 02 - 28)).unwrap();
+        events.push(bill("b3", "api", february, Some("25")));
+        let shares = fold(&events).fee_shares().unwrap();
+        assert_eq!(shares.len(), 1);
+        let only = shares.first().unwrap();
+        assert_eq!(only.by, FeeSplitBy::Unsplit);
+        assert_eq!(only.tags, tags(&["contract=api"]));
+        assert_eq!(only.amount, usd("25"));
     }
 
     #[test]

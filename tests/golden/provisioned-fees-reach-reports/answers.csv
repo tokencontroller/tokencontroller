@@ -1,0 +1,17 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2027-01-05T00:00:00Z,cost,,2026-12-01,2026-12-31,,,9.90,
+2027-01-05T00:00:00Z,fees,,2026-11-01,2026-11-30,,bn,100.00,unsplit; contract=aws_bedrock
+2027-01-05T00:00:00Z,fees_by,,2026-11-01,2026-11-30,person,,100.00,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,person,mara,100.00,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,person,tom,100.00,
+2027-01-05T00:00:00Z,fees_by,,2026-12-01,2026-12-31,contract,aws_bedrock,200.00,
+2027-01-05T00:00:00Z,fees,person=tom,2026-12-01,2026-12-31,,b2,100.00,usage; contract=aws_bedrock;person=tom
+2027-01-05T00:00:00Z,check,,,,b2,contract,,aws_bedrock metered
+2027-01-05T00:00:00Z,check,,,,b2,bill,109.00,
+2027-01-05T00:00:00Z,check,,,,b2,messages,4.95,
+2027-01-05T00:00:00Z,check,,,,b2,unexplained,4.05,
+2027-01-05T00:00:00Z,check,,,,b2,fee,100.00,
+2027-01-05T00:00:00Z,check,,,,b2,extra usage,9.00,
+2027-01-05T00:00:00Z,check,,,,b2,covered by the plan,0.00,
+2027-01-05T00:00:00Z,check,,,,b2,same provider no contract,0.00,
+2027-01-05T00:00:00Z,check,,,,b2,contract from fallback,4.95,
