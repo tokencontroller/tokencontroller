@@ -32,6 +32,26 @@ test("an org manager reads the checks and adds a bill by hand", async ({ page })
   await expect(api.getByText("a message is wrong")).toBeVisible();
 });
 
+// Docs: Bills and reconciliation. Without Tom's hand assignment, his S4
+// (150) has no contract and stands beside both Anthropic checks; one click
+// puts it on the API bill's contract, and the API check then holds 250.
+test("messages with no contract go on a bill's contract in one click", async ({ page }) => {
+  await signIn(page, "nadia");
+  const reversed = await page.evaluate(async () => (await fetch("/api/v1/reversals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event_id: "con_seed_s4" }) })).status);
+  expect(reversed).toBe(201);
+  await page.reload();
+  await openFromMenu(page, "Bills");
+  const api = page.getByRole("group", { name: /^Anthropic API/ });
+  await expect(api.getByText("Same provider, no contract").locator("../..")).toContainText("$150.00");
+  // The seat plan's card shows the same line, but a seat plan never pays for API-key usage: no button there.
+  await expect(page.getByRole("group", { name: /^Claude Team plan/ }).getByRole("button", { name: /^Put these on/ })).toHaveCount(0);
+  await api.getByRole("button", { name: "Put these on Anthropic API" }).click();
+  await expect(api.getByRole("button", { name: "Put these on Anthropic API" })).toHaveCount(0);
+  await expect(api.getByText("Same provider, no contract").locator("../..")).toContainText("Same provider, no contract$0.00");
+  // 100 of the review bot's and S4's 150.
+  await expect(api.getByText("$250.00").first()).toBeVisible();
+});
+
 // Docs: Bills, by hand. A seat plan typed in, in euros, under a new contract
 // named in plain words: its check shows at once, in the organization's
 // reporting currency (US dollars here) with the bill as invoiced beside it,

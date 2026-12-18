@@ -179,6 +179,33 @@ pub const AGENT_HARNESS: &str = "agent_harness";
 /// claude.ai or Console sign-in, and nothing for an API key.
 pub const SIGNED_IN_ORGANIZATION: &str = "organization.id";
 
+/// The signal Claude Code reports its route in: `firstParty` for
+/// Anthropic's own API, whether signed in or with an API key, else the
+/// cloud it went through, such as `bedrock`.
+pub const CLAUDE_CODE_ROUTE: &str = "anthropic.provider";
+
+/// The signal the Claude Code mod and tc send for how a session was signed
+/// in when it started, such as `claude.ai` or `api-key`.
+pub const SIGN_IN: &str = "sign_in";
+
+/// Whether the agent reported that the message was sent with an API key
+/// (ADR 0045): the mod or tc says `sign_in: api-key`, or Claude Code
+/// reports Anthropic's own route (`anthropic.provider: firstParty`) and
+/// names no signed-in organization, which it names on every message of a
+/// claude.ai or Console sign-in. Nothing is guessed: a message that
+/// reports neither is not one.
+#[must_use]
+pub fn sent_with_api_key(message: &Message) -> bool {
+    if named(&message.signals, SIGNED_IN_ORGANIZATION).is_some_and(|id| !id.trim().is_empty()) {
+        return false;
+    }
+    match named(&message.signals, SIGN_IN) {
+        Some(kind) => kind.trim().eq_ignore_ascii_case("api-key"),
+        None => named(&message.signals, CLAUDE_CODE_ROUTE)
+            .is_some_and(|route| route.trim() == "firstParty"),
+    }
+}
+
 /// The rule we ship on how an agent was signed in: a message whose agent
 /// names the Anthropic organization it was signed in with goes to that
 /// organization's own contract, `anthropic-` and the first eight characters
@@ -543,6 +570,55 @@ mod tests {
         assert_eq!(with(serde_json::json!("6f1e2a3g-0000")), None);
         assert_eq!(with(serde_json::json!(12_345_678)), None);
         assert_eq!(signed_in_contract(&message("mara")), None);
+    }
+
+    #[test]
+    fn an_api_key_is_read_only_from_what_the_agent_reports() {
+        let with = |signals: &[(&str, &str)]| {
+            let mut message = message("mara");
+            for (name, value) in signals {
+                message
+                    .signals
+                    .other
+                    .insert((*name).to_owned(), serde_json::json!(value));
+            }
+            sent_with_api_key(&message)
+        };
+        assert!(with(&[(CLAUDE_CODE_ROUTE, "firstParty")]));
+        assert!(with(&[(CLAUDE_CODE_ROUTE, " firstParty ")]));
+        assert!(with(&[(SIGN_IN, "api-key")]));
+        assert!(with(&[
+            (SIGN_IN, "API-Key"),
+            (CLAUDE_CODE_ROUTE, "firstParty")
+        ]));
+        assert!(with(&[
+            (CLAUDE_CODE_ROUTE, "firstParty"),
+            (SIGNED_IN_ORGANIZATION, " ")
+        ]));
+        // A sign-in names its organization, or says what it was.
+        assert!(!with(&[
+            (CLAUDE_CODE_ROUTE, "firstParty"),
+            (SIGNED_IN_ORGANIZATION, "6f1e2a3b-0000")
+        ]));
+        assert!(!with(&[
+            (SIGN_IN, "api-key"),
+            (SIGNED_IN_ORGANIZATION, "6f1e2a3b")
+        ]));
+        assert!(!with(&[
+            (SIGN_IN, "claude.ai"),
+            (CLAUDE_CODE_ROUTE, "firstParty")
+        ]));
+        // A cloud's route, or nothing reported, is no API key.
+        assert!(!with(&[(CLAUDE_CODE_ROUTE, "bedrock")]));
+        assert!(!with(&[(SIGN_IN, "bedrock")]));
+        assert!(!with(&[]));
+        // A route read from the resource counts as well.
+        let mut message = message("mara");
+        message
+            .signals
+            .resource
+            .insert(CLAUDE_CODE_ROUTE.to_owned(), "firstParty".to_owned());
+        assert!(sent_with_api_key(&message));
     }
 
     #[test]

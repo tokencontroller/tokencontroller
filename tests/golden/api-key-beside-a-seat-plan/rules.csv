@@ -1,0 +1,2 @@
+id,recorded_at,name,scope,order,signal,pattern,then
+r1,2026-12-01T00:00:00Z,team sign-in,organization,10,resource organization.id,^85249816,tag contract=claude-team

@@ -1,0 +1,13 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2026-12-05T00:00:00Z,contracts,,,,,L1/1,,none; provider anthropic
+2026-12-05T00:00:00Z,contracts,,,,,S1/1,,claude-team by rule; provider anthropic
+2026-12-05T00:00:00Z,contracts,,,,,X1/1,,claude-team by fallback; provider anthropic
+2026-12-11T00:00:00Z,contracts,,,,,L1/1,,anthropic-api by fallback; provider anthropic
+2026-12-11T00:00:00Z,contracts,,,,,S1/1,,claude-team by rule; provider anthropic
+2026-12-11T00:00:00Z,contracts,,,,,X1/1,,none; provider anthropic
+2026-12-11T00:00:00Z,check,,,,b2,contract,,anthropic-api metered
+2026-12-11T00:00:00Z,check,,,,b2,bill,6.00,
+2026-12-11T00:00:00Z,check,,,,b2,messages,6.00,
+2026-12-11T00:00:00Z,check,,,,b2,unexplained,0.00,
+2026-12-11T00:00:00Z,check,,,,b2,same provider no contract,3.00,
+2026-12-11T00:00:00Z,check,,,,b2,contract from fallback,6.00,

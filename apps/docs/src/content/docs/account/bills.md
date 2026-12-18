@@ -76,6 +76,8 @@ Each check carries one word for where it stands: _no usage yet_ while no message
 
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 
+Claude Code run with an API key (no Claude sign-in) lands on your Anthropic API bill's contract by itself, even beside a Claude Team plan: a seat plan never pays for API-key usage. When _Same provider, no contract_ still holds money, such as a script that reports only its provider, an org manager chooses _Put these on_ the bill's contract under that line of a pay-as-you-go bill. It sets the contract on every session with such a message in the bill's days, as the [review list](/attribute/review#contract) does for your own sessions.
+
 Under the checks, _Contracts_ lists every contract of the organization with its provider, whether it is metered or on a plan, a flat contract's fee per month (the contract's own, else the fee of its latest bill) and how that fee goes to clients.
 
 ## Seat plans and clients {#seat-fees}

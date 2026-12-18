@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { costOf, dec, decFull, feeParts, lines, messageCost, planOf, sessionView, visibleLines } from "./fold";
+import { contractOf, costOf, dec, decFull, feeParts, lines, messageCost, planOf, sentWithApiKey, sessionView, visibleLines } from "./fold";
 import { createDb, emails } from "./seed";
 
 // The mocks answer the worked month of the docs (How it works, A worked
@@ -89,5 +89,29 @@ describe("exact amounts in the mocks", () => {
     expect(decFull(12_500_000_000)).toBe("12.50");
     expect(decFull(-105_000_000)).toBe("-0.105");
     expect(decFull(0)).toBe("0.00");
+  });
+});
+
+// ADR 0045: an API key is read only from what the agent reports, and its
+// message falls back past a seat plan onto the provider's metered contract.
+describe("an API key's message", () => {
+  test("is read from the sign-in or Claude Code's route with no organization", () => {
+    expect(sentWithApiKey({ "anthropic.provider": "firstParty" })).toBe(true);
+    expect(sentWithApiKey({ sign_in: "api-key" })).toBe(true);
+    expect(sentWithApiKey({ "anthropic.provider": "firstParty", "organization.id": "6f1e2a3b" })).toBe(false);
+    expect(sentWithApiKey({ sign_in: "claude.ai", "anthropic.provider": "firstParty" })).toBe(false);
+    expect(sentWithApiKey({ "anthropic.provider": "bedrock" })).toBe(false);
+    expect(sentWithApiKey({})).toBe(false);
+  });
+
+  test("lands on the metered contract beside the seat plan", () => {
+    const db = createDb();
+    db.contractAssignments = [];
+    const s4 = db.sessions.find((s) => s.session_id === "seed-s4");
+    const m = s4?.messages[0];
+    if (!s4 || !m) throw new Error("no seed-s4");
+    expect(contractOf(db, s4, m)).toBeNull();
+    s4.signals = { ...s4.signals, "anthropic.provider": "firstParty" };
+    expect(contractOf(db, s4, m)).toEqual({ key: "anthropic-api", by: "fallback" });
   });
 });
