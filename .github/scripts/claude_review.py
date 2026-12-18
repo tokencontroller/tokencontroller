@@ -24,7 +24,8 @@ the review, not a workflow, switches auto merge on (Jan, 2026-10-29).
 
 The verdict is `bug` only for a defect Claude confirmed in the changed code:
 wrong output, a crash, data loss or a security hole. `needs-jan` is a change
-the owner has to say yes to; it blocks nothing, but auto merge stays off
+the owner has to say yes to; it blocks nothing (unless an earlier commit's auto merge cannot be
+switched off, then the check fails), but auto merge stays off
 until a thread with Jan's words switches it on. Everything else is `clean`,
 with suggestions as inline comments that block nothing.
 """
