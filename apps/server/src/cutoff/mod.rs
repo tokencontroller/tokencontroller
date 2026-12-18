@@ -160,7 +160,7 @@ mod tests {
     fn the_last_cutoff_not_reversed_is_in_force() {
         let log = Log {
             organization_id: uuid::Uuid::nil(),
-            events: vec![
+            events: std::sync::Arc::new(vec![
                 Event::new(
                     "cut_1",
                     datetime!(2026-04-01 00:00 UTC),
@@ -179,7 +179,7 @@ mod tests {
                     Record::Reversal(tokencontroller_core::EventId::new("cut_2").unwrap()),
                 )
                 .unwrap(),
-            ],
+            ]),
         };
         let now = view(&log, datetime!(2026-04-04 00:00 UTC));
         assert_eq!(now.cutoff, Some(date!(2026 - 03 - 31)));

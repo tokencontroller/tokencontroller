@@ -907,3 +907,90 @@ async fn what_a_reread_adds_from_an_earlier_record_leaves_todays_limit_alone(poo
     .unwrap();
     assert_eq!(live.new_messages, 2);
 }
+
+/// A server reads an organization's log whole once, then only the rows
+/// added since, also rows another server wrote, and hands out the same
+/// list while nothing changed.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_kept_log_reads_only_the_rows_added_since(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let logs = &kestrel.state.logs;
+    let first = Log::load(&kestrel.state, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert_eq!((logs.whole_reads(), logs.tail_reads()), (1, 0));
+    let again = Log::load(&kestrel.state, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&first.events, &again.events));
+    assert_eq!((logs.whole_reads(), logs.tail_reads()), (1, 1));
+
+    // Another server records telemetry; this one sees it on its next load.
+    let other = AppState::new(pool.clone(), config(), Arc::new(NoExtension));
+    let calls = vec![call(
+        "s1",
+        "msg_1",
+        datetime!(2026-10-05 09:00 UTC),
+        1_000_000,
+    )];
+    store::store_telemetry(&other, kestrel.organization_id, calls)
+        .await
+        .unwrap();
+    let after = Log::load(&kestrel.state, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        after.events.len(),
+        first.events.len().checked_add(1).unwrap()
+    );
+    assert_eq!((logs.whole_reads(), logs.tail_reads()), (1, 2));
+    let fold = after.fold(datetime!(2027-01-01 00:00 UTC)).unwrap();
+    let cost = fold.cost(&Filter(Tags::new()), OCTOBER).unwrap();
+    assert_eq!(cost.amount, usd("10.00"));
+    // Telemetry checked the new call without the log's messages.
+    assert_eq!(other.logs.whole_reads(), 1);
+    assert_eq!(
+        Log::load_reference(&other, kestrel.organization_id)
+            .await
+            .unwrap()
+            .events
+            .iter()
+            .filter(|event| matches!(event.record, Record::Message(_) | Record::Activity(_)))
+            .count(),
+        0
+    );
+}
+
+/// A managed price that changes reaches a log the server kept.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_changed_managed_price_reaches_a_kept_log(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    record(
+        &kestrel,
+        vec![call(
+            "s1",
+            "msg_1",
+            datetime!(2026-10-05 09:00 UTC),
+            1_000_000,
+        )],
+    )
+    .await
+    .unwrap();
+    let before = fold(&kestrel).await.unwrap();
+    let cost = before.cost(&Filter(Tags::new()), OCTOBER).unwrap();
+    assert_eq!(cost.amount, usd("10.00"));
+    price_table::store_managed(
+        &pool,
+        &[price("claude-sonnet-5", TokenKind::INPUT, "20").unwrap()],
+    )
+    .await
+    .unwrap();
+    let after = fold(&kestrel).await.unwrap();
+    let cost = after.cost(&Filter(Tags::new()), OCTOBER).unwrap();
+    assert_eq!(cost.amount, usd("20.00"));
+    assert_eq!(
+        kestrel.state.logs.whole_reads(),
+        2,
+        "the log and its reference part"
+    );
+}

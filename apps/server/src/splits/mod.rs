@@ -361,7 +361,7 @@ mod tests {
         let target = SplitTarget::Session(SessionId::new("S1").unwrap());
         let mut log = Log {
             organization_id: uuid::Uuid::nil(),
-            events: Vec::new(),
+            events: std::sync::Arc::default(),
         };
         let at = time::macros::datetime!(2026-03-01 10:00 UTC);
         let first = event_for(
@@ -372,7 +372,7 @@ mod tests {
         )
         .unwrap();
         assert!(first.supersedes.is_none());
-        log.events.push(first.clone());
+        std::sync::Arc::make_mut(&mut log.events).push(first.clone());
         let second = event_for(
             &log,
             Split::whole(target.clone(), tokencontroller_core::Tags::new()),
@@ -385,7 +385,7 @@ mod tests {
             second.recorded_at > first.recorded_at,
             "dated after what it supersedes"
         );
-        log.events.push(second.clone());
+        std::sync::Arc::make_mut(&mut log.events).push(second.clone());
         assert_eq!(live_split_event(&log, &target).unwrap().id, second.id);
         let split = match &second.record {
             Record::Split(split) => Some(split),

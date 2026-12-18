@@ -478,8 +478,9 @@ pub async fn store_received_entries(
                 &log,
                 at.saturating_add(time::Duration::microseconds(1)),
             )?;
-            log.events.extend(messages.iter().cloned());
-            log.events.extend(splits.iter().cloned());
+            let events = std::sync::Arc::make_mut(&mut log.events);
+            events.extend(messages.iter().cloned());
+            events.extend(splits.iter().cloned());
             new_events.extend(messages);
             new_events.extend(splits);
             if let Some(local_id) = &checked.entry.local_id {
@@ -790,7 +791,6 @@ pub async fn store_received_telemetry(
     let received = received.as_deref();
     let limit = quota::limit_unless(state, organization_id, reread).await?;
     quota::check(state, organization_id, limit.as_ref(), 0).await?;
-    let log = Log::load(state, organization_id).await?;
     let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
     let now = OffsetDateTime::now_utc();
     let mut outcome = TelemetryOutcome::default();
@@ -831,11 +831,15 @@ pub async fn store_received_telemetry(
         new_events.push(event);
         outcome.new_messages = outcome.new_messages.saturating_add(1);
     }
-    let mut activity_ids = BTreeSet::new();
+    let mut read = Vec::with_capacity(activities.len());
     for activity in &activities {
         let person = Person::of(&people, &activity.person_ids, pinned)?;
-        let (id, record) = telemetry_activity(activity, &person, received)?;
-        if log.find(&id).is_some() || !activity_ids.insert(id.clone()) {
+        read.push(telemetry_activity(activity, &person, received)?);
+    }
+    let ids: Vec<String> = read.iter().map(|(id, _)| id.clone()).collect();
+    let mut activity_ids = events::existing_ids(&state.db, organization_id, &ids).await?;
+    for (id, record) in read {
+        if !activity_ids.insert(id.clone()) {
             continue;
         }
         new_events.push(
@@ -853,7 +857,7 @@ pub async fn store_received_telemetry(
     if new_events.is_empty() {
         return Ok(outcome);
     }
-    log.check_with(&new_events)?;
+    check_telemetry(state, organization_id, &new_events).await?;
     quota::check(
         state,
         organization_id,
@@ -863,6 +867,28 @@ pub async fn store_received_telemetry(
     .await?;
     append_telemetry(&state.db, organization_id, &new_events, &rows).await?;
     Ok(outcome)
+}
+
+/// Checks telemetry's new messages and activities against the log without
+/// its messages and activities: they carry no splits and supersede nothing,
+/// so the rest of the log is all that can refuse them, and a burst of
+/// telemetry never holds the whole log. Should that check fail, the whole
+/// log decides, as for every other write.
+async fn check_telemetry(
+    state: &AppState,
+    organization_id: Uuid,
+    new_events: &[Event],
+) -> Result<(), ApiError> {
+    if Log::load_reference(state, organization_id)
+        .await?
+        .check_with(new_events)
+        .is_ok()
+    {
+        return Ok(());
+    }
+    Log::load(state, organization_id)
+        .await?
+        .check_with(new_events)
 }
 
 /// Appends telemetry's events and remembers which event holds each model
