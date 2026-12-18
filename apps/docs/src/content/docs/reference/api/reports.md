@@ -50,9 +50,9 @@ Authorization: Bearer tc_read_…
   "total": "950.00",
   "total_exact": "950.00",
   "rows": [
-    { "key": null, "title": null, "amount": "250.00", "amount_exact": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "0.00", "unexplained_bills": "20.00", "with_fees": "270.00" },
-    { "key": "KD-1", "title": "Checkout redesign", "amount": "580.00", "amount_exact": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "200.00", "unexplained_bills": "0.00", "with_fees": "780.00" },
-    { "key": "KD-2", "title": "Returns portal", "amount": "120.00", "amount_exact": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "0.00", "unexplained_bills": "0.00", "with_fees": "120.00" }
+    { "key": null, "title": null, "amount": "250.00", "amount_exact": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "0.00", "unexplained_bills": "20.00", "paid_by_fees": "0.00", "with_fees": "270.00" },
+    { "key": "KD-1", "title": "Checkout redesign", "amount": "580.00", "amount_exact": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "200.00", "unexplained_bills": "0.00", "paid_by_fees": "350.00", "with_fees": "430.00" },
+    { "key": "KD-2", "title": "Returns portal", "amount": "120.00", "amount_exact": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "0.00", "unexplained_bills": "0.00", "paid_by_fees": "0.00", "with_fees": "120.00" }
   ],
   "count_errors": 0,
   "not_priced_models": [],
@@ -63,7 +63,8 @@ Authorization: Bearer tc_read_…
   "no_contract": "0.00",
   "seat_fees": "200.00",
   "unexplained_bills": "20.00",
-  "with_fees": "1170.00",
+  "paid_by_fees": "350.00",
+  "with_fees": "820.00",
   "seat_fee_plans": [
     { "contract": "claude-team", "split": "usage", "fee": "200.00", "fixed_by": null, "base": "400.00", "people": 1, "thin_base": false }
   ]
@@ -80,7 +81,7 @@ The rows of one grouping add up to `total`: 250 + 580 + 120 = 950. `amount` and 
 
 `unexplained_bills` is what the bills whose range starts in the range have that no message explains, by their [check](/reference/api/bills#reconciliation): the 20 of the `anthropic-api` bill, 270 against 250 of messages. Each part carries only its contract, so it is on the contract's row grouped by `contract`, and on the row with `key: null` otherwise; a filter that names another tag leaves it out. Beside `total`, never in it, `null` on a row where `seat_fees` is.
 
-`title` is the title on record of a row's value when the grouping is a tag or attribute name, such as `Acme GmbH` for client `acme`, else `null`. `with_fees` adds a row's cost, seat fees and what no message explains: all the money on that row, such as what to invoice a client. It is `null` in the share view and where `seat_fees` is; the report's own `with_fees` is the sum over all rows. The CSV has the columns `key`, `title`, `amount`, `share`, `messages`, `seat_fees`, `unexplained_bills` and `with_fees`.
+`title` is the title on record of a row's value when the grouping is a tag or attribute name, such as `Acme GmbH` for client `acme`, else `null`. `paid_by_fees` is the part of a row's cost that a seat plan's fee in the report already pays: the price-table cost of its messages on the plan, less their part of the plan bill's extra usage. `with_fees` is the row's cost less `paid_by_fees`, plus its seat fees and what no message explains: all the money on that row, each message once, such as what to invoice a client. Above, KD-1's 580 holds S1's 400 on Claude Team, whose bill of 250 was the fee of 200 and 50 of extra usage, so 350 of it is in the fee: 580 − 350 + 200 = 430. Both are `null` in the share view and where `seat_fees` is; the report's own figures are the sums over all rows, and its `with_fees` is what the bills charged (270 + 300 + 250) plus the cost of any usage no bill covers yet. The CSV has the columns `key`, `title`, `amount`, `share`, `messages`, `seat_fees`, `unexplained_bills`, `paid_by_fees` and `with_fees`.
 
 `count_errors` are messages in the range with no counts. `not_priced_yet` counts the messages whose price is not certain yet, with their tokens added up by kind, such as `{"messages": 3, "tokens": {"input": 41200, "output": 6100}}`, and `not_priced_models` names their models; they are not in `total`, and show as their own line, never as zero. `unpriced_kinds` are token kinds with tokens and no price row, such as `cache_write_12h` before the table has a row for it: they are left out, and the rest of each message is priced. A kind that is already inside another, such as OpenAI's reasoning tokens inside output, should not be sent at all; see [Usage objects](/reference/token-entry#usage). See [Not priced yet](/reference/pricing-tables#unknown).
 

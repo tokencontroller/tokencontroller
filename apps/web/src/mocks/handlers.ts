@@ -365,6 +365,28 @@ function besideCost(me: Member, db: Db, all: { on: string; tags: Tags; nanos: nu
   return { rows, total };
 }
 
+/**
+ * What plans' fees pay of each line's cost (reports/plan_usage.rs): a line
+ * on a flat contract whose bill starts in the window, less its part of the
+ * bill's extra usage. Zero for every other line.
+ */
+function paidByFees(db: Db, w: { from: string; to: string }) {
+  const bills = db.bills.flatMap((b) => {
+    if (b.from < w.from || b.from > w.to) return [];
+    const check = reconciliationOf(db, b);
+    if (!check || check.contract_kind !== "flat" || check.fee === null) return [];
+    const messages = parseDec(check.messages);
+    const extra = check.extra_usage === null ? 0 : parseDec(check.extra_usage);
+    return [{ contract: b.contract, from: b.from, to: b.to, keep: messages ? extra / messages : 0 }];
+  });
+  return (l: ReturnType<typeof lines>[number]) => {
+    const bill = bills.find((b) => l.contract?.key === b.contract && l.day >= b.from && l.day <= b.to);
+    if (!bill || db.contracts.find((c) => c.key === bill.contract)?.kind !== "flat") return 0;
+    const cost = costOf([l]);
+    return Math.round(cost - cost * bill.keep);
+  };
+}
+
 /** On a plan, metered and no contract: the cost report's parts by contract kind. */
 function contractParts(db: Db, ls: ReturnType<typeof lines>, total: number, share: boolean) {
   const kindOf = (l: (typeof ls)[number]) => (l.contract ? (db.contracts.find((c) => c.key === l.contract?.key)?.kind ?? "metered") : null);
@@ -1331,8 +1353,11 @@ export const handlers = [
     const grouped = groups(ls, q.by);
     const unexplained = unexplainedBills(db, me, q.filter, w, q.by);
     for (const key of [...(fees.rows?.keys() ?? []), ...(unexplained.rows?.keys() ?? [])]) if (!grouped.has(key)) grouped.set(key, []);
+    const paidOf = paidByFees(db, w);
+    const paidTotal = ls.reduce((sum, l) => sum + paidOf(l), 0);
     const rows = [...grouped.entries()].map(([key, group]) => {
       const amount = costOf(group);
+      const paid = group.reduce((sum, l) => sum + paidOf(l), 0);
       const share = total ? (amount / total).toFixed(6) : "0";
       const fee = fees.rows ? (fees.rows.get(key) ?? 0) : null;
       const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
@@ -1340,8 +1365,10 @@ export const handlers = [
       const unexplained_bills = open === null ? null : q.share ? (unexplained.total ? (open / unexplained.total).toFixed(6) : "0") : dec(open);
       // The value's title on record when the grouping is a tag or attribute name (reports/mod.rs `title_of`).
       const title = key === null || !q.by ? null : (db.tagValues.find((t) => t.name === q.by && t.key === key)?.title ?? db.attributeValues.find((a) => a.name === q.by && a.key === key)?.title ?? null);
-      const with_fees = fee === null || open === null || q.share ? null : dec(amount + fee + open);
-      return { key, title, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills, with_fees };
+      // Usage a plan's fee paid counts once, inside the fee.
+      const with_fees = fee === null || open === null || q.share ? null : dec(amount - paid + fee + open);
+      const paid_by_fees = with_fees === null ? null : dec(paid);
+      return { key, title, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills, paid_by_fees, with_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1362,7 +1389,8 @@ export const handlers = [
       seat_fees: dec(fees.total),
       seat_fee_plans: fees.seatPlans(q.share),
       unexplained_bills: dec(unexplained.total),
-      with_fees: dec(total + fees.total + unexplained.total),
+      paid_by_fees: dec(paidTotal),
+      with_fees: dec(total - paidTotal + fees.total + unexplained.total),
     };
     return HttpResponse.json(report);
   })),

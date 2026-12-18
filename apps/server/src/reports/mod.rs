@@ -9,6 +9,7 @@
 //! folder.
 
 pub mod csv;
+mod plan_usage;
 
 use std::collections::BTreeMap;
 
@@ -118,10 +119,18 @@ pub struct CostRow {
     /// it, such as model or day.
     #[schema(example = "20.00")]
     pub unexplained_bills: Option<String>,
-    /// The cost, the seat fees and what no message explains together:
-    /// everything the row carries, such as what to invoice a client.
-    /// `null` in the share view and when the grouping cannot hold fees.
-    #[schema(example = "810.00")]
+    /// The part of `amount` a plan's fee in this report already pays: the
+    /// price-table cost of messages on a seat plan, less their part of the
+    /// plan's extra usage. Left out of `with_fees`, so plan usage counts
+    /// once, inside the fee. `null` as `with_fees` is.
+    #[schema(example = "400.00")]
+    pub paid_by_fees: Option<String>,
+    /// The cost less `paid_by_fees`, plus the seat fees and what no message
+    /// explains: everything the row carries, such as what to invoice a
+    /// client. The rows add up to what the bills charged plus the cost of
+    /// usage no bill covers yet. `null` in the share view and when the
+    /// grouping cannot hold fees.
+    #[schema(example = "600.00")]
     pub with_fees: Option<String>,
 }
 
@@ -192,9 +201,14 @@ pub struct CostReport {
     /// Each seat plan's fee in `seat_fees` and what it was spread over, so
     /// a reader can tell a fee that follows usage from fixed shares.
     pub seat_fee_plans: Vec<SeatFeePlan>,
-    /// `total`, `seat_fees` and `unexplained_bills` together: all the money
-    /// of the range in the filter, the total of the rows' `with_fees`.
-    #[schema(example = "1170.00")]
+    /// The part of `total` the plans' fees already pay, the total of the
+    /// rows' `paid_by_fees`.
+    #[schema(example = "400.00")]
+    pub paid_by_fees: String,
+    /// `total` less `paid_by_fees`, plus `seat_fees` and
+    /// `unexplained_bills`: all the money of the range in the filter, each
+    /// message once, the total of the rows' `with_fees`.
+    #[schema(example = "770.00")]
     pub with_fees: String,
 }
 
@@ -798,6 +812,7 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
             ("messages", "/messages"),
             ("seat_fees", "/seat_fees"),
             ("unexplained_bills", "/unexplained_bills"),
+            ("paid_by_fees", "/paid_by_fees"),
             ("with_fees", "/with_fees"),
         ],
         &report.rows,
@@ -811,6 +826,7 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
         empty(),
         report.seat_fees.clone(),
         report.unexplained_bills.clone(),
+        report.paid_by_fees.clone(),
         report.with_fees.clone(),
     ]);
     for (key, amount) in [
@@ -827,6 +843,7 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
             empty(),
             empty(),
             empty(),
+            empty(),
         ]);
     }
     file.row([
@@ -835,6 +852,7 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
         empty(),
         empty(),
         report.not_priced_yet.messages.to_string(),
+        empty(),
         empty(),
         empty(),
         empty(),
@@ -908,21 +926,7 @@ pub async fn cost(
         .contract_kinds_of(lines.iter().copied())
         .map_err(|error| ApiError::Internal(error.into()))?;
     let rates = bill_rates(state, &setup.fold).await?;
-    // Seat fees and what bills leave unexplained belong to no agent,
-    // model or label: a line filter leaves them out.
-    let by_lines = !setup.lines.lines.is_empty();
-    let fees = if by_lines {
-        SeatFees::of_parts(&setup, std::iter::empty())?
-    } else {
-        SeatFees::of(&setup, &rates)?
-    };
-    fees.add_rows(&mut groups, setup.fold.currency());
-    let unexplained = if by_lines {
-        SeatFees::of_parts(&setup, std::iter::empty())?
-    } else {
-        SeatFees::of_parts(&setup, unexplained_parts(&setup, &rates)?)?
-    };
-    unexplained.add_rows(&mut groups, setup.fold.currency());
+    let beside = beside_cost(&setup, &rates, &lines, &mut groups)?;
     let kind_total = |kind: Option<ContractKind>| {
         kinds
             .iter()
@@ -938,6 +942,7 @@ pub async fn cost(
     };
     let mut rows = Vec::with_capacity(groups.len());
     for (key, (amount, messages)) in &groups {
+        let (paid_by_fees, with_fees) = beside.row(&setup, key.as_ref(), *amount)?;
         rows.push(CostRow {
             key: key.clone(),
             title: setup.title_of(key.as_ref()),
@@ -945,9 +950,10 @@ pub async fn cost(
             amount_exact: setup.money_full(*amount)?,
             share: share_text(amount.nanos(), total.nanos()),
             messages: messages.len(),
-            seat_fees: fees.row(&setup, key.as_ref())?,
-            unexplained_bills: unexplained.row(&setup, key.as_ref())?,
-            with_fees: with_fees(&setup, *amount, &fees, &unexplained, key.as_ref())?,
+            seat_fees: beside.fees.row(&setup, key.as_ref())?,
+            unexplained_bills: beside.unexplained.row(&setup, key.as_ref())?,
+            paid_by_fees,
+            with_fees,
         });
     }
     Ok(CostReport {
@@ -977,10 +983,52 @@ pub async fn cost(
         on_a_plan: part(cost.on_a_plan)?,
         metered: part(kind_total(Some(ContractKind::Metered)))?,
         no_contract: part(kind_total(None))?,
-        seat_fees: setup.money(fees.total)?,
-        seat_fee_plans: fees.plans(&setup)?,
-        unexplained_bills: setup.money(unexplained.total)?,
-        with_fees: setup.money(added(total, fees.total, unexplained.total)?)?,
+        seat_fees: setup.money(beside.fees.total)?,
+        seat_fee_plans: beside.fees.plans(&setup)?,
+        unexplained_bills: setup.money(beside.unexplained.total)?,
+        paid_by_fees: setup.money(beside.paid_total)?,
+        with_fees: setup.money(beside.with_fees(total)?)?,
+    })
+}
+
+/// What a cost report shows beside the cost of its lines.
+struct Beside {
+    fees: SeatFees,
+    unexplained: SeatFees,
+    /// What plan fees pay of each row's cost, and in all.
+    paid: BTreeMap<Option<String>, Money>,
+    paid_total: Money,
+}
+
+/// The seat fees, what bills leave unexplained and what plan fees pay of
+/// the cost, with a row in `groups` for each value the first two reach.
+fn beside_cost(
+    setup: &Setup,
+    rates: &BTreeMap<EventId, ExchangeRate>,
+    lines: &[&Line],
+    groups: &mut Groups,
+) -> Result<Beside, ApiError> {
+    // Seat fees and what bills leave unexplained belong to no agent,
+    // model or label: a line filter leaves them out.
+    if !setup.lines.lines.is_empty() {
+        return Ok(Beside {
+            fees: SeatFees::of_parts(setup, std::iter::empty())?,
+            unexplained: SeatFees::of_parts(setup, std::iter::empty())?,
+            paid: BTreeMap::new(),
+            paid_total: Money::zero(setup.fold.currency()),
+        });
+    }
+    let fees = SeatFees::of(setup, rates)?;
+    fees.add_rows(groups, setup.fold.currency());
+    let unexplained = SeatFees::of_parts(setup, unexplained_parts(setup, rates)?)?;
+    unexplained.add_rows(groups, setup.fold.currency());
+    let plan_bills = plan_usage::plan_bills(setup, rates)?;
+    let (paid, paid_total) = plan_usage::paid_by_fees(setup, lines, &plan_bills)?;
+    Ok(Beside {
+        fees,
+        unexplained,
+        paid,
+        paid_total,
     })
 }
 
@@ -991,20 +1039,45 @@ fn added(cost: Money, fees: Money, open: Money) -> Result<Money, ApiError> {
         .map_err(|error| ApiError::Internal(error.into()))
 }
 
-/// A row's cost with its seat fees and what no message explains, in the
-/// money view where the grouping holds both.
-fn with_fees(
-    setup: &Setup,
-    amount: Money,
-    fees: &SeatFees,
-    unexplained: &SeatFees,
-    key: Option<&String>,
-) -> Result<Option<String>, ApiError> {
-    match (fees.row_money(key), unexplained.row_money(key)) {
-        (Some(fee), Some(open)) if !setup.share => {
-            Ok(Some(setup.money(added(amount, fee, open)?)?))
+impl Beside {
+    /// A row's `paid_by_fees` and `with_fees`: its cost less what plan
+    /// fees pay of it, with its seat fees and what no message explains.
+    /// Both `None` in the share view and where the grouping cannot hold
+    /// fees.
+    fn row(
+        &self,
+        setup: &Setup,
+        key: Option<&String>,
+        amount: Money,
+    ) -> Result<(Option<String>, Option<String>), ApiError> {
+        let (Some(fee), Some(open)) = (self.fees.row_money(key), self.unexplained.row_money(key))
+        else {
+            return Ok((None, None));
+        };
+        if setup.share {
+            return Ok((None, None));
         }
-        _ => Ok(None),
+        let paid = self
+            .paid
+            .get(&key.cloned())
+            .copied()
+            .unwrap_or_else(|| Money::zero(setup.fold.currency()));
+        let beyond = amount
+            .checked_sub(paid)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        Ok((
+            Some(setup.money(paid)?),
+            Some(setup.money(added(beyond, fee, open)?)?),
+        ))
+    }
+
+    /// The report's `with_fees`: its `total` less what plan fees pay, with
+    /// all the fees and what no message explains.
+    fn with_fees(&self, total: Money) -> Result<Money, ApiError> {
+        let beyond = total
+            .checked_sub(self.paid_total)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        added(beyond, self.fees.total, self.unexplained.total)
     }
 }
 
@@ -1041,6 +1114,31 @@ async fn bill_rates(
     Ok(rates)
 }
 
+/// A bill in the fold's currency, at its rate; `None` while that rate is
+/// not known.
+fn bill_in_fold(
+    setup: &Setup,
+    bill: &tokencontroller_core::Recorded<tokencontroller_core::Bill>,
+    rates: &BTreeMap<EventId, ExchangeRate>,
+) -> Result<Option<tokencontroller_core::Bill>, ApiError> {
+    let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+    let rate = if bill.value.amount.currency() == setup.fold.currency() {
+        ExchangeRate::identity(setup.fold.currency())
+    } else {
+        match rates.get(&bill.id) {
+            Some(rate) => *rate,
+            None => return Ok(None),
+        }
+    };
+    let convert = |money: Money| rate.convert(money).map_err(internal);
+    Ok(Some(tokencontroller_core::Bill {
+        amount: convert(bill.value.amount)?,
+        fee: bill.value.fee.map(convert).transpose()?,
+        extra_usage: bill.value.extra_usage.map(convert).transpose()?,
+        ..bill.value.clone()
+    }))
+}
+
 /// What each bill whose range starts in the window has that no message
 /// explains, as a part with only its contract, in the fold's currency: the
 /// money paid that no usage accounts for yet. Bills in a currency with no
@@ -1055,20 +1153,8 @@ fn unexplained_parts(
         if !setup.window.contains(bill.value.range.from) {
             continue;
         }
-        let rate = if bill.value.amount.currency() == setup.fold.currency() {
-            ExchangeRate::identity(setup.fold.currency())
-        } else {
-            match rates.get(&bill.id) {
-                Some(rate) => *rate,
-                None => continue,
-            }
-        };
-        let convert = |money: Money| rate.convert(money).map_err(internal);
-        let in_fold = tokencontroller_core::Bill {
-            amount: convert(bill.value.amount)?,
-            fee: bill.value.fee.map(convert).transpose()?,
-            extra_usage: bill.value.extra_usage.map(convert).transpose()?,
-            ..bill.value.clone()
+        let Some(in_fold) = bill_in_fold(setup, bill, rates)? else {
+            continue;
         };
         let check = setup.fold.reconcile(&in_fold).map_err(internal)?;
         if check.unexplained.nanos() <= 0 {

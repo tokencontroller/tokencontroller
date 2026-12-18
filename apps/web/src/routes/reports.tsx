@@ -180,6 +180,11 @@ function FeeBase({ plan: p, currency, allUsage }: { plan: SeatFeePlan; currency:
   }
 }
 
+/** A decimal amount with its sign turned, such as `400.00` to `-400.00`. */
+function negated(value: string): string {
+  return value.startsWith("-") ? value.slice(1) : `-${value}`;
+}
+
 function CostTab({ query }: { query: ReportQuery }) {
   const report = useQuery({ queryKey: ["report-cost", query], queryFn: () => api.cost(query) });
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
@@ -202,6 +207,8 @@ function CostTab({ query }: { query: ReportQuery }) {
   const openColumn = open && data.rows.some((r) => r.unexplained_bills !== null && r.unexplained_bills !== undefined);
   // Cost, fees and what no message explains together, in money only.
   const withFeesColumn = (feeColumn || openColumn) && data.view === "money";
+  // Usage a plan's fee already pays: taken off the cost so it counts once, inside the fee.
+  const paidColumn = withFeesColumn && Number(data.paid_by_fees) !== 0;
   // Each row is rounded to the cent on its own; the total adds up the
   // unrounded costs. Say so when the rounded rows miss the total.
   const cents = (value: string) => Math.round(Number(value) * 100);
@@ -257,8 +264,8 @@ function CostTab({ query }: { query: ReportQuery }) {
         empty="No cost in this filter and range."
         totals={{
           label: "Total",
-          values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}), ...(openColumn ? { unexplained_bills: <Amount value={data.unexplained_bills} currency={data.currency} /> } : {}), ...(withFeesColumn ? { with_fees: <Amount value={data.with_fees} currency={data.currency} /> } : {}) },
-          csv: { amount: data.view === "share" ? data.total : data.total_exact, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}), ...(withFeesColumn ? { with_fees: data.with_fees } : {}) },
+          values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}), ...(openColumn ? { unexplained_bills: <Amount value={data.unexplained_bills} currency={data.currency} /> } : {}), ...(paidColumn ? { paid_by_fees: <Amount value={negated(data.paid_by_fees)} currency={data.currency} signed /> } : {}), ...(withFeesColumn ? { with_fees: <Amount value={data.with_fees} currency={data.currency} /> } : {}) },
+          csv: { amount: data.view === "share" ? data.total : data.total_exact, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}), ...(paidColumn ? { paid_by_fees: data.paid_by_fees } : {}), ...(withFeesColumn ? { with_fees: data.with_fees } : {}) },
         }}
         csvAfter={[
           { label: "On a plan", values: { amount: data.on_a_plan } },
@@ -279,7 +286,10 @@ function CostTab({ query }: { query: ReportQuery }) {
           ...(openColumn
             ? [{ key: "unexplained_bills", header: "No message explains", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.unexplained_bills ?? "0")}</span> : <Amount value={r.unexplained_bills ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.unexplained_bills ?? "" }]
             : []),
-          // Everything the row carries, such as what to invoice a client.
+          ...(paidColumn
+            ? [{ key: "paid_by_fees", header: "On a plan, in its fee", align: "right" as const, cell: (r: CostRow) => (Number(r.paid_by_fees ?? "0") === 0 ? null : <Amount value={negated(r.paid_by_fees ?? "0")} currency={data.currency} signed />), csv: (r: CostRow) => r.paid_by_fees ?? "" }]
+            : []),
+          // Everything the row carries, each message once, such as what to invoice a client.
           ...(withFeesColumn
             ? [{ key: "with_fees", header: "Cost and fees", align: "right" as const, cell: (r: CostRow) => <span className="font-medium"><Amount value={r.with_fees ?? null} currency={data.currency} /></span>, csv: (r: CostRow) => r.with_fees ?? "" }]
             : []),

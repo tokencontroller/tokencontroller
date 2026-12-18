@@ -259,6 +259,58 @@ async fn by_client_follows_the_project_default(pool: PgPool) {
     result.unwrap();
 }
 
+// Round 5: an agency's Claude Team bill of 360 with no extra usage, half
+// its fee kept internal. What each client carries counts its plan usage
+// once, inside the fee, so the rows add up to the bills: 270 + 300 + 360.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn what_to_invoice_counts_plan_usage_once(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        k.post(
+            &k.nadia,
+            "/tags/contract/values",
+            json!({
+                "key": "claude-team",
+                "contract": {
+                    "provider": "anthropic", "kind": "flat", "fee": "360",
+                    "fee_shares": {"by": "client", "percents": {"acme": 50}, "unassigned": 50}
+                }
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        k.post(
+            &k.nadia,
+            "/bills",
+            json!({
+                "provider": "anthropic", "contract": "claude-team",
+                "from": "2026-03-01", "to": "2026-03-31",
+                "amount": "360.00", "fee": "360.00", "extra_usage": "0.00",
+                "currency": "USD"
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=client"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&report, "seat_fees"), "360.00");
+        let acme = row(&report, Some("acme")).ok_or("acme")?;
+        // 800 of cost, of which S1's 400 ran on the plan: the fee paid it.
+        assert_eq!(text(acme, "amount"), "800.00");
+        assert_eq!(text(acme, "paid_by_fees"), "400.00");
+        assert_eq!(text(acme, "with_fees"), "580.00");
+        let none = row(&report, None).ok_or("none")?;
+        assert_eq!(text(none, "with_fees"), "350.00");
+        assert_eq!(text(&report, "paid_by_fees"), "400.00");
+        assert_eq!(text(&report, "with_fees"), "930.00");
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
@@ -274,14 +326,20 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         let acme = row(&report, Some("acme")).ok_or("acme")?;
         assert_eq!(text(acme, "seat_fees"), "200.00");
         // The client's title beside its key, and all it carries together.
+        // S1's 400 on the plan cost the plan's bill its fee of 200 and 50
+        // of extra usage, so it counts once: 800 - 350 + 200.
         assert_eq!(text(acme, "title"), "Acme");
-        assert_eq!(text(acme, "with_fees"), "1000.00");
+        assert_eq!(text(acme, "paid_by_fees"), "350.00");
+        assert_eq!(text(acme, "with_fees"), "650.00");
         let none = row(&report, None).ok_or("none")?;
         assert_eq!(text(none, "seat_fees"), "0.00");
         assert!(none["title"].is_null());
         // 150 of cost and the 20 the API bill has that no message explains.
+        assert_eq!(text(none, "paid_by_fees"), "0.00");
         assert_eq!(text(none, "with_fees"), "170.00");
-        assert_eq!(text(&report, "with_fees"), "1170.00");
+        // All the rows add up to the bills: 270, 300 and the plan's 250.
+        assert_eq!(text(&report, "paid_by_fees"), "350.00");
+        assert_eq!(text(&report, "with_fees"), "820.00");
         // Beside the fee, what it was spread over.
         let plans = &report["seat_fee_plans"];
         assert_eq!(plans.as_array().map(Vec::len), Some(1), "{plans}");
@@ -336,14 +394,14 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
             .await?;
         assert!(
             csv.text.starts_with(
-                "key,title,amount,share,messages,seat_fees,unexplained_bills,with_fees"
+                "key,title,amount,share,messages,seat_fees,unexplained_bills,paid_by_fees,with_fees"
             ),
             "{}",
             csv.text
         );
         assert!(csv.text.contains("acme,Acme,800.00,"), "{}", csv.text);
         assert!(
-            csv.text.contains("total,,950.00,,,200.00,20.00,1170.00"),
+            csv.text.contains("total,,950.00,,,200.00,20.00,350.00,820.00"),
             "{}",
             csv.text
         );
