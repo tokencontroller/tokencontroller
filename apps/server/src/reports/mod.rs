@@ -64,7 +64,10 @@ pub struct ReportQuery {
     /// `agent_name`, `model` or `day`.
     #[param(example = "project")]
     pub by: Option<String>,
-    /// A filter, such as `client:acme,team:web`.
+    /// A filter, such as `client:acme,team:web`: tag or attribute names,
+    /// `person` and `contract`. The cost report also takes
+    /// `agent_harness`, `agent_name`, `model` and `label`. Any other name
+    /// is refused with the names there are.
     #[param(example = "client:acme")]
     pub filter: Option<String>,
     /// `true` shows approved messages only.
@@ -85,6 +88,11 @@ pub struct ReportQuery {
 pub struct CostRow {
     /// The value of the grouping, or `null` for lines without it.
     pub key: Option<String>,
+    /// The title of the value on record, such as `Acme GmbH` for client
+    /// `acme`, when the grouping is a tag or attribute name and the value
+    /// has one.
+    #[schema(example = "Acme GmbH")]
+    pub title: Option<String>,
     #[schema(example = "700.00")]
     pub amount: String,
     /// The row's cost with every digit it has, such as `0.1024`: `amount`
@@ -110,6 +118,11 @@ pub struct CostRow {
     /// it, such as model or day.
     #[schema(example = "20.00")]
     pub unexplained_bills: Option<String>,
+    /// The cost, the seat fees and what no message explains together:
+    /// everything the row carries, such as what to invoice a client.
+    /// `null` in the share view and when the grouping cannot hold fees.
+    #[schema(example = "810.00")]
+    pub with_fees: Option<String>,
 }
 
 /// Rows of a cost report in the making: the amount and the messages of
@@ -177,6 +190,10 @@ pub struct CostReport {
     /// Each seat plan's fee in `seat_fees` and what it was spread over, so
     /// a reader can tell a fee that follows usage from fixed shares.
     pub seat_fee_plans: Vec<SeatFeePlan>,
+    /// `total`, `seat_fees` and `unexplained_bills` together: all the money
+    /// of the range in the filter, the total of the rows' `with_fees`.
+    #[schema(example = "1170.00")]
+    pub with_fees: String,
 }
 
 /// One contract's fixed fee in a cost report and how it was split: a seat
@@ -427,6 +444,70 @@ fn key_of(
     }
 }
 
+/// Filter names that select messages by what no tag holds, as the cost
+/// report groups by them. Only the cost report takes them.
+const LINE_FILTERS: [&str; 4] = ["agent_harness", "agent_name", "label", "model"];
+
+/// A report's filter: the tags, and what each message must be beside them.
+struct ReportFilter {
+    tags: Filter,
+    lines: Vec<(Grouping, String)>,
+}
+
+impl ReportFilter {
+    /// Reads `name:value,…`, refusing a name that is neither a tag or
+    /// attribute name on record, `person`, `contract` nor a line filter,
+    /// with the names there are.
+    fn parse(text: Option<&str>, known: &[String]) -> Result<Self, ApiError> {
+        let mut tag_parts = Vec::new();
+        let mut lines = Vec::new();
+        for part in text
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            match part.split_once([':', '=']) {
+                Some((name, value)) if LINE_FILTERS.contains(&name.trim()) => {
+                    if let Some(grouping) = Grouping::parse(Some(name))? {
+                        lines.push((grouping, value.trim().to_owned()));
+                    }
+                }
+                _ => tag_parts.push(part),
+            }
+        }
+        let tags = json::filter(Some(&tag_parts.join(",")))?;
+        for (name, _) in tags.0.iter() {
+            let built_in = name.as_str() == "person" || *name == TagName::contract();
+            if !built_in && !known.iter().any(|known| known == name.as_str()) {
+                let mut names: Vec<&str> = known.iter().map(String::as_str).collect();
+                names.extend(["person", "contract"]);
+                names.extend(LINE_FILTERS);
+                names.sort_unstable();
+                names.dedup();
+                return Err(ApiError::BadRequest(format!(
+                    "{name} is not a filter name; use one of: {}",
+                    names.join(", ")
+                )));
+            }
+        }
+        Ok(Self { tags, lines })
+    }
+
+    /// Whether a line is one of the messages the line filters select: a
+    /// model matches by its report key (`openai/gpt-6.2-sol`) or its name.
+    fn selects(
+        &self,
+        line: &Line,
+        agents: &BTreeMap<(String, String), (String, Option<String>)>,
+    ) -> bool {
+        self.lines.iter().all(|(grouping, value)| {
+            key_of(line, grouping, agents).as_deref() == Some(value.as_str())
+                || (*grouping == Grouping::Model && line.model.model == *value)
+        })
+    }
+}
+
 /// The lines of the fold the caller may view, in the filter and range.
 fn visible<'a>(
     fold: &'a Fold,
@@ -449,6 +530,9 @@ struct Setup {
     as_of: OffsetDateTime,
     window: DateRange,
     filter: Filter,
+    /// What each message must be beside its tags, such as its agent
+    /// harness. Only the cost report takes it.
+    lines: ReportFilter,
     grouping: Option<Grouping>,
     currency: Currency,
     rate: tokencontroller_core::ExchangeRate,
@@ -487,11 +571,31 @@ fn currency_and_rate(
 }
 
 impl Setup {
+    /// The title on record of a row's value, when the grouping is a tag or
+    /// attribute name, such as `Acme GmbH` for client `acme`.
+    fn title_of(&self, key: Option<&String>) -> Option<String> {
+        let Some(Grouping::Tag(name)) = &self.grouping else {
+            return None;
+        };
+        let value = TagValue::new(key?).ok()?;
+        let values = self.fold.values();
+        values
+            .tag_value(name, &value)
+            .and_then(|record| record.title.clone())
+            .or_else(|| {
+                values
+                    .attribute_value(name, &value)
+                    .and_then(|record| record.title.clone())
+            })
+    }
+
     async fn new(state: &AppState, caller: &Caller, query: &ReportQuery) -> Result<Self, ApiError> {
         let person = caller.person()?;
         let as_of = crate::dates::as_of(query.as_of.as_deref())?;
         let window = crate::dates::range(query.from.as_deref(), query.to.as_deref())?;
-        let filter = json::filter(query.filter.as_deref())?;
+        let known = crate::tags::known_names(&state.db, caller.organization_id).await?;
+        let lines = ReportFilter::parse(query.filter.as_deref(), &known)?;
+        let filter = lines.tags.clone();
         let grouping = Grouping::parse(query.by.as_deref())?;
         let log = Log::load(state, caller.organization_id).await?;
         let fold = log.fold(as_of)?;
@@ -527,6 +631,7 @@ impl Setup {
             as_of,
             window,
             filter,
+            lines,
             grouping,
             currency,
             rate,
@@ -551,6 +656,17 @@ impl Setup {
             .convert(amount)
             .map_err(|error| ApiError::Internal(error.into()))?;
         Ok(json::money_full(converted))
+    }
+
+    /// Refuses the line filters for a report other than the cost report.
+    fn tags_only(&self, report: &str) -> Result<(), ApiError> {
+        match self.lines.lines.first() {
+            Some((grouping, _)) => Err(ApiError::BadRequest(format!(
+                "the {report} report filters by tag, attribute, person or contract; {} filters the cost report only",
+                grouping.word()
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The filter of one row: the report's filter plus the row's value.
@@ -663,22 +779,26 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
     let mut file = csv::from_rows(
         &[
             ("key", "/key"),
+            ("title", "/title"),
             ("amount", "/amount"),
             ("share", "/share"),
             ("messages", "/messages"),
             ("seat_fees", "/seat_fees"),
             ("unexplained_bills", "/unexplained_bills"),
+            ("with_fees", "/with_fees"),
         ],
         &report.rows,
     )?;
     let empty = String::new;
     file.row([
         "total".to_owned(),
+        empty(),
         report.total.clone(),
         empty(),
         empty(),
         report.seat_fees.clone(),
         report.unexplained_bills.clone(),
+        report.with_fees.clone(),
     ]);
     for (key, amount) in [
         ("on a plan", &report.on_a_plan),
@@ -687,7 +807,9 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
     ] {
         file.row([
             key.to_owned(),
+            empty(),
             amount.clone(),
+            empty(),
             empty(),
             empty(),
             empty(),
@@ -698,7 +820,9 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
         "not priced yet".to_owned(),
         empty(),
         empty(),
+        empty(),
         report.not_priced_yet.messages.to_string(),
+        empty(),
         empty(),
         empty(),
     ]);
@@ -749,26 +873,41 @@ pub async fn cost(
 ) -> Result<CostReport, ApiError> {
     let setup = Setup::new(state, caller, query).await?;
     let approved = query.approved == Some(true);
-    let lines = visible(
+    let agents = agents(&setup.fold);
+    let selects = |line: &&Line| setup.lines.selects(line, &agents);
+    let mut lines = visible(
         &setup.fold,
         &setup.person,
         &setup.filter,
         setup.window,
         approved,
     );
+    lines.retain(selects);
     let (mut groups, total) = grouped(&setup, &lines)?;
-    let cost = setup
-        .fold
-        .cost(&setup.filter, setup.window)
-        .map_err(|error| ApiError::Internal(error.into()))?;
-    let kinds = setup
-        .fold
-        .by_contract_kind(&setup.filter, setup.window)
-        .map_err(|error| ApiError::Internal(error.into()))?;
+    let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+    let selected = || {
+        setup
+            .fold
+            .select(&setup.filter, setup.window)
+            .filter(selects)
+    };
+    let cost = setup.fold.cost_of(selected()).map_err(internal)?;
+    let kinds = setup.fold.contract_kinds_of(selected()).map_err(internal)?;
     let rates = bill_rates(state, &setup.fold).await?;
-    let fees = SeatFees::of(&setup, &rates)?;
+    // Seat fees and what bills leave unexplained belong to no agent,
+    // model or label: a line filter leaves them out.
+    let by_lines = !setup.lines.lines.is_empty();
+    let fees = if by_lines {
+        SeatFees::of_parts(&setup, std::iter::empty())?
+    } else {
+        SeatFees::of(&setup, &rates)?
+    };
     fees.add_rows(&mut groups, setup.fold.currency());
-    let unexplained = SeatFees::of_parts(&setup, unexplained_parts(&setup, &rates)?)?;
+    let unexplained = if by_lines {
+        SeatFees::of_parts(&setup, std::iter::empty())?
+    } else {
+        SeatFees::of_parts(&setup, unexplained_parts(&setup, &rates)?)?
+    };
     unexplained.add_rows(&mut groups, setup.fold.currency());
     let kind_total = |kind: Option<ContractKind>| {
         kinds
@@ -787,12 +926,14 @@ pub async fn cost(
     for (key, (amount, messages)) in &groups {
         rows.push(CostRow {
             key: key.clone(),
+            title: setup.title_of(key.as_ref()),
             amount: part(*amount)?,
             amount_exact: setup.money_full(*amount)?,
             share: share_text(amount.nanos(), total.nanos()),
             messages: messages.len(),
             seat_fees: fees.row(&setup, key.as_ref())?,
             unexplained_bills: unexplained.row(&setup, key.as_ref())?,
+            with_fees: with_fees(&setup, *amount, &fees, &unexplained, key.as_ref())?,
         });
     }
     Ok(CostReport {
@@ -825,7 +966,32 @@ pub async fn cost(
         seat_fees: setup.money(fees.total)?,
         seat_fee_plans: fees.plans(&setup)?,
         unexplained_bills: setup.money(unexplained.total)?,
+        with_fees: setup.money(added(total, fees.total, unexplained.total)?)?,
     })
+}
+
+/// Cost, seat fees and what no message explains, added up.
+fn added(cost: Money, fees: Money, open: Money) -> Result<Money, ApiError> {
+    cost.checked_add(fees)
+        .and_then(|sum| sum.checked_add(open))
+        .map_err(|error| ApiError::Internal(error.into()))
+}
+
+/// A row's cost with its seat fees and what no message explains, in the
+/// money view where the grouping holds both.
+fn with_fees(
+    setup: &Setup,
+    amount: Money,
+    fees: &SeatFees,
+    unexplained: &SeatFees,
+    key: Option<&String>,
+) -> Result<Option<String>, ApiError> {
+    match (fees.row_money(key), unexplained.row_money(key)) {
+        (Some(fee), Some(open)) if !setup.share => {
+            Ok(Some(setup.money(added(amount, fee, open)?)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Seat fees the caller may view: per value of the grouping, or `None`
@@ -1014,6 +1180,18 @@ impl SeatFees {
         }
     }
 
+    /// One row's part, unconverted, or `None` when the grouping cannot
+    /// hold it.
+    fn row_money(&self, key: Option<&String>) -> Option<Money> {
+        let by_key = self.by_key.as_ref()?;
+        Some(
+            by_key
+                .get(&key.cloned())
+                .copied()
+                .unwrap_or_else(|| Money::zero(self.total.currency())),
+        )
+    }
+
     /// One row's seat fees as the report shows them.
     fn row(&self, setup: &Setup, key: Option<&String>) -> Result<Option<String>, ApiError> {
         let Some(by_key) = &self.by_key else {
@@ -1065,6 +1243,7 @@ async fn deviation_report(
     Query(query): Query<ReportQuery>,
 ) -> Result<Response, ApiError> {
     let setup = Setup::new(&state, &member, &query).await?;
+    setup.tags_only("deviation")?;
     let approved = query.approved == Some(true);
     let classifier = crate::plans::Classifier::from_config(&state.config);
     // The cost of each row is the cost of its own lines, the same
@@ -1186,6 +1365,7 @@ async fn forecast_report(
     Query(query): Query<ReportQuery>,
 ) -> Result<Response, ApiError> {
     let setup = Setup::new(&state, &member, &query).await?;
+    setup.tags_only("forecast")?;
     let approved = query.approved == Some(true);
     let past = past_windows(setup.window);
     // The keys come from the past windows: the values that had cost.

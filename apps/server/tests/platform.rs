@@ -1659,6 +1659,88 @@ async fn api_tokens_do_what_their_kind_allows(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn estimates_take_a_person_or_a_service_token_and_refusals_say_why(pool: PgPool) {
+    let app = app(&pool);
+    let (_, org_manager) = organization(&pool, "Kestrel Digital", "n.berger@kestrel.example")
+        .await
+        .unwrap();
+    let mut tokens = std::collections::BTreeMap::new();
+    for kind in ["service", "read", "organization"] {
+        let created = send(
+            &app,
+            Method::POST,
+            "/api/v1/api-tokens",
+            Auth::Cookie(&org_manager),
+            Some(json!({"kind": kind, "name": "support bot"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+        tokens.insert(kind, created.json["token"].as_str().unwrap().to_owned());
+    }
+    let ask = |token: Option<String>| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Method::POST,
+                "/api/v1/estimates",
+                token.as_deref().map_or(Auth::None, Auth::Bearer),
+                Some(json!({"work": "Summarize the nightly ticket backlog", "median": "4.00"})),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    // A service token asks, as it reports token entries.
+    let asked = ask(Some(tokens["service"].clone())).await;
+    assert_eq!(asked.status, StatusCode::CREATED, "{}", asked.text);
+    assert_eq!(asked.json["estimator"], "n.berger@kestrel.example");
+    // A read or organization token is refused, naming what may ask.
+    for kind in ["read", "organization"] {
+        let refused = ask(Some(tokens[kind].clone())).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+        let message = refused.json["message"].as_str().unwrap();
+        assert!(message.contains("a service token (tc_svc_)"), "{message}");
+        assert!(message.contains("cannot make this call"), "{message}");
+    }
+    // A token the service does not know says so, not "sign in first".
+    for garbage in [
+        "tc_svc_not-a-real-token",
+        "sk-ant-api03-wrong",
+        "tc_cli_expired",
+    ] {
+        let refused = ask(Some(garbage.to_owned())).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.text);
+        assert!(
+            refused.json["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("this token is not valid or was revoked"),
+            "{}",
+            refused.text
+        );
+    }
+    let anonymous = ask(None).await;
+    assert_eq!(anonymous.json["message"], "sign in first");
+    // The same rule on the token entries endpoint names its credentials.
+    let read_post = send(
+        &app,
+        Method::POST,
+        "/api/v1/token-entries",
+        Auth::Bearer(&tokens["read"]),
+        Some(json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read_post.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        read_post.json["message"],
+        "a read token (tc_read_) cannot make this call; it takes a service token (tc_svc_) or a signed-in person (the web app, or tc connect's tc_cli_ token)"
+    );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn tag_names_and_values(pool: PgPool) {
     let app = app(&pool);
     let (_, org_manager) = organization(&pool, "Kestrel Digital", "n.berger@kestrel.example")

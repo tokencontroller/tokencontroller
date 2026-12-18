@@ -1099,7 +1099,7 @@
         "tags": [
           "plans"
         ],
-        "summary": "Ask any estimator for an estimate: the classifier from `work` and the\nhistory of every tag value, or yourself by sending `median` and, if you\nlike, `distribution`. Any token can ask. Needs plan on the tag set\nwhen one is given.",
+        "summary": "Ask any estimator for an estimate: the classifier from `work` and the\nhistory of every tag value, or yourself by sending `median` and, if you\nlike, `distribution`. A signed-in person (also through `tc connect`) or\na service token asks, as for `POST /token-entries`; the service token's\ncreator is the estimator. Needs plan on the tag set when one is given.",
         "operationId": "add_estimate",
         "requestBody": {
           "content": {
@@ -1130,7 +1130,18 @@
               }
             }
           },
+          "401": {
+            "description": "No token, or a token that is not valid or was revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "403": {
+            "description": "A read or organization token, or no plan on the tag set; the message names what is needed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3097,7 +3108,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "A filter, such as `client:acme,team:web`.",
+            "description": "A filter, such as `client:acme,team:web`: tag or attribute names,\n`person` and `contract`. The cost report also takes\n`agent_harness`, `agent_name`, `model` and `label`. Any other name\nis refused with the names there are.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3223,7 +3234,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "A filter, such as `client:acme,team:web`.",
+            "description": "A filter, such as `client:acme,team:web`: tag or attribute names,\n`person` and `contract`. The cost report also takes\n`agent_harness`, `agent_name`, `model` and `label`. Any other name\nis refused with the names there are.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3349,7 +3360,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "A filter, such as `client:acme,team:web`.",
+            "description": "A filter, such as `client:acme,team:web`: tag or attribute names,\n`person` and `contract`. The cost report also takes\n`agent_harness`, `agent_name`, `model` and `label`. Any other name\nis refused with the names there are.",
             "required": false,
             "schema": {
               "type": "string"
@@ -6163,7 +6174,8 @@
           "no_contract",
           "seat_fees",
           "unexplained_bills",
-          "seat_fee_plans"
+          "seat_fee_plans",
+          "with_fees"
         ],
         "properties": {
           "as_of": {
@@ -6274,6 +6286,11 @@
           "view": {
             "type": "string",
             "description": "`money` or `share`."
+          },
+          "with_fees": {
+            "type": "string",
+            "description": "`total`, `seat_fees` and `unexplained_bills` together: all the money\nof the range in the filter, the total of the rows' `with_fees`.",
+            "example": "1170.00"
           }
         }
       },
@@ -6320,6 +6337,14 @@
             "description": "The row's share of the total, a decimal fraction.",
             "example": "0.736842"
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title of the value on record, such as `Acme GmbH` for client\n`acme`, when the grouping is a tag or attribute name and the value\nhas one.",
+            "example": "Acme GmbH"
+          },
           "unexplained_bills": {
             "type": [
               "string",
@@ -6327,6 +6352,14 @@
             ],
             "description": "The row's part of what bills have that no message explains, such as\na pay-as-you-go bill with no usage sent: beside its cost and never\nin it. It carries only its contract, so it is on the contract's row,\nelse on the row with no value. `null` when the grouping cannot hold\nit, such as model or day.",
             "example": "20.00"
+          },
+          "with_fees": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cost, the seat fees and what no message explains together:\neverything the row carries, such as what to invoice a client.\n`null` in the share view and when the grouping cannot hold fees.",
+            "example": "810.00"
           }
         }
       },

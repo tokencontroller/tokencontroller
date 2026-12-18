@@ -21,10 +21,9 @@ pub fn read(body: Value) -> Result<(bool, Vec<NewTokenEntry>), EntryError> {
         Value::Array(values) => {
             let mut entries = Vec::with_capacity(values.len());
             for (index, value) in values.into_iter().enumerate() {
-                entries.push(
-                    one(value)
-                        .map_err(|error| EntryError(format!("token entry {index}: {error}")))?,
-                );
+                entries.push(one(value).map_err(|error| {
+                    EntryError(format!("token entry {index} (counting from 0): {error}"))
+                })?);
             }
             Ok((false, entries))
         }
@@ -224,12 +223,15 @@ mod tests {
         broken["tokens"] = json!({"output": 1.5});
         let message = problem(json!([entry(), broken]));
         assert!(
-            message.starts_with("token entry 1: tokens.output"),
+            message.starts_with("token entry 1 (counting from 0): tokens.output"),
             "{message}"
         );
         plain_words(&message);
         assert!(problem(json!("hello")).contains("not a string"));
-        assert!(problem(json!([1])).contains("token entry 0: a token entry must be a JSON object"));
+        assert!(
+            problem(json!([1]))
+                .contains("token entry 0 (counting from 0): a token entry must be a JSON object")
+        );
     }
 
     #[test]
