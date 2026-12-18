@@ -1352,6 +1352,81 @@ async fn an_import_preview_says_which_no_person_messages_move(pool: PgPool) {
     assert!(people.contains(&("s-nora".to_owned(), "nora@acme.example".to_owned())));
 }
 
+/// Onboarding round 8: a re-import promised that a claim through the
+/// shared token would move onto Kira, who holds a token of her own. The
+/// preview counts by the rule the move uses, and says what stays.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_import_preview_leaves_refused_claims_on_no_person(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "kira@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let kira = invited["member"]["id"].as_str().unwrap().to_owned();
+    let (status, own) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Kira's laptop", "person_id": kira})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{own}");
+    for body in [
+        export_with("s-kira", &[("user.email", "kira@acme.example")]),
+        export_with("s-zoe", &[("user.email", "zoe@acme.example")]),
+    ] {
+        let sent = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            serde_json::to_vec(&body).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent.status, StatusCode::OK);
+    }
+    let import = |preview: bool| {
+        call(
+            &kestrel.app,
+            Method::POST,
+            "/api/v1/members/import",
+            &kestrel.session,
+            Some(json!({
+                "csv": "email,name\nkira@acme.example,Kira Ivanova\nzoe@acme.example,Zoe Park\n",
+                "preview": preview,
+                "send_invites": false
+            })),
+        )
+    };
+    let (status, preview) = import(true).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["moves"], 1, "{preview}");
+    assert_eq!(preview["stay_claimed"], 1, "{preview}");
+    assert_eq!(preview["stay_before_cutoff"], 0, "{preview}");
+    assert_eq!(preview["rows"][0]["moves"], 0);
+    assert_eq!(preview["rows"][0]["stays"], 1);
+    assert_eq!(preview["rows"][1]["moves"], 1);
+    assert_eq!(preview["rows"][1]["stays"], 0);
+    let (status, done) = import(false).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{done}");
+    // What the preview said: Zoe's moved, Kira's claim stayed.
+    let people = people_by_session(&pool, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert!(people.contains(&("s-zoe".to_owned(), "zoe@acme.example".to_owned())));
+    assert!(people.contains(&("s-kira".to_owned(), "no person".to_owned())));
+}
+
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn no_person_telemetry_moves_to_the_member_an_id_is_added_to(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();

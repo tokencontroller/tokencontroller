@@ -7392,6 +7392,7 @@
           "other_ids",
           "outcome",
           "moves",
+          "stays",
           "error"
         ],
         "properties": {
@@ -7418,7 +7419,7 @@
           "moves": {
             "type": "integer",
             "format": "int64",
-            "description": "Messages on _no person_ that carry the row's email or one of its\nother ids, and move to the person when the import is written.",
+            "description": "Messages on _no person_ whose ids name the row's person, by its\nemail or one of its other ids, and that move to them when the\nimport is written: the rule the move itself uses.",
             "minimum": 0
           },
           "name": {
@@ -7436,6 +7437,12 @@
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "The role a new person gets. Members on record keep theirs."
+          },
+          "stays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ whose ids name the row's person but that\nstay there: claimed through the shared token while the person holds\na token of their own (ADR 0046), or dated before the cutoff.",
+            "minimum": 0
           }
         }
       },
@@ -9306,7 +9313,11 @@
           "invites_sent",
           "new_values",
           "errors",
+          "left_out_columns",
+          "inactive",
           "moves",
+          "stay_claimed",
+          "stay_before_cutoff",
           "imported"
         ],
         "properties": {
@@ -9319,6 +9330,11 @@
             "type": "boolean",
             "description": "Whether anything was written: false for a preview."
           },
+          "inactive": {
+            "type": "integer",
+            "description": "Rows left out because the directory's export says the account is\nsuspended, archived (Google Workspace) or not enabled (Microsoft\nEntra).",
+            "minimum": 0
+          },
           "invited": {
             "type": "integer",
             "description": "New people invited.",
@@ -9328,6 +9344,13 @@
             "type": "integer",
             "description": "Invites mailed by this import: the new people's and the uninvited\nmembers'. 0 in a preview or without `send_invites`.",
             "minimum": 0
+          },
+          "left_out_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns of a directory's export that are no attribute name of the\norganization, as the import names them (lower case, without a\nbracketed note): left out. A file written for the import is refused\nfor such a column instead."
           },
           "moves": {
             "type": "integer",
@@ -9347,6 +9370,18 @@
             "items": {
               "$ref": "#/components/schemas/ImportRow"
             }
+          },
+          "stay_before_cutoff": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ that name people in the file and stay\nthere because they are dated before the cutoff and you hold no\nadjust.",
+            "minimum": 0
+          },
+          "stay_claimed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages on _no person_ that name people in the file and stay\nthere: claimed through the shared token while the person holds a\ntoken of their own.",
+            "minimum": 0
           },
           "uninvited": {
             "type": "integer",

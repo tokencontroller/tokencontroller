@@ -57,7 +57,7 @@ All in `src/components/ui/`.
 | `Figure` | display.tsx | A figure inside a card, such as bill, cost of messages and the gap |
 | `Hint` | display.tsx | The (i) that opens help text on click or tap. Use it only where the text matters; most cards need none |
 | `linkClass` | display.tsx | A quiet blue link in a card header, such as "Bills" |
-| `DataTable` | table.tsx | Sentence-case headers on a light band, 44 px rows, totals in a footer row at weight 500, money right-aligned. Put it in a `flush` card |
+| `DataTable` | table.tsx | Sentence-case headers on a light band, 44 px rows, totals in a footer row at weight 500, money right-aligned. Put it in a `flush` card. A list that can run to hundreds of rows, such as People, takes `pageSize` (Previous and Next under it; the CSV keeps every row) |
 | `SettingRow` | form.tsx | Label and one line on the left, the control on the right; stacks on a phone. For settings cards |
 | `Field`, `Input`, `Select`, `Textarea` | form.tsx | Label above, 36 px controls, a blue focus ring |
 | `Button` | button.tsx | `primary` (Ink, once per screen or dialog), `secondary` (bordered), `ghost` (quiet links in card headers), `danger` (revoke, remove, disconnect) |

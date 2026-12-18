@@ -549,35 +549,118 @@ impl NoIdGroups {
     }
 }
 
-/// Every id the messages on _no person_ carry, lower case, with the
-/// messages that carry it: what a member with that id as their email or an
-/// other id would take over.
-#[must_use]
-pub fn waiting_ids(
-    fold: &tokencontroller_core::state::State,
-) -> BTreeMap<String, BTreeSet<tokencontroller_core::MessageKey>> {
-    let mut waiting: BTreeMap<String, BTreeSet<_>> = BTreeMap::new();
-    for recorded in fold.messages() {
-        let message = &recorded.value;
-        if message.person.as_str() != NO_PERSON {
-            continue;
-        }
-        for id in ids_of(&message.signals.resource) {
-            waiting
-                .entry(id.value.to_lowercase())
-                .or_default()
-                .insert(message.key());
-        }
-    }
-    waiting
-}
-
 /// Adds a machine to a list once.
 fn add_host(hosts: &mut Vec<String>, host: Option<&String>) {
     if let Some(host) = host
         && !hosts.contains(host)
     {
         hosts.push(host.clone());
+    }
+}
+
+/// What becomes of a message on _no person_ whose ids name a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    /// It moves to the member.
+    Moves,
+    /// It stays: it came through the shared token and names a member with
+    /// a token of their own (ADR 0046, ADR 0048).
+    Refused,
+    /// It stays: it is dated before the cutoff and whoever moves it holds
+    /// no adjust.
+    BeforeCutoff,
+}
+
+/// A message on _no person_ whose ids name a member, and its fate.
+pub struct Named<'f> {
+    pub recorded: &'f tokencontroller_core::state::Recorded<tokencontroller_core::Message>,
+    /// The member's email, as `people` holds it.
+    pub email: String,
+    /// The attribute whose id named them.
+    pub attribute: String,
+    pub fate: Fate,
+}
+
+/// What decides whether a message on _no person_ moves: whose each id
+/// is, who holds a token of their own, which received records came with
+/// a gateway token, and whether whoever moves it may adjust before the
+/// cutoff. [`claim`] moves by these; an import's preview adds the file's
+/// people to `people` and counts by the same rule.
+pub struct ClaimRules {
+    /// Every member's email and other ids, lowercased, with the email of
+    /// the member each names (`other_ids::people_by_id`).
+    pub people: BTreeMap<String, String>,
+    /// Lowercased emails of members with a token of their own.
+    pub owners: BTreeSet<String>,
+    gateway_records: BTreeSet<String>,
+    may_adjust: bool,
+}
+
+impl ClaimRules {
+    /// The organization's rules as they stand, for messages moved by `by`.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub async fn load(
+        state: &AppState,
+        organization_id: Uuid,
+        fold: &tokencontroller_core::state::State,
+        by: &TagValue,
+    ) -> Result<Self, ApiError> {
+        Ok(Self {
+            people: crate::organizations::other_ids::people_by_id(&state.db, organization_id)
+                .await?,
+            owners: crate::organizations::other_ids::with_own_token(&state.db, organization_id)
+                .await?,
+            gateway_records: super::received::through_gateway(&state.db, organization_id).await?,
+            may_adjust: access::require(fold, by, Capability::Adjust, &Filter::default()).is_ok(),
+        })
+    }
+
+    /// Every message on _no person_ whose ids name a member under these
+    /// rules, with what becomes of it.
+    #[must_use]
+    pub fn named<'f>(&self, fold: &'f tokencontroller_core::state::State) -> Vec<Named<'f>> {
+        let cutoff = fold.cutoff();
+        let mut named = Vec::new();
+        for recorded in fold.messages() {
+            let message = &recorded.value;
+            if message.person.as_str() != NO_PERSON {
+                continue;
+            }
+            let ids = ids_of(&message.signals.resource);
+            let Some((email, attribute)) = store::person_and_attribute(&self.people, &ids) else {
+                continue;
+            };
+            // A member with a token of their own is named by it alone
+            // (ADR 0046), or by the gateway ids sent with a gateway token
+            // (ADR 0048).
+            let fate = if self.owners.contains(&email.to_lowercase())
+                && !store::may_name_token_holder(
+                    message
+                        .received
+                        .as_ref()
+                        .is_some_and(|id| self.gateway_records.contains(id)),
+                    attribute,
+                ) {
+                Fate::Refused
+            } else if !self.may_adjust
+                && cutoff
+                    .is_some_and(|cutoff| tokencontroller_core::price::date_of(message.at) < cutoff)
+            {
+                Fate::BeforeCutoff
+            } else {
+                Fate::Moves
+            };
+            named.push(Named {
+                recorded,
+                email: email.to_owned(),
+                attribute: attribute.to_owned(),
+                fate,
+            });
+        }
+        named
     }
 }
 
@@ -595,7 +678,9 @@ pub struct Claimed {
 /// member: each gets a new message event, recorded by `by`, that
 /// supersedes the old one and says by which attribute the member was
 /// found. Called whenever members or their other ids change. Messages
-/// dated before the cutoff move only when `by` holds adjust.
+/// dated before the cutoff move only when `by` holds adjust, and a claim
+/// through the shared token never moves onto a member with a token of
+/// their own ([`ClaimRules`]).
 ///
 /// # Errors
 ///
@@ -607,54 +692,31 @@ pub async fn claim(
 ) -> Result<Claimed, ApiError> {
     let log = Log::load(state, organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
-    let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
-    // A member with a token of their own is named by it alone (ADR 0046),
-    // or by the gateway ids sent with a gateway token (ADR 0048).
-    let owners =
-        crate::organizations::other_ids::with_own_token(&state.db, organization_id).await?;
-    let gateway_records = super::received::through_gateway(&state.db, organization_id).await?;
-    let may_adjust = access::require(&fold, by, Capability::Adjust, &Filter::default()).is_ok();
-    let cutoff = fold.cutoff();
+    let rules = ClaimRules::load(state, organization_id, &fold, by).await?;
     let mut done = Claimed::default();
     let mut new_events: Vec<Event> = Vec::new();
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
-    for recorded in fold.messages() {
+    for named in rules.named(&fold) {
+        match named.fate {
+            Fate::Refused => continue,
+            Fate::BeforeCutoff => {
+                done.before_cutoff = done.before_cutoff.saturating_add(1);
+                continue;
+            }
+            Fate::Moves => {}
+        }
+        let recorded = named.recorded;
         let message = &recorded.value;
-        if message.person.as_str() != NO_PERSON {
-            continue;
-        }
-        let ids = ids_of(&message.signals.resource);
-        let Some((email, attribute)) = store::person_and_attribute(&people, &ids) else {
-            continue;
-        };
-        if owners.contains(&email.to_lowercase())
-            && !store::may_name_token_holder(
-                message
-                    .received
-                    .as_ref()
-                    .is_some_and(|id| gateway_records.contains(id)),
-                attribute,
-            )
-        {
-            continue;
-        }
-        if !may_adjust
-            && cutoff
-                .is_some_and(|cutoff| tokencontroller_core::price::date_of(message.at) < cutoff)
-        {
-            done.before_cutoff = done.before_cutoff.saturating_add(1);
-            continue;
-        }
         if !seen.insert(message.key()) {
             continue;
         }
         let mut moved = message.clone();
-        moved.person = events::person(email)?;
+        moved.person = events::person(&named.email)?;
         moved
             .signals
             .resource
-            .insert(PERSON_BY.to_owned(), attribute.to_owned());
+            .insert(PERSON_BY.to_owned(), named.attribute.clone());
         // Named now: a refusal from when the member held a token is no
         // longer true of the moved message.
         moved.signals.resource.remove(CLAIM_REFUSED);

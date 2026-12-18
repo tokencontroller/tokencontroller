@@ -47,6 +47,8 @@ test("an org manager invites everyone an import did not", async ({ page }) => {
   await dialog.getByLabel("CSV file").setInputFiles(file);
   await expect(dialog.getByText("2 to invite, 0 to change.")).toBeVisible();
   await dialog.getByRole("checkbox", { name: "Email each new person an invite" }).click();
+  // Unticked, nobody is invited: the preview says so (onboarding round 8).
+  await expect(dialog.getByText("2 to add without an invite, 0 to change.")).toBeVisible();
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(page.getByText("2 added without an invite, 0 changed")).toBeVisible();
   const people = page.getByRole("table", { name: "People" });
@@ -139,7 +141,8 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   // A message counts once, under its first id; the others it sent stand beside it.
   await expect(ids.locator("tr").filter({ hasText: "mara@home.example" }).getByText("also sent user.id=mara-k").filter({ visible: true })).toBeVisible();
   const row = ids.locator("tr").filter({ hasText: "tom-lindqvist" });
-  await row.getByLabel("Whose is tom-lindqvist").filter({ visible: true }).selectOption({ label: "Tom Lindqvist" });
+  // A typeahead, not a list of every member: type part of a name.
+  await row.getByLabel("Whose is tom-lindqvist").filter({ visible: true }).fill("lindqvist");
   await row.getByRole("button", { name: "This is Tom Lindqvist" }).filter({ visible: true }).click();
   await expect(page.getByText("Moved to Tom Lindqvist")).toBeVisible();
   await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
@@ -265,4 +268,58 @@ test("a search narrows the people list", async ({ page }) => {
   await expect(list.getByText("n.varga@kestrel.example")).toHaveCount(0);
   await page.getByLabel("Search people").fill("nobody-here");
   await expect(list.getByText("No one matches.")).toBeVisible();
+});
+
+// Docs: People, import from a file. A re-import never promises to move a
+// claim through the shared token onto someone with a token of their own:
+// the preview counts by the rule the move uses (onboarding round 8).
+test("an import preview says a refused claim stays on no person", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Import people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("email,name\np.raman@kestrel.example,Priya Raman\n") });
+  await expect(dialog.getByText("1 message claimed through the shared token stays on no person: whoever it names has a token of their own.", { exact: false })).toBeVisible();
+  await expect(dialog.getByText(/will move to the people in the file/)).toHaveCount(0);
+  const row = dialog.getByRole("table", { name: "Rows in the file" }).locator("tr").filter({ hasText: "p.raman@kestrel.example" });
+  await expect(row.getByText("1 message naming them stays on no person")).toBeVisible();
+});
+
+// Docs: People, import from a file. Google Workspace's user download reads
+// as it comes: its own column names, columns that are no attribute name and
+// suspended accounts left out.
+test("an org manager imports a Google Workspace user download", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Import people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles({
+    name: "User_Download.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("First Name [Required],Last Name [Required],Email Address [Required],Password [Required],Org Unit Path [Required],Department,Status [READ ONLY]\nMei,Lin,mei@kestrel.example,****,/Engineering,product,Active\nOld,Hand,old@kestrel.example,****,/,product,Suspended\n"),
+  });
+  await expect(dialog.getByText("1 to invite, 0 to change.", { exact: false })).toBeVisible();
+  await expect(dialog.getByText(/1 suspended or disabled in the directory is left out/)).toBeVisible();
+  await expect(dialog.getByText("Left out, no attribute names: password, org unit path.", { exact: false })).toBeVisible();
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByText("1 invited, 0 changed")).toBeVisible();
+  await expect(page.getByRole("table", { name: "People" }).locator("tr").filter({ hasText: "Mei Lin" }).getByText("department: product").filter({ visible: true })).toBeVisible();
+});
+
+// Docs: People. Hundreds of members show 25 at a time, so the sections
+// under the list stay near.
+test("a long people list shows a page at a time", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.evaluate(async () => {
+    for (let n = 0; n < 30; n += 1) await fetch("/api/v1/members", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: `eng${String(n).padStart(3, "0")}@kestrel.example` }) });
+  });
+  await page.reload();
+  const pages = page.getByRole("navigation", { name: "Pages of People" });
+  await expect(pages.getByText(/^1–25 of \d+$/)).toBeVisible();
+  await pages.getByRole("button", { name: "Next" }).click();
+  await expect(pages.getByText(/^26–\d+ of \d+$/)).toBeVisible();
+  // A search looks through everyone, not only the page shown.
+  await page.getByLabel("Search people").fill("eng029");
+  await expect(page.getByRole("table", { name: "People" }).getByText("eng029@kestrel.example").filter({ visible: true })).toBeVisible();
 });

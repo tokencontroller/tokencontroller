@@ -259,6 +259,41 @@ async fn an_org_manager_imports_people_with_their_teams_and_other_ids(pool: PgPo
     assert_eq!(arjun["other_ids"], json!(["arjun-gh"]));
 }
 
+/// Onboarding round 8: Google Workspace's user download was refused for
+/// having no `email` column. It is read by its own column names; columns
+/// that are no attribute name are left out and suspended accounts too.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_google_workspace_user_download_imports(pool: PgPool) {
+    let app = app(&pool);
+    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
+        .await
+        .unwrap();
+    let file = "First Name [Required],Last Name [Required],Email Address [Required],Password [Required],Org Unit Path [Required],Team,Status [READ ONLY]\n\
+                Mei,Lin,mei@fernhill.example,****,/Engineering,data,Active\n\
+                Old,Hand,old@fernhill.example,****,/,web,Suspended\n";
+    let preview = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": file, "preview": true})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.text);
+    assert_eq!(preview.json["invited"], 1);
+    assert_eq!(preview.json["inactive"], 1);
+    assert_eq!(
+        preview.json["left_out_columns"],
+        json!(["password", "org unit path"])
+    );
+    assert_eq!(preview.json["rows"][0]["name"], "Mei Lin");
+    assert_eq!(
+        preview.json["rows"][0]["attributes"],
+        json!({"team": "data"})
+    );
+}
+
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_import_with_an_error_writes_nothing(pool: PgPool) {
     let app = app(&pool);
