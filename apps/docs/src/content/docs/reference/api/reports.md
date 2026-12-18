@@ -50,9 +50,9 @@ Authorization: Bearer tc_read_…
   "total": "950.00",
   "total_exact": "950.00",
   "rows": [
-    { "key": null, "amount": "250.00", "amount_exact": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "0.00", "unexplained_bills": "20.00" },
-    { "key": "KD-1", "amount": "580.00", "amount_exact": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "200.00", "unexplained_bills": "0.00" },
-    { "key": "KD-2", "amount": "120.00", "amount_exact": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "0.00", "unexplained_bills": "0.00" }
+    { "key": null, "title": null, "amount": "250.00", "amount_exact": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "0.00", "unexplained_bills": "20.00", "with_fees": "270.00" },
+    { "key": "KD-1", "title": "Checkout redesign", "amount": "580.00", "amount_exact": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "200.00", "unexplained_bills": "0.00", "with_fees": "780.00" },
+    { "key": "KD-2", "title": "Returns portal", "amount": "120.00", "amount_exact": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "0.00", "unexplained_bills": "0.00", "with_fees": "120.00" }
   ],
   "count_errors": 0,
   "not_priced_models": [],
@@ -63,6 +63,7 @@ Authorization: Bearer tc_read_…
   "no_contract": "0.00",
   "seat_fees": "200.00",
   "unexplained_bills": "20.00",
+  "with_fees": "1170.00",
   "seat_fee_plans": [
     { "contract": "claude-team", "split": "usage", "fee": "200.00", "fixed_by": null, "base": "400.00", "people": 1, "thin_base": false }
   ]
@@ -78,6 +79,8 @@ The rows of one grouping add up to `total`: 250 + 580 + 120 = 950. `amount` and 
 `seat_fee_plans` says, for each plan in `seat_fees`, how its fee was split and over what. `split` is `usage` (by the cost of the plan's own messages), `all_usage` (by the cost of all messages, a chat-only plan's choice), `fixed` (by fixed shares on the tag or attribute name in `fixed_by`, whatever the usage) or `unsplit` (no messages of its own in the bill's range: the fee is unassigned overhead on no row's value). For `usage` and `all_usage`, `base` is the cost it was spread over and `people` how many people sent it; both are `null` in the share view and when part of that usage is not yours to see, and `fee` is then only the part you may see. `thin_base` is `true` when `base` is above zero but under 5 % of `fee`: a few small runs decide where the fee goes ([Seat plans and clients](/account/bills#seat-fees)); it is `false` wherever `base` is `null`.
 
 `unexplained_bills` is what the bills whose range starts in the range have that no message explains, by their [check](/reference/api/bills#reconciliation): the 20 of the `anthropic-api` bill, 270 against 250 of messages. Each part carries only its contract, so it is on the contract's row grouped by `contract`, and on the row with `key: null` otherwise; a filter that names another tag leaves it out. Beside `total`, never in it, `null` on a row where `seat_fees` is.
+
+`title` is the title on record of a row's value when the grouping is a tag or attribute name, such as `Acme GmbH` for client `acme`, else `null`. `with_fees` adds a row's cost, seat fees and what no message explains: all the money on that row, such as what to invoice a client. It is `null` in the share view and where `seat_fees` is; the report's own `with_fees` is the sum over all rows. The CSV has the columns `key`, `title`, `amount`, `share`, `messages`, `seat_fees`, `unexplained_bills` and `with_fees`.
 
 `count_errors` are messages in the range with no counts. `not_priced_yet` counts the messages whose price is not certain yet, with their tokens added up by kind, such as `{"messages": 3, "tokens": {"input": 41200, "output": 6100}}`, and `not_priced_models` names their models; they are not in `total`, and show as their own line, never as zero. `unpriced_kinds` are token kinds with tokens and no price row, such as `cache_write_12h` before the table has a row for it: they are left out, and the rest of each message is priced. A kind that is already inside another, such as OpenAI's reasoning tokens inside output, should not be sent at all; see [Usage objects](/reference/token-entry#usage). See [Not priced yet](/reference/pricing-tables#unknown).
 
