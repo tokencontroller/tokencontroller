@@ -916,10 +916,12 @@ async fn telemetry_records_that_are_not_model_calls_become_activities_once(pool:
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
-async fn token_entries_take_any_token_kind_and_signal_and_keep_what_arrived(pool: PgPool) {
+async fn token_entries_take_every_known_token_kind_and_any_signal_and_keep_what_arrived(
+    pool: PgPool,
+) {
     let kestrel = kestrel(&pool).await.unwrap();
     let mut entry = support_entry();
-    entry["tokens"]["reasoning"] = json!(250);
+    entry["tokens"]["cache_write_12h"] = json!(250);
     entry["signals"]["queue"] = json!("refunds-eu");
     entry["signals"]["prompt"] = json!("Customer wrote: where is my money");
     let answer = send(
@@ -945,7 +947,7 @@ async fn token_entries_take_any_token_kind_and_signal_and_keep_what_arrived(pool
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(payload["tokens"]["reasoning"], json!(250));
+    assert_eq!(payload["tokens"]["cache_write_12h"], json!(250));
     assert_eq!(payload["received"], json!(records[0].0));
     assert!(payload.to_string().contains("refunds-eu"), "{payload}");
     assert!(
@@ -2112,6 +2114,77 @@ async fn what_tc_export_writes_is_imported(pool: PgPool) {
     };
     assert_eq!(parts("m-1"), vec!["KD-214".to_owned()]);
     assert_eq!(parts("m-2"), vec!["KD-214".to_owned(), "KD-215".to_owned()]);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_token_kind_nothing_prices_is_refused_and_named(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let mut typo = support_entry();
+    typo["tokens"]["outptu"] = json!(500);
+    let answer = post_json(&kestrel, &typo).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.json);
+    assert_eq!(
+        answer.json["message"],
+        "tokens.outptu is not a token kind Token Controller prices: use input, output, cache_read, cache_write, cache_write_5m, cache_write_1h, cache_write_30m, cache_write_12h, web_search, or add a row for outptu to your price table first"
+    );
+    assert_eq!(
+        message_count(&pool, kestrel.organization_id).await.unwrap(),
+        0
+    );
+    // In a list, the entry is named; nothing of the list is saved.
+    let answer = post_json(&kestrel, &json!([support_entry(), typo]))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.json);
+    assert!(
+        answer.json["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("token entry 1: tokens.outptu is not"),
+        "{}",
+        answer.json
+    );
+    assert_eq!(
+        message_count(&pool, kestrel.organization_id).await.unwrap(),
+        0
+    );
+    // A kind inside a message is checked too.
+    let mut inside = support_entry();
+    inside["tokens"] = json!({"input": 10, "reasoning": 4});
+    inside["session_id"] = json!("support-desk:reasoning");
+    inside["messages"] = json!([{"message_id": "m1", "at": "2026-09-18T09:12:00Z",
+                                 "tokens": {"input": 10, "reasoning": 4}}]);
+    let answer = post_json(&kestrel, &inside).await.unwrap();
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.json);
+    assert!(
+        answer.json["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("tokens.reasoning is not"),
+        "{}",
+        answer.json
+    );
+    // Signals of any name stay accepted.
+    let mut extra = support_entry();
+    extra["signals"]["sent_by"] = json!("nightly");
+    let answer = post_json(&kestrel, &extra).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    // A kind the organization's price table has a row for is taken.
+    let (status, row) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/price-table/rows",
+        &kestrel.session,
+        Some(
+            json!({"provider": "anthropic", "model": "claude-sonnet-5", "kind": "reasoning",
+                    "price_per_million": "1", "valid_from": "2026-01-01"}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{row}");
+    let answer = post_json(&kestrel, &inside).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

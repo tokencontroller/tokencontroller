@@ -40,6 +40,26 @@ impl TokenKind {
     /// apart from the tokens (ADR 0030).
     pub const WEB_SEARCH: Self = Self(Cow::Borrowed("web_search"));
 
+    /// `OpenAI`'s 30-minute cache write (ADR 0035).
+    pub const CACHE_WRITE_30M: Self = Self(Cow::Borrowed("cache_write_30m"));
+    /// `OpenAI`'s 12-hour cache write (ADR 0035).
+    pub const CACHE_WRITE_12H: Self = Self(Cow::Borrowed("cache_write_12h"));
+
+    /// Every kind Token Controller reads and prices, in the order the docs
+    /// list them. A sender of token entries may use these, and any other
+    /// kind its price table has a row for (ADR 0041).
+    pub const KNOWN: [Self; 9] = [
+        Self::INPUT,
+        Self::OUTPUT,
+        Self::CACHE_READ,
+        Self::CACHE_WRITE,
+        Self::CACHE_WRITE_5M,
+        Self::CACHE_WRITE_1H,
+        Self::CACHE_WRITE_30M,
+        Self::CACHE_WRITE_12H,
+        Self::WEB_SEARCH,
+    ];
+
     /// The kinds every agent reports today, in the order the docs list them.
     pub const COMMON: [Self; 4] = [
         Self::INPUT,
