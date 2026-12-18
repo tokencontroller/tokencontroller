@@ -12,12 +12,16 @@ test("the org manager's overview is the worked month", async ({ page }) => {
   // Kestrel Digital has usage, bills and tags: no first steps.
   await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
   await page.getByRole("button", { name: "Last month" }).click();
-  await expect(page.getByText("$950.00").first()).toBeVisible();
-  // Three checks, one per contract; 400 of the 950 ran on the Claude Team plan.
+  // The headline is what the three bills charged, 270 + 300 + 250; the
+  // 950 at the price table stands under it, 400 of it on the Claude Team plan.
+  await expect(page.getByText("Billed", { exact: true })).toBeVisible();
+  await expect(page.getByText("$820.00").first()).toBeVisible();
+  await expect(page.getByText(/Usage at the price table \$950\.00, on a plan \$400\.00/)).toBeVisible();
+  // Three checks, one per contract, by their titles.
   const checks = page.getByRole("list", { name: "Checks" });
+  await expect(checks.getByText("Claude Team plan")).toBeVisible();
   await expect(checks.getByText("$270.00")).toBeVisible();
   await expect(checks.getByText("$250.00")).toBeVisible();
-  await expect(page.getByText("On a plan $400.00")).toBeVisible();
   // 950 = direct 700 + project work 100 + organization overhead 150.
   await expect(page.getByText("$100.00").first()).toBeVisible();
   await expect(page.getByText("−$567.50").first()).toBeVisible();
@@ -80,7 +84,7 @@ test("a month of bills and no usage leads with what was billed", async ({ page }
   await openFromMenu(page, "Overview");
   await expect(page.getByText("Billed", { exact: true })).toBeVisible();
   await expect(page.getByText("$360.00").first()).toBeVisible();
-  await expect(page.getByText(/Cost of messages \$0\.00/)).toBeVisible();
+  await expect(page.getByText(/Usage at the price table \$0\.00/)).toBeVisible();
 });
 
 // Docs: Bills, by hand. In a euro organization the bill form is in euros.
@@ -112,7 +116,7 @@ test("first steps say they are done until hidden", async ({ page }) => {
   });
   await page.reload();
   await expect(page.getByText("4 of 4 done")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Reports" }).first()).toBeVisible();
+  await expect(page.getByText(/Your first number is under To invoice below/)).toBeVisible();
   await page.getByRole("button", { name: "Hide" }).click();
   await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
   await page.reload();

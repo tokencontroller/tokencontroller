@@ -212,3 +212,26 @@ test("a fixed share can stay internal, on no client", async ({ page }) => {
   await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$140.00").filter({ visible: true })).toBeVisible();
   await expect(cost.locator("tr").filter({ hasText: "No client (internal)" }).getByText("$60.00").filter({ visible: true })).toBeVisible();
 });
+
+// Docs: Reading reports, what to invoice; Bills, provisioned throughput.
+// The API bill restated as 100 of provisioned throughput and 270 on demand,
+// with its model named: its 250 of messages ran on the capacity the fee
+// paid for, so the contract's row counts them once and comes to its bill.
+test("a provisioned model's messages count once in cost and fees", async ({ page }) => {
+  await signIn(page, "nadia");
+  const status = await page.evaluate(async () => {
+    const json = { "Content-Type": "application/json" };
+    const posted = await fetch("/api/v1/bills", { method: "POST", headers: json, body: JSON.stringify({ provider: "anthropic", contract: "anthropic-api", from: "2026-03-01", to: "2026-03-31", amount: "370.00", fee: "100.00", currency: "USD" }) });
+    const bill = (await posted.json()) as { id: string };
+    const named = await fetch(`/api/v1/bills/${bill.id}/fee-models`, { method: "PUT", headers: json, body: JSON.stringify({ models: ["claude-sonnet-4-5"] }) });
+    return [posted.status, named.status];
+  });
+  expect(status).toEqual([201, 200]);
+  await openFromMenu(page, "Reports");
+  await showMarch(page);
+  await page.getByLabel("Group by").selectOption("contract");
+  const cost = page.getByRole("table", { name: "Cost report" });
+  const api = cost.locator("tr").filter({ hasText: "anthropic-api" });
+  await expect(api.getByText("−$250.00").filter({ visible: true })).toBeVisible();
+  await expect(api.getByText("$370.00").filter({ visible: true })).toBeVisible();
+});

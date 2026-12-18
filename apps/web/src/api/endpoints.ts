@@ -215,6 +215,8 @@ export const api = {
   contracts: () => ok(typed.GET("/api/v1/contracts")),
   /** Sets one contract by hand on whole sessions; it wins over every rule. */
   assignContract: (contract: string, sessions: string[]) => ok(typed.POST("/api/v1/contract-assignments", { body: { contract, sessions } })),
+  /** Puts the messages of the bill's provider in its days that have no contract on the bill's contract. */
+  takeNoContract: (billId: string) => ok(typed.POST("/api/v1/bills/{id}/take-no-contract", { ...path(billId) })),
   sendSignIn: (key: string, to: string) => ok(typed.POST("/api/v1/contracts/{key}/send", { params: { path: { key } }, body: { to } })),
   // A CSV bill file: what it holds before anything is saved, then the upload
   previewBillCsv: (file: BillCsvFile, text: string) => ok(typed.POST("/api/v1/bills/csv/preview", { ...csvBody(file, text) })),

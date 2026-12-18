@@ -275,8 +275,8 @@ const termHelp = {
   covered: "What this plan's messages would have cost at the price table, less the extra usage: what the fee bought you.",
   unexplained: "The part of the bill no message accounts for, such as use of the provider's own chat app or a job that sends no usage. Below zero, a message is wrong.",
   extra: "What the provider billed on top of the fee.",
-  noContract: "Messages of this provider in these days that have no contract yet. Give them one with a rule or on the review list, or this check leaves them out.",
-  fallback: "Messages that got this contract only because the provider has no other. Right while you have one account there; with a second account or plan, add a rule.",
+  noContract: "Messages of this provider in these days that have no contract yet, such as a script that reports only its provider. On a pay-as-you-go bill, put them on its contract below; otherwise give them one with a rule. Until then this check leaves them out.",
+  fallback: "Messages that got this contract only because the provider has no other they fit. Claude Code with an API key comes here beside a seat plan, which never pays for API-key usage. With a second account, add a rule.",
 };
 
 /** A word of a check with its short help beside it. */
@@ -359,6 +359,8 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
             <Term text="Same provider, no contract" help={termHelp.noContract} />
             {money(r.same_provider_no_contract)}
           </li>
+          {/* A seat plan never pays for API-key usage (ADR 0045), so only a metered bill offers to take these. */}
+          {!flat && Number(r.same_provider_no_contract) > 0 ? <TakeNoContract billId={r.bill_id} title={title} /> : null}
           <li className="flex justify-between gap-3 text-muted">
             <Term text="Contract only from the provider" help={termHelp.fallback} />
             {money(r.contract_from_fallback)}
@@ -379,6 +381,26 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
         </ul>
       </Section>
     </div>
+  );
+}
+
+/**
+ * One click for the line above (ADR 0045): the bill's contract, by hand, on
+ * every session with a message of its provider in its days and no contract.
+ */
+function TakeNoContract({ billId, title }: { billId: string; title: string }) {
+  const take = useMutation({
+    mutationFn: () => api.takeNoContract(billId),
+    onSuccess: async (done) => {
+      await refreshAll();
+      notify(`On ${title}`, done.sessions === 1 ? "1 session" : `${String(done.sessions)} sessions`);
+    },
+  });
+  return (
+    <li className="flex flex-wrap items-center justify-end gap-2">
+      <FormError error={take.error} />
+      <Button size="sm" onClick={() => take.mutate()} disabled={take.isPending}>Put these on {title}</Button>
+    </li>
   );
 }
 

@@ -710,11 +710,16 @@ impl State {
         let provider = message.value.model.provider.as_deref()?;
         // A contract only the shipped sign-in rule created is that sign-in's
         // own: a message signed in some other way, such as with an API key,
-        // never falls back onto it.
-        let mut own = self
-            .contracts
-            .iter()
-            .filter(|(key, terms)| terms.provider == provider && !self.signed_in.contains(*key));
+        // never falls back onto it. A message the agent reports was sent
+        // with an API key is pay as you go, so it never falls back onto a
+        // seat plan either (ADR 0045): beside a Claude Team plan, the
+        // provider's only metered contract is its own.
+        let api_key = crate::rules::sent_with_api_key(&message.value);
+        let mut own = self.contracts.iter().filter(|(key, terms)| {
+            terms.provider == provider
+                && !self.signed_in.contains(*key)
+                && !(api_key && terms.kind == ContractKind::Flat)
+        });
         match (own.next(), own.next()) {
             (Some((only, _)), None) => Some((only.clone(), ContractBy::Fallback)),
             _ => None,
@@ -3523,6 +3528,64 @@ mod tests {
         ));
         let state = State::fold(&named, APRIL, Currency::USD).unwrap();
         assert!(state.is_signed_in_contract(&created));
+    }
+
+    #[test]
+    fn an_api_keys_message_falls_back_past_a_seat_plan_onto_the_metered_contract() {
+        let mut api_key = message("s1", "m1", "mara", datetime!(2026-03-02 10:00 UTC), 1);
+        api_key.signals.other.insert(
+            crate::rules::CLAUDE_CODE_ROUTE.to_owned(),
+            serde_json::json!("firstParty"),
+        );
+        let unsaid = message("s2", "m1", "mara", datetime!(2026-03-02 10:00 UTC), 1);
+        let team = Record::Bill(Bill {
+            contract: Some(key("claude-team")),
+            contract_kind: Some(ContractKind::Flat),
+            ..Bill::of_provider("anthropic".to_owned(), march(), usd("10"))
+        });
+        let api = Record::Bill(Bill {
+            contract: Some(key("anthropic-api")),
+            ..Bill::of_provider("anthropic".to_owned(), march(), usd("10"))
+        });
+        let contracts =
+            |events: &[Event]| -> BTreeMap<String, (Option<TagValue>, Option<ContractBy>)> {
+                State::fold(events, APRIL, Currency::USD)
+                    .unwrap()
+                    .message_costs()
+                    .iter()
+                    .map(|line| {
+                        (
+                            line.session_id.to_string(),
+                            (line.contract.clone(), line.contract_by),
+                        )
+                    })
+                    .collect()
+            };
+        let base = vec![
+            event("p1", JANUARY, price_row(TokenKind::INPUT, "3")),
+            event("m1", APRIL, Record::Message(Box::new(api_key))),
+            event("m2", APRIL, Record::Message(Box::new(unsaid))),
+            event("b1", APRIL, team),
+        ];
+        // A seat plan alone: the API key's message stays without a
+        // contract and shows beside the check; a message that says nothing
+        // of its sign-in falls back as before.
+        let alone = contracts(&base);
+        assert_eq!(alone.get("s1"), Some(&(None, None)));
+        assert_eq!(
+            alone.get("s2"),
+            Some(&(Some(key("claude-team")), Some(ContractBy::Fallback)))
+        );
+        // Beside the API account: the API key's message is the metered
+        // contract's; the other cannot choose between two.
+        let mut both = base;
+        both.push(event("b2", APRIL, api));
+        let both = contracts(&both);
+        assert_eq!(
+            both.get("s1"),
+            Some(&(Some(key("anthropic-api")), Some(ContractBy::Fallback)))
+        );
+        assert_eq!(both.get("s2"), Some(&(None, None)));
     }
 
     /// The organization's own rule on contract wins over the shipped one.

@@ -25,6 +25,8 @@ export function OverviewPage(): ReactNode {
   const [month, setMonth] = useState<"this" | "last">("this");
   const range = month === "this" ? thisMonth(today()) : lastMonth(today());
   const reconciliation = useQuery({ queryKey: ["reconciliation"], queryFn: api.reconciliation, enabled: orgManager });
+  const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts, enabled: orgManager });
+  const titleOf = (key: string) => contracts.data?.find((c) => c.key === key)?.title ?? key;
   const cost = useQuery({ queryKey: ["overview-cost", range], queryFn: () => api.cost({ ...range, by: "label" }) });
   const byProject = useQuery({ queryKey: ["overview-deviation", "project", range], queryFn: () => api.deviation({ ...range, by: "project" }), enabled: hasRole(me.person, "people_manager") });
   const byFeature = useQuery({ queryKey: ["overview-deviation", "feature", range], queryFn: () => api.deviation({ ...range, by: "feature" }), enabled: hasRole(me.person, "people_manager") });
@@ -41,10 +43,15 @@ export function OverviewPage(): ReactNode {
   // What the bills of these days came to, beside the cost of the messages:
   // only when every check is in the report's currency, never € and $ added up.
   const billed = cost.data && checks.length && checks.every((r) => r.currency === cost.data.currency) ? toDecimal(sum(checks.map((r) => fromDecimal(r.bill, r.currency)), cost.data.currency)) : null;
-  // When the messages explain under 1 % of what was billed, such as a month
-  // of seat plans with little agent use, the bills lead: a big "Cost 0.00"
-  // over hundreds billed reads as if nothing was spent.
-  const billedFirst = cost.data && billed !== null && nanosOf(fromDecimal(cost.data.total, cost.data.currency)) * 100n < nanosOf(fromDecimal(billed, cost.data.currency));
+  // The headline is the money the organization pays for these days: what
+  // the bills charged, or the cost and fees (each message once, plan usage
+  // inside its fee, plus usage no bill covers yet) when that is larger.
+  // Usage at the price table stands under it: a big "Cost 9.13" over 812
+  // billed reads as if almost nothing was spent.
+  const withFees = cost.data && billed !== null ? cost.data.with_fees : null;
+  const beyondBills = cost.data && withFees !== null && billed !== null && nanosOf(fromDecimal(withFees, cost.data.currency)) > nanosOf(fromDecimal(billed, cost.data.currency));
+  const paid = beyondBills ? withFees : billed;
+  const bills = checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`;
   return (
     <>
       <PageHeader
@@ -61,23 +68,18 @@ export function OverviewPage(): ReactNode {
       ) : (
         <>
           <KpiRow>
-            {billedFirst ? (
-              <Kpi hero label="Billed" value={<Amount value={billed} currency={cost.data.currency} />} note={
+            {paid !== null ? (
+              <Kpi hero label={beyondBills ? "Cost and fees" : "Billed"} value={<Amount value={paid} currency={cost.data.currency} />} note={
                   <>
-                    In {checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`}, such as seat plans
-                    <span className="block">Cost of messages <Amount value={cost.data.total} currency={cost.data.currency} /></span>
+                    {beyondBills ? <>Billed <Amount value={billed} currency={cost.data.currency} /> in {bills}, plus usage no bill covers yet</> : <>In {bills}</>}
+                    <span className="block">Usage at the price table <Amount value={cost.data.total} currency={cost.data.currency} />{onAPlan ? <>, on a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : null}</span>
                   </>
                 }
-                hint="What the providers billed for these days. Almost none of it is explained by messages yet: seat plan fees, or usage no agent sent. Reports show the fees beside the cost of each client; each bill's check is under Checks."
+                hint="The money these days cost you: what the providers billed, with usage no bill covers yet, such as a month whose bill has not come. Usage at the price table is what the messages would cost there; a seat plan's fee pays for its usage, and Checks shows each bill against its messages."
               />
             ) : (
-              <Kpi hero label="Cost" value={<Amount value={cost.data.total} currency={cost.data.currency} />} note={
-                  <>
-                    {onAPlan ? <>On a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : "Messages at the price table"}
-                    {billed ? <span className="block">Billed <Amount value={billed} currency={cost.data.currency} /> in {checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`}</span> : null}
-                  </>
-                }
-                hint="What the messages you may view cost at the price table. What the providers billed for these days is under it, and each bill's check under Checks."
+              <Kpi hero label="Cost" value={<Amount value={cost.data.total} currency={cost.data.currency} />} note={onAPlan ? <>On a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : "Messages at the price table"}
+                hint="What the messages you may view cost at the price table. Once a bill for these days is in, an org manager sees what was billed here instead, and each bill's check under Checks."
               />
             )}
             <Kpi label="Direct" value={<Amount value={lineOf("direct")} currency={cost.data.currency} />} note="On a feature" />
@@ -99,7 +101,7 @@ export function OverviewPage(): ReactNode {
           <ul className="flex flex-col text-body" aria-label="Checks">
             {checks.map((r) => (
               <li key={r.bill_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-2.5 first:border-t-0">
-                <span className="min-w-0 flex-1 truncate font-medium">{r.contract}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">{titleOf(r.contract)}</span>
                 {r.contract_kind === "flat" ? <Badge tone="accent">flat</Badge> : null}
                 {r.a_message_is_wrong ? <Badge tone="exception">a message is wrong</Badge> : null}
                 <span className="text-small text-muted">
@@ -237,7 +239,7 @@ function FirstSteps() {
     return (
       <Section title="First steps" badge={<Badge tone="posted">{`${String(done)} of ${String(steps.length)} done`}</Badge>} actions={<button type="button" className={linkClass} onClick={hide}>Hide</button>}>
         <p className="text-body">
-          Usage, a bill, tags and your team are in. For your first number, open <Link to="/reports" className={linkClass}>Reports</Link> and group by client: the cost and the seat plan fees of each client. Messages sent from now on add to it as they come.
+          Usage, a bill, tags and your team are in. Your first number is under To invoice below: what each client carries, with its part of the seat plan fees. <Link to="/reports" className={linkClass}>Reports</Link> by client show how it adds up. Messages sent from now on add to it as they come.
         </p>
       </Section>
     );
@@ -294,10 +296,17 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
         ]}
       />
       {internal && Number(internal.with_fees) !== 0 ? (
-        <p className="flex justify-between gap-3 border-t border-line px-5 py-2.5 text-small text-muted">
-          <span>No client (internal)</span>
-          {money(internal.with_fees)}
-        </p>
+        <div className="border-t border-line px-5 py-2.5 text-small text-muted">
+          <p className="flex justify-between gap-3">
+            <span>No client (internal)</span>
+            {money(internal.with_fees)}
+          </p>
+          {Number(internal.unexplained_bills ?? "0") > 0 ? (
+            <p className="mt-1 text-caption">
+              Holds <Amount value={internal.unexplained_bills ?? null} currency={data.currency} /> of bills that no message explains, such as API use no agent sent. Send that usage with a client&apos;s tags, and it moves to the client.
+            </p>
+          ) : null}
+        </div>
       ) : null}
       <p className="flex justify-between gap-3 border-t border-line px-5 py-2.5 text-small">
         <span>All, as billed plus usage no bill covers yet</span>

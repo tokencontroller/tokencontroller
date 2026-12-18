@@ -1599,6 +1599,11 @@ fn bill_cases(b: &Bravo) -> Vec<Case> {
         ),
         case(
             "POST",
+            "/api/v1/bills/{id}/take-no-contract",
+            vec![post(format!("/api/v1/bills/{}/take-no-contract", b.bill)).expect(NOT_FOUND)],
+        ),
+        case(
+            "POST",
             "/api/v1/bills/csv/preview",
             vec![
                 post("/api/v1/bills/csv/preview")
