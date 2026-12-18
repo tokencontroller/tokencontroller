@@ -10,7 +10,7 @@ import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
 import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
-import { fromDecimal, nanosOf, sum, toDecimal } from "@/lib/money";
+import { fromDecimal, money as moneyOf, nanosOf, sum, toDecimal } from "@/lib/money";
 import { checkRows } from "@/lib/sessions";
 import { useMe, usePeople } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
@@ -262,9 +262,11 @@ function FirstSteps() {
 }
 
 /**
- * Each client's line for the invoice (Docs: Reports, seat plan fees): its
- * cost with its part of seat plan and fixed fees and of what no message
- * explains, by the client's name. The row on no client stays internal.
+ * Each client's line for the invoice (Docs: Reports, what to invoice): its
+ * usage that no plan's fee pays, with its part of seat plan and fixed fees
+ * and of what no message explains, by the client's name. Usage on a seat
+ * plan counts once, inside the fee, so the lines add up to the bills. The
+ * row on no client stays internal.
  */
 function ToInvoice({ range }: { range: { from: string; to: string } }) {
   const report = useQuery({ queryKey: ["overview-to-invoice", range], queryFn: () => api.cost({ ...range, by: "client" }) });
@@ -276,16 +278,18 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
   if (!data || !clients.length) return null;
   const internal = rows.find((r) => r.key === null || r.key === undefined);
   const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={data.currency} />;
+  const add = (parts: (string | null | undefined)[]) => toDecimal(sum(parts.map((part) => fromDecimal(part ?? "0", data.currency)), data.currency));
+  const less = (whole: string, part: string | null | undefined) => toDecimal(moneyOf(nanosOf(fromDecimal(whole, data.currency)) - nanosOf(fromDecimal(part ?? "0", data.currency)), data.currency));
   return (
-    <Section title="To invoice" flush hint={`Each client's cost for ${formatRange(range.from, range.to)} with its part of seat plan and fixed fees. Reports by client show how each fee was divided.`} actions={<Link to="/reports" className={linkClass}>Reports</Link>}>
+    <Section title="To invoice" flush hint={`What each client carries for ${formatRange(range.from, range.to)}: its usage that no plan pays for, at the price table, with its part of seat plan and fixed fees. Usage on a seat plan is paid by the plan's fee, so it counts once, inside the fee. Reports by client show how each fee was divided.`} actions={<Link to="/reports" className={linkClass}>Reports</Link>}>
       <DataTable
         caption="To invoice"
         rows={clients}
         rowKey={(r) => r.key ?? ""}
         columns={[
           { key: "client", header: "Client", cell: (r) => <span className="font-medium">{r.title ?? r.key}</span> },
-          { key: "cost", header: "Cost", align: "right", wide: true, cell: (r) => money(r.amount) },
-          { key: "fees", header: "Fees", align: "right", wide: true, cell: (r) => money(toDecimal(sum([r.seat_fees ?? "0", r.unexplained_bills ?? "0"].map((part) => fromDecimal(part, data.currency)), data.currency))) },
+          { key: "usage", header: "Usage beyond plans", align: "right", wide: true, cell: (r) => money(less(r.amount, r.paid_by_fees)) },
+          { key: "fees", header: "Fees", align: "right", wide: true, cell: (r) => money(add([r.seat_fees, r.unexplained_bills])) },
           { key: "invoice", header: "To invoice", align: "right", cell: (r) => <span className="font-medium">{money(r.with_fees)}</span> },
         ]}
       />
@@ -295,6 +299,10 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
           {money(internal.with_fees)}
         </p>
       ) : null}
+      <p className="flex justify-between gap-3 border-t border-line px-5 py-2.5 text-small">
+        <span>All, as billed plus usage no bill covers yet</span>
+        <span className="font-medium">{money(data.with_fees)}</span>
+      </p>
     </Section>
   );
 }

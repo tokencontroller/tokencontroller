@@ -6277,6 +6277,7 @@
           "seat_fees",
           "unexplained_bills",
           "seat_fee_plans",
+          "paid_by_fees",
           "with_fees"
         ],
         "properties": {
@@ -6343,6 +6344,11 @@
             "type": "string",
             "description": "The part of the total under a flat contract, paid by its fee: \"on\na plan\". The rest is under metered contracts or none."
           },
+          "paid_by_fees": {
+            "type": "string",
+            "description": "The part of `total` the plans' fees already pay, the total of the\nrows' `paid_by_fees`.",
+            "example": "400.00"
+          },
           "rows": {
             "type": "array",
             "items": {
@@ -6392,8 +6398,8 @@
           },
           "with_fees": {
             "type": "string",
-            "description": "`total`, `seat_fees` and `unexplained_bills` together: all the money\nof the range in the filter, the total of the rows' `with_fees`.",
-            "example": "1170.00"
+            "description": "`total` less `paid_by_fees`, plus `seat_fees` and\n`unexplained_bills`: all the money of the range in the filter, each\nmessage once, the total of the rows' `with_fees`.",
+            "example": "770.00"
           }
         }
       },
@@ -6426,6 +6432,14 @@
           "messages": {
             "type": "integer",
             "minimum": 0
+          },
+          "paid_by_fees": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The part of `amount` a plan's fee in this report already pays: the\nprice-table cost of messages on a seat plan, less their part of the\nplan's extra usage. Left out of `with_fees`, so plan usage counts\nonce, inside the fee. `null` as `with_fees` is.",
+            "example": "400.00"
           },
           "seat_fees": {
             "type": [
@@ -6461,8 +6475,8 @@
               "string",
               "null"
             ],
-            "description": "The cost, the seat fees and what no message explains together:\neverything the row carries, such as what to invoice a client.\n`null` in the share view and when the grouping cannot hold fees.",
-            "example": "810.00"
+            "description": "The cost less `paid_by_fees`, plus the seat fees and what no message\nexplains: everything the row carries, such as what to invoice a\nclient. The rows add up to what the bills charged plus the cost of\nusage no bill covers yet. `null` in the share view and when the\ngrouping cannot hold fees.",
+            "example": "600.00"
           }
         }
       },

@@ -58,7 +58,20 @@ A cloud bill's [provisioned throughput](/account/bills#provisioned) is a fixed f
 
 A pay-as-you-go bill can hold more than its messages explain: usage sent by no agent, such as the provider's own chat app or a job without telemetry. The report shows that part of each bill whose range starts in it beside the cost, like the seat plan fees: the 20 of the `anthropic-api` bill above. It carries only its contract, so it is on that contract's row when you group by contract, and on the row with no client, project or person otherwise (grouped by person, that row reads _Bills, not on a person_, apart from the [no person](/account/people#no-person) row of messages no one is named on yet); a filter on a client leaves it out. With the seat plan fees, a month whose only data is its bills still shows them: the money paid that no message accounts for. Each bill's own check is under [Bills](/account/bills#reconciliation). The CSV has the column `unexplained_bills`.
 
-Where a report shows fees, the column _Cost and fees_ adds each row's cost, seat plan fees and what no message explains: for a client, what to invoice. Rows show a value's title, such as Acme GmbH, with its key under it; the CSV has both, in `title` and `key`, and the sum in `with_fees`. For an org manager, the Overview shows the same figure per client under _To invoice_, for the month on view, with what stays on no client as _No client (internal)_.
+## What to invoice {#invoice}
+
+Where a report shows fees, the column _Cost and fees_ is all the money on each row, each message counted once: for a client, what to invoice. A message on a seat plan, such as Claude Team, has a cost at the price table, but the plan's bill charged its fee for it, not that price. So _Cost and fees_ takes the row's cost, leaves out what the plan's fee already pays (the column _On a plan, in its fee_, shown as a minus), and adds the row's seat plan fees and what no message explains. Only a plan bill's extra usage is paid on top of its fee, so that part of the plan usage stays in.
+
+In the worked month, Acme's 800 holds S1's 400 on Claude Team. Its bill of 250 was the fee of 200 and 50 of extra usage, so 350 of the 400 is in the fee:
+
+| Client | Cost | Seat plan fees | On a plan, in its fee | Cost and fees |
+| --- | ---: | ---: | ---: | ---: |
+| Acme | 800.00 | 200.00 | −350.00 | 650.00 |
+| no client | 150.00 | 0.00 | | 170.00 |
+
+The no client row adds the 20 the API bill has that no message explains. Together the rows come to 820, what the three bills charged (270 + 300 + 250); usage no bill covers yet, such as a month whose bill has not come, adds its cost at the price table.
+
+Rows show a value's title, such as Acme GmbH, with its key under it. The CSV you download from the page has the columns as the page names them: the grouping (such as _Client_), _Title_, _Messages_, _Cost_, the fees, _No message explains_, _On a plan, in its fee_ and _Cost and fees_. The API's CSV names them by field: `key`, `title`, `amount`, `share`, `messages`, `seat_fees`, `unexplained_bills`, `paid_by_fees` and `with_fees` ([API reference](/reference/api/reports)). For an org manager, the Overview shows the same figure per client under _To invoice_, for the month on view, with what stays on no client as _No client (internal)_ and a total that is what the bills charged plus usage no bill covers yet.
 
 Under the total of the fees, each plan has a line that says what its fee was spread over, so you can tell a split by usage from a fixed one:
 
