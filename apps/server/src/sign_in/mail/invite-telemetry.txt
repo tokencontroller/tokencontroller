@@ -6,7 +6,7 @@ Accept the invite:
 
 {{invite_url}}
 
-Nothing to install: {{organization}} sends your agents' usage to Token Controller for you, so your cost shows up without any setup on your machine. Accept the invite to see it and to check what your sessions were for. More: https://docs.tokencontroller.com/#engineers
+Usually nothing to install: {{organization}} sends agents' usage to Token Controller through its own telemetry settings. Once those settings reach your machine, your cost shows up without any setup on your part. Accept the invite to see it and to check what your sessions were for. If your sessions don't show up after a day, ask {{inviter}} whether your machine has the settings yet. More: https://docs.tokencontroller.com/#engineers
 
 If you did not expect this invite, ignore this email.
 

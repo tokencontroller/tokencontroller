@@ -9,7 +9,7 @@ When more people use agents than you want to invite one by one, you may bring th
 
 _Invite a person_ takes an email and a name. The person gets a [role](/account/roles) (agent manager unless you change it) and an email with a link that signs them in.
 
-When your organization collects [telemetry](/collect/telemetry) for everyone, which Token Controller takes as true once you have an organization token or telemetry has arrived, the email says there is nothing to install: their usage already arrives, and the link lets them see it. Otherwise the same email says how to connect their agents:
+When your organization collects [telemetry](/collect/telemetry) for everyone, which Token Controller takes as true once you have an organization token or telemetry has arrived, the email says there is usually nothing to install: their usage arrives once your telemetry settings reach their machine, and the link lets them see it. It asks them to tell you if their sessions don't show up, since Token Controller cannot tell whether one machine has the settings. Otherwise the same email says how to connect their agents:
 
 | Step | What the email says |
 | --- | --- |
