@@ -1,0 +1,10 @@
+as_of,kind,filter,from,to,argument,key,amount,note
+2026-04-05T00:00:00Z,messages,,,,,B1/1,8.25,priced
+2026-04-05T00:00:00Z,messages,,,,,B2/1,9.075,priced
+2026-04-05T00:00:00Z,messages,,,,,C1/1,8.25,priced
+2026-04-05T00:00:00Z,messages,,,,,F1/1,8.25,priced
+2026-04-05T00:00:00Z,messages,,,,,F2/1,2.10,priced
+2026-04-05T00:00:00Z,messages,,,,,V1/1,8.25,priced
+2026-04-05T00:00:00Z,messages,,,,,V2/1,9.075,priced
+2026-04-05T00:00:00Z,messages,,,,,V3/1,0.715,priced
+2026-04-05T00:00:00Z,cost,,2026-03-01,2026-03-31,,,53.965,
