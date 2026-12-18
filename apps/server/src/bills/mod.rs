@@ -235,6 +235,27 @@ pub struct ReconciliationView {
     /// goes (ADR 0040). The screen then points to all usage or fixed
     /// shares.
     pub thin_base: bool,
+    /// Metered with a fixed fee: the provisioned models the bill names
+    /// whose messages in its range have no contract, so neither the fee
+    /// nor the check reaches them. Their agent named no provider, such as
+    /// Codex on an Azure deployment; a rule on the signal `model` gives
+    /// them the bill's contract. Empty otherwise.
+    pub fee_models_no_contract: Vec<FeeModelNoContract>,
+}
+
+/// The messages of one provisioned model a bill names that have no
+/// contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct FeeModelNoContract {
+    /// The model as the messages name it.
+    #[schema(example = "gpt51-ptu")]
+    pub model: String,
+    /// How many messages.
+    #[schema(example = 2)]
+    pub messages: usize,
+    /// What they cost, in `currency`; zero while not priced yet.
+    #[schema(example = "2.52")]
+    pub cost: String,
 }
 
 /// A bill as the API shows it.
@@ -720,6 +741,18 @@ async fn reconcile(
     let fee_base = fold
         .fee_base(&in_core)
         .map_err(|error| ApiError::Internal(error.into()))?;
+    let fee_models_no_contract = fold
+        .fee_models_without_contract(&in_core)
+        .map_err(|error| ApiError::Internal(error.into()))?
+        .into_iter()
+        .map(|found| {
+            Ok(FeeModelNoContract {
+                model: found.model,
+                messages: found.messages,
+                cost: out(found.cost)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
     let (message_count, not_priced_messages) =
         message_counts(fold, &reconciliation.contract, bill.range);
     let thin_base = match (reconciliation.fee, fee_base) {
@@ -752,6 +785,7 @@ async fn reconcile(
             .collect(),
         fee_base: fee_base.map(out).transpose()?,
         thin_base,
+        fee_models_no_contract,
         message_count,
         not_priced_messages,
     }))

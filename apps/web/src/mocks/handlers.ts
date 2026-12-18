@@ -286,6 +286,8 @@ function runBack(db: Db, rule: Pick<Rule, "signal" | "pattern" | "tag_name" | "k
 function signalOf(s: MockSession, name: string): string | undefined {
   if (name === "agent_harness") return s.agent_harness;
   if (name === "agent_name") return s.agent_name ?? undefined;
+  // The core reads each message's model; a mock session's contract is the session's, so its first message speaks for it.
+  if (name === "model") return s.messages[0]?.model;
   const value = s.signals[name];
   return typeof value === "string" ? value : undefined;
 }
@@ -534,6 +536,16 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
   const feeBase = provisioned
     ? costOf(own.filter((l) => named.has(l.message.model.toLowerCase())))
     : kind !== "flat" || terms?.fee_shares ? null : terms?.fee_follows_all_usage ? costOf(ls) : messages;
+  // The named models' messages with no contract, which the fee cannot reach (core `fee_models_without_contract`).
+  const withoutContract = new Map<string, { model: string; keys: Set<string>; cost: number }>();
+  if (provisioned) {
+    for (const l of ls.filter((l) => !l.contract && named.has(l.message.model.toLowerCase()))) {
+      const found = withoutContract.get(l.message.model.toLowerCase()) ?? { model: l.message.model, keys: new Set<string>(), cost: 0 };
+      found.keys.add(`${l.session.session_id}/${l.message.message_id}`);
+      found.cost += l.nanos ?? 0;
+      withoutContract.set(l.message.model.toLowerCase(), found);
+    }
+  }
   // Shown in the reporting currency at the same rates (bills/mod.rs `reconcile`).
   const reporting = db.organization.reporting_currency;
   const shownRate = usdPer[reporting] ?? 1;
@@ -556,6 +568,7 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     not_priced_messages: notPriced.size,
     fee_base: feeBase === null ? null : out(feeBase),
     thin_base: fee !== null && feeBase !== null && thinBase(fee, feeBase),
+    fee_models_no_contract: [...withoutContract.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, found]) => ({ model: found.model, messages: found.keys.size, cost: out(found.cost) })),
     currency: usdPer[reporting] === undefined ? "USD" : reporting,
     invoiced: dec(original.amount),
     invoiced_currency: original.currency,

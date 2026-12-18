@@ -18,6 +18,7 @@ import { today } from "@/lib/today";
 import { currencies } from "./sign-in";
 import { UploadCsvDialog } from "./bills-upload";
 import { SignInContract } from "./bills-sign-in";
+import { patternOf } from "./rules";
 
 const providerName: Record<BillApi, string> = {
   anthropic_enterprise: "Anthropic Enterprise",
@@ -335,7 +336,7 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
             </>
           )}
         </div>
-        {provisioned && bill ? <FeeModels bill={bill} /> : null}
+        {provisioned && bill ? <FeeModels bill={bill} row={r} title={title} /> : null}
         {r.thin_base && provisioned ? (
           <div className="mt-4 [&>*]:mb-0">
             <Note tone="exception">
@@ -417,21 +418,85 @@ function TakeNoContract({ billId, title }: { billId: string; title: string }) {
  * Which messages a metered bill's fixed fee goes to in reports (ADR 0043):
  * those of the provisioned models or deployments the bill names, else no one.
  */
-function FeeModels({ bill }: { bill: Bill }) {
+function FeeModels({ bill, row, title }: { bill: Bill; row: Reconciliation; title: string }) {
   const [open, setOpen] = useState(false);
   const named = bill.fee_models;
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-small">
-      {named.length ? (
-        <span>
-          Fixed fee goes to the messages of <span className="font-mono text-caption">{named.join(", ")}</span>
-        </span>
-      ) : (
-        <span className="text-exception">Fixed fee goes to no one in reports until you name the provisioned models or deployments.</span>
-      )}
-      <Button size="sm" onClick={() => setOpen(true)}>{named.length ? "Change" : "Name models"}</Button>
+    <div className="mt-4 flex flex-col gap-2 border-t border-line pt-3 text-small">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {named.length ? (
+          <span>
+            Fixed fee goes to the messages of <span className="font-mono text-caption">{named.join(", ")}</span>
+          </span>
+        ) : (
+          <span className="text-exception">Fixed fee goes to no one in reports until you name the provisioned models or deployments.</span>
+        )}
+        <Button size="sm" onClick={() => setOpen(true)}>{named.length ? "Change" : "Name models"}</Button>
+      </div>
+      {row.fee_models_no_contract.map((found) => <ModelWithoutContract key={found.model} found={found} contract={row.contract} title={title} currency={row.currency} />)}
       {open ? <FeeModelsDialog bill={bill} onClose={() => setOpen(false)} /> : null}
     </div>
+  );
+}
+
+/**
+ * Messages of a named model that have no contract, so the fixed fee cannot
+ * reach them: their agent names no provider, as Codex does on an Azure
+ * deployment. The provider is never guessed (ADR 0028); the card offers the
+ * rule that puts the model on the bill's contract, and the org manager adds it.
+ */
+function ModelWithoutContract({ found, contract, title, currency }: { found: Reconciliation["fee_models_no_contract"][number]; contract: string; title: string; currency: string }) {
+  const [open, setOpen] = useState(false);
+  const them = found.messages === 1 ? "it" : "them";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-exception">
+      <span>
+        {counted(found.messages, "message")} of <span className="font-mono text-caption">{found.model}</span> (<Amount value={found.cost} currency={currency} />) {found.messages === 1 ? "has" : "have"} no contract, so the fixed fee and this check leave {them} out. That happens when the agent names no provider, such as Codex on Azure.
+      </span>
+      <Button size="sm" onClick={() => setOpen(true)}>Put {them} on {title}</Button>
+      {open ? <ModelRuleDialog model={found.model} contract={contract} title={title} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
+/** The rule the card suggests, filled in: the model, as the messages name it, gives the bill's contract. */
+function ModelRuleDialog({ model, contract, title, onClose }: { model: string; contract: string; title: string; onClose: () => void }) {
+  const [name, setName] = useState(`${model} on ${title}`);
+  const add = useMutation({
+    mutationFn: () => api.addRule({ name: name.trim(), signal: "model", pattern: patternOf("is", model), tag_name: "contract", key: contract }),
+    onSuccess: async () => {
+      await refreshAll();
+      notify("Rule added", `Messages of ${model} are on ${title}.`);
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title="Add a contract rule" description={`Every message of ${model}, earlier ones too, gets this bill's contract. The rule stays under Rules, where you can remove it.`}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add.mutate();
+        }}
+      >
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-small">
+          <dt className="text-muted">Signal</dt>
+          <dd className="font-mono text-caption">model</dd>
+          <dt className="text-muted">Is exactly</dt>
+          <dd className="font-mono text-caption break-all">{model}</dd>
+          <dt className="text-muted">Contract</dt>
+          <dd className="font-mono text-caption">{contract}</dd>
+        </dl>
+        <Field label="Rule name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <FormError error={add.error} />
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={!name.trim() || add.isPending}>Add the rule</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

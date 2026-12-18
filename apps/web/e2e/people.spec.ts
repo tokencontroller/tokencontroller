@@ -158,6 +158,7 @@ test("an org manager makes a gateway token", async ({ page }) => {
   await dialog.getByLabel("Token name").fill("Claude apps gateway");
   await dialog.getByRole("button", { name: "Create a token" }).click();
   await expect(page.getByRole("group", { name: "Claude apps gateway settings" }).getByText(/forward_to/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Claude apps gateway settings" }).getByText(/Bearer \$\{TC_GATEWAY_TOKEN\}/)).toBeVisible();
   await expect(page.getByRole("group", { name: "Agent settings" })).toHaveCount(0);
   const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Claude apps gateway" });
   await expect(row.getByText("gateway", { exact: true }).filter({ visible: true })).toBeVisible();

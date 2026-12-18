@@ -1696,6 +1696,8 @@ async fn the_shared_token_cannot_name_a_member_who_has_a_token_of_their_own(pool
     .await
     .unwrap();
     assert_eq!(people["no_person_messages"], 1, "{people}");
+    assert_eq!(people["no_person_claims_refused"], 1, "{people}");
+    assert_eq!(people["no_person"][0]["claim_through_gateway"], false);
     assert_eq!(people["no_person"][0]["id"], "kira@acme.example");
     assert_eq!(
         people["no_person"][0]["claims_token_holder"],
@@ -1942,6 +1944,17 @@ async fn a_gateway_token_names_a_member_with_a_token_of_their_own_by_the_gateway
         "{people}"
     );
     assert_eq!(people["no_person_messages"], 3, "{people}");
+    // All three named a member and were refused; only the enduser.id came
+    // with the gateway token, relayed but not signed in by it.
+    assert_eq!(people["no_person_claims_refused"], 3, "{people}");
+    let through: Vec<&Value> = people["no_person"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["claim_through_gateway"] == true)
+        .collect();
+    assert_eq!(through.len(), 1, "{people}");
+    assert_eq!(through[0]["attribute"], "enduser.id");
     let (_, tokens) = call(
         &kestrel.app,
         Method::GET,

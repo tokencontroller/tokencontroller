@@ -116,6 +116,7 @@ impl Rule {
                 .into_iter()
                 .collect(),
             Signal::Named(name) if name == AGENT_HARNESS => vec![message.agent_harness.as_str()],
+            Signal::Named(name) if name == MODEL => vec![message.model.model.as_str()],
             Signal::Named(name) => named(signals, name).into_iter().collect(),
         }
     }
@@ -173,6 +174,12 @@ pub fn named<'m>(signals: &'m Signals, name: &str) -> Option<&'m str> {
 /// message's own field, so the review list can remember "every message of
 /// this agent is under this contract".
 pub const AGENT_HARNESS: &str = "agent_harness";
+
+/// The name a rule reads the model by, as the message names it, such as
+/// an Azure deployment `gpt51-ptu`: the message's own field, so a bill's
+/// card can offer "every message of this provisioned model is under this
+/// contract" when its agent names no provider.
+pub const MODEL: &str = "model";
 
 /// The signal that names the account an agent was signed in with, where
 /// the agent records one: Claude Code sends the organization of a
@@ -521,6 +528,26 @@ mod tests {
             },
         );
         assert_eq!(agent.texts(&sent), vec![sent.agent_harness.as_str()]);
+        // So is the model, such as an Azure deployment name.
+        assert_eq!(read(MODEL), vec![with.model.model.clone()]);
+        let mut deployment = with.clone();
+        deployment.model.model = "gpt51-ptu".to_owned();
+        deployment
+            .signals
+            .other
+            .insert(MODEL.to_owned(), serde_json::json!("sent"));
+        let model = rule(
+            "deployment",
+            Scope::Organization,
+            1,
+            Signal::Named(MODEL.to_owned()),
+            "^gpt51-ptu$",
+            Then::Tag {
+                name: name("contract"),
+                key: key("azure_foundry"),
+            },
+        );
+        assert_eq!(model.texts(&deployment), vec!["gpt51-ptu"]);
     }
 
     #[test]

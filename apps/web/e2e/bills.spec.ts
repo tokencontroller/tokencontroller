@@ -178,6 +178,34 @@ test("a provisioned fee goes to the messages of the models named on the bill", a
   await expect(api.getByRole("button", { name: "Change" })).toBeVisible();
 });
 
+// Docs: Bills, Provisioned throughput; Names a cloud gives a model. A named
+// model's messages with no contract, as when Codex on an Azure deployment
+// names no provider, are out of the fee's reach: the card says so and adds
+// the rule that puts them on the bill's contract once the manager confirms.
+test("a named model's messages with no contract get the bill's contract by a suggested rule", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.evaluate(async () => {
+    const answer = await fetch("/api/v1/bills", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", contract: "anthropic-api", from: "2026-04-01", to: "2026-04-30", amount: "150.00", fee: "100.00", currency: "USD" }),
+    });
+    const bill = (await answer.json()) as { id: string };
+    await fetch(`/api/v1/bills/${bill.id}/fee-models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ models: ["claude-sonnet-4-5"] }) });
+  });
+  await page.reload();
+  const april = page.getByRole("group", { name: /^Anthropic API 1 Apr/ });
+  await expect(april.getByText(/3 messages of claude-sonnet-4-5 .* have no contract/)).toBeVisible();
+  await april.getByRole("button", { name: "Put them on Anthropic API" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a contract rule" });
+  await expect(dialog.getByText("anthropic-api")).toBeVisible();
+  await dialog.getByRole("button", { name: "Add the rule" }).click();
+  await expect(april.getByText(/have no contract/)).toHaveCount(0);
+  await openFromMenu(page, "Rules");
+  await expect(page.getByText("model ~ ^claude-sonnet-4-5$")).toBeVisible();
+});
+
 // Docs: Bills, Reconciliation. While the rate to the reporting currency is
 // missing, a check is shown in US dollars and says so.
 test("a check without a rate to the reporting currency says it is in US dollars", async ({ page }) => {

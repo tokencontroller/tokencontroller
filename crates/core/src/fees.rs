@@ -102,6 +102,18 @@ pub struct FeeShare {
     pub base: Option<Money>,
 }
 
+/// The messages of one provisioned model a bill names that have no
+/// contract ([`State::fee_models_without_contract`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelWithoutContract {
+    /// The model as the first such message names it.
+    pub model: String,
+    /// How many messages, each counted once however it is split.
+    pub messages: usize,
+    /// What they cost at the price table; zero while not priced yet.
+    pub cost: Money,
+}
+
 /// The fee of a bill, when known. A flat contract's bill: the bill's own,
 /// else the contract's when the bill is for one whole month. A metered
 /// contract's bill: only its own, such as provisioned throughput.
@@ -371,6 +383,49 @@ impl State {
             .filter(|line| base.holds(line))
             .map(|line| line.amount);
         Money::sum(amounts, self.currency()).map(Some)
+    }
+
+    /// The messages of the provisioned models a metered bill's own fee
+    /// names that have no contract in the bill's range, one entry per
+    /// model as the bill names it. A provisioned fee only reaches messages
+    /// under the bill's contract, and a message whose agent names no
+    /// provider, such as Codex on an Azure deployment, gets none: the
+    /// provider is never guessed (ADR 0028), so the bill's card names these
+    /// and offers a rule. Empty for a flat contract's fee and a bill that
+    /// names no models.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn fee_models_without_contract(
+        &self,
+        bill: &Bill,
+    ) -> Result<Vec<ModelWithoutContract>, MoneyError> {
+        let contract = self.contract_of_bill(bill);
+        let terms = self.contracts().get(&contract);
+        let models = provisioned_models(bill, terms).unwrap_or_default();
+        let mut found: BTreeMap<String, ModelWithoutContract> = BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for line in self
+            .lines()
+            .iter()
+            .filter(|line| line.contract().is_none() && bill.range.contains_moment(line.at))
+        {
+            let name = line.model.model.to_lowercase();
+            if !models.contains(&name) {
+                continue;
+            }
+            let entry = found.entry(name).or_insert_with(|| ModelWithoutContract {
+                model: line.model.model.clone(),
+                messages: 0,
+                cost: Money::zero(self.currency()),
+            });
+            entry.cost = entry.cost.checked_add(line.amount)?;
+            if seen.insert(line.key()) {
+                entry.messages = entry.messages.checked_add(1).ok_or(MoneyError::Overflow)?;
+            }
+        }
+        Ok(found.into_values().collect())
     }
 
     /// What a bill's fee pays of its messages (ADR 0043), for a bill whose
@@ -1171,6 +1226,132 @@ mod tests {
         assert_eq!(only.by, FeeSplitBy::Unsplit);
         assert_eq!(only.tags, tags(&["contract=api"]));
         assert_eq!(only.amount, usd("25"));
+    }
+
+    /// A message of `model` that names no provider and has no contract,
+    /// such as Codex on an Azure deployment.
+    fn no_provider(id: &str, at: OffsetDateTime, model: &str, millions: u64) -> Event {
+        let mut event = message(id, "bob", at, millions, &[]);
+        if let Record::Message(sent) = &mut event.record {
+            sent.model = ModelRef {
+                provider: None,
+                model: model.to_owned(),
+            };
+        }
+        event
+    }
+
+    #[test]
+    fn a_provisioned_models_messages_without_a_contract_are_named() {
+        // Two contracts of anthropic, so no message falls back onto one.
+        // gpt51-ptu sends no provider: three of its messages in March, one
+        // split in two parts, one in April; other-model in March too.
+        let mut events = world(Some(flat(None, None)));
+        events.push(no_provider(
+            "c1",
+            datetime!(2026-03-05 10:00 UTC),
+            "gpt51-ptu",
+            1,
+        ));
+        events.push(no_provider(
+            "c2",
+            datetime!(2026-03-06 10:00 UTC),
+            "gpt51-ptu",
+            2,
+        ));
+        events.push(no_provider(
+            "c3",
+            datetime!(2026-04-02 10:00 UTC),
+            "gpt51-ptu",
+            4,
+        ));
+        events.push(no_provider(
+            "c4",
+            datetime!(2026-03-07 10:00 UTC),
+            "other-model",
+            8,
+        ));
+        events.push(
+            Event::new(
+                "s1",
+                JANUARY,
+                Record::Split(crate::split::Split {
+                    target: crate::split::SplitTarget::Session(SessionId::new("c1").unwrap()),
+                    parts: vec![
+                        crate::split::SplitPart {
+                            weight: 1,
+                            tags: tags(&["project=shop"]),
+                        },
+                        crate::split::SplitPart {
+                            weight: 1,
+                            tags: tags(&["project=portal"]),
+                        },
+                    ],
+                }),
+            )
+            .unwrap(),
+        );
+        // Price gpt51-ptu wherever it runs: 10 a million.
+        events.push(
+            Event::new(
+                "p2",
+                JANUARY,
+                Record::PriceRow(PriceRow {
+                    provider: "anthropic".to_owned(),
+                    model: "gpt51-ptu".to_owned(),
+                    kind: TokenKind::INPUT,
+                    per_million: usd("10"),
+                    valid_from: date!(2026 - 01 - 01),
+                    source: PriceSource::Organization,
+                    contract: None,
+                    attribute: None,
+                }),
+            )
+            .unwrap(),
+        );
+        events.push(provisioned(
+            "b1",
+            march(),
+            "40",
+            &["claude-sonnet-4-5", " Gpt51-Ptu "],
+        ));
+        let state = fold(&events);
+        let Some(Record::Bill(b1)) = events.last().map(|event| &event.record) else {
+            panic!("no bill");
+        };
+        let found = state.fee_models_without_contract(b1).unwrap();
+        assert_eq!(
+            found,
+            vec![ModelWithoutContract {
+                model: "gpt51-ptu".to_owned(),
+                messages: 2,
+                cost: usd("30"),
+            }]
+        );
+        // A bill that names none of them, and a flat contract's fee, name
+        // nothing.
+        let mut other = b1.clone();
+        other.fee_models = vec!["claude-sonnet-4-5".to_owned()];
+        assert!(
+            state
+                .fee_models_without_contract(&other)
+                .unwrap()
+                .is_empty()
+        );
+        let mut seats = b1.clone();
+        seats.contract = Some(key("team"));
+        assert!(
+            state
+                .fee_models_without_contract(&seats)
+                .unwrap()
+                .is_empty()
+        );
+        // Messages with a contract are not named, whatever their model.
+        let mut sonnet = b1.clone();
+        sonnet.fee_models = vec!["claude-sonnet-4-5".to_owned(), "other-model".to_owned()];
+        let found = state.fee_models_without_contract(&sonnet).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found.first().map(|entry| entry.messages), Some(1));
     }
 
     #[test]

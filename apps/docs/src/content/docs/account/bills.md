@@ -48,6 +48,8 @@ A cloud's cost export can hold provisioned throughput: Bedrock Provisioned Throu
 
 One cloud account often holds on-demand calls and calls of other models too, so the fee goes only to the messages of the models you provisioned. On the bill's card, under _Name models_, enter each provisioned model or deployment as your agents name it: the Bedrock provisioned model ARN, such as `arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/kd-sonnet`, or the Azure deployment name. Reports then divide the fee over clients and people like a [seat plan fee](/report/reports#seat-fees), by their share of those messages' cost. Until you name one, or in a month with no message of those models, the fee stays on no one, as unassigned overhead. Named, their messages count as covered by the fee in the check, and only the other messages are set against the on-demand usage. The card warns of a thin base when those messages cost under 5 % of the fee. A second upload of the same export keeps the names.
 
+The fee reaches only messages under the bill's contract. An agent that names no provider, such as Codex on an Azure deployment, sends messages that get no contract by themselves, because Token Controller never guesses the provider. When a named model has such messages in the bill's days, the card says how many and what they cost, and _Put them on_ adds an organization [rule](/attribute/rules#rule) after you confirm it: the signal `model` _is exactly_ the name, giving the bill's contract. The rule runs back over earlier messages too, and stays under _Rules_.
+
 To see what the provisioned capacity was worth, price the provisioned model's name as the model it serves; see [Names a cloud gives a model](/account/price-table#names).
 
 ### By hand {#manual}

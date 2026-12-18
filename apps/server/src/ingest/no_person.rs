@@ -55,6 +55,10 @@ pub struct UnmatchedId {
     /// such member.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claims_token_holder: Option<String>,
+    /// The claim came with a gateway token, as an id the gateway's sign-in
+    /// does not stamp, such as `enduser.id`: relayed by the gateway, not
+    /// checked by it. False for a claim through the shared token.
+    pub claim_through_gateway: bool,
 }
 
 /// One id by which telemetry named a member. The agent sent it, nobody
@@ -136,6 +140,10 @@ pub struct TelemetryPeople {
     /// Those of them with no cost figure: not priced yet, or a count
     /// error. They add nothing to `no_person_cost`.
     pub no_person_not_priced: u64,
+    /// Those of them whose agent named a member with a token of their own,
+    /// a claim the token they came with could not make. The rest named no
+    /// member at all.
+    pub no_person_claims_refused: u64,
     /// The first id each of those messages carries, in lookup order, most
     /// messages first. A message counts once, under its first id; its
     /// other ids are in `also`.
@@ -209,6 +217,7 @@ pub(super) async fn telemetry_people(
     let people =
         crate::organizations::other_ids::people_by_id(&state.db, member.organization_id).await?;
     let mut mismatches = Mismatches::new();
+    let mut claims_refused: u64 = 0;
     let gateway_records =
         super::received::through_gateway(&state.db, member.organization_id).await?;
     for recorded in fold.messages() {
@@ -234,7 +243,15 @@ pub(super) async fn telemetry_people(
             if ids.is_empty() {
                 no_id.add(message, host, cost).map_err(money_error)?;
             }
-            add_unmatched(&mut unmatched, &ids, message, host, cost).map_err(money_error)?;
+            if resource.contains_key(CLAIM_REFUSED) {
+                claims_refused = claims_refused.saturating_add(1);
+            }
+            let gateway = message
+                .received
+                .as_ref()
+                .is_some_and(|id| gateway_records.contains(id));
+            add_unmatched(&mut unmatched, &ids, (message, gateway), host, cost)
+                .map_err(money_error)?;
         } else if let Some(attribute) = resource.get(PERSON_BY)
             && attribute != BY_TOKEN
             && let Some(id) = resource.get(attribute)
@@ -265,6 +282,7 @@ pub(super) async fn telemetry_people(
         no_person_messages: total_messages,
         no_person_cost: out(total_cost)?,
         no_person_not_priced: total_not_priced,
+        no_person_claims_refused: claims_refused,
         no_person,
         no_id: no_id.finish(&out)?,
         claimed,
@@ -367,7 +385,7 @@ type Unmatched = BTreeMap<(String, String), (UnmatchedId, Money)>;
 fn add_unmatched(
     unmatched: &mut Unmatched,
     ids: &[PersonId],
-    message: &tokencontroller_core::Message,
+    (message, gateway): (&tokencontroller_core::Message, bool),
     host: Option<&String>,
     cost: Priced,
 ) -> Result<(), tokencontroller_core::MoneyError> {
@@ -388,6 +406,7 @@ fn add_unmatched(
                     also: Vec::new(),
                     last_at: message.at,
                     claims_token_holder: None,
+                    claim_through_gateway: false,
                 },
                 Money::zero(cost.money.currency()),
             )
@@ -402,6 +421,7 @@ fn add_unmatched(
         && let Some(id) = message.signals.resource.get(attribute)
     {
         entry.claims_token_holder.get_or_insert_with(|| id.clone());
+        entry.claim_through_gateway |= gateway;
     }
     for other in others {
         let also = format!("{}={}", other.attribute, other.value);

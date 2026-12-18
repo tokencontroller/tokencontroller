@@ -115,6 +115,8 @@ exporter = { otlp-http = {
 
 Codex sends the URL as written, so it ends in `/v1/logs`. Codex telemetry names no provider. The [CLI](/collect/cli) also reads Codex session files, which adds the provider Codex reports and the branch, and lets people check before they submit.
 
+Codex on Azure reports the deployment name as its model, and with no provider its messages get no contract by themselves, so the Azure bill's check and its provisioned throughput cannot reach them. Price the name as the model it serves ([Names a cloud gives a model](/account/price-table#names)), then give the messages the Azure contract with a [rule](/attribute/rules#rule) on the signal `model`, such as _is exactly_ `gpt51-ptu`. When the deployment is named on a bill with provisioned throughput, the bill's card lists its messages that have no contract and adds that rule for you ([Provisioned throughput](/account/bills#provisioned)).
+
 ## Gemini CLI {#gemini-cli}
 
 ```sh
@@ -314,7 +316,7 @@ On Agent Platform and Azure a model costs more in a region than on the global en
 "OTEL_RESOURCE_ATTRIBUTES": "cloud.region=europe-west1"
 ```
 
-Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Claude Code can send one model to another region than `CLOUD_ML_REGION` with that model's `VERTEX_REGION_CLAUDE_*` variable, such as `VERTEX_REGION_CLAUDE_HAIKU_4_5=us-east5` beside `CLOUD_ML_REGION=global` ([Anthropic: region configuration](https://code.claude.com/docs/en/google-vertex-ai#region-configuration)). That machine then calls two regions while `cloud.region` holds one, so that model's messages are priced at the region in `cloud.region`: global against regional differs by 10 percent, which the check shows as what no message explains. Keep every model of a machine on one region where the price matters. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
+Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure OpenAI Data Zone deployment (Claude on Foundry costs the same in every region). Claude Code can send one model to another region than `CLOUD_ML_REGION` with that model's `VERTEX_REGION_CLAUDE_*` variable, such as `VERTEX_REGION_CLAUDE_HAIKU_4_5=us-east5` beside `CLOUD_ML_REGION=global` ([Anthropic: region configuration](https://code.claude.com/docs/en/google-vertex-ai#region-configuration)). That machine then calls two regions while `cloud.region` holds one, so that model's messages are priced at the region in `cloud.region`: global against regional differs by 10 percent, which the check shows as what no message explains. Keep every model of a machine on one region where the price matters. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
 
 ## What telemetry sees, and what it does not {#sees}
 

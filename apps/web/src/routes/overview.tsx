@@ -192,6 +192,14 @@ const stepsSeenKey = (organization: string) => `tc-first-steps-seen-${organizati
 // arrives. An organization that was never unfinished here sees none.
 // Docs: People, spend on no person. Telemetry whose agent named no member,
 // all of it so far: People says whose it may be.
+/** Why messages are on no person: no member named, or a member the token they came with could not name, counted apart. */
+function namedWhom(messages: number, refused: number): string {
+  if (refused === 0) return "Their agents named no member.";
+  const claim = "a member with a token of their own, which the token they came with cannot name";
+  if (refused >= messages) return `Their agents named ${claim}.`;
+  return `${String(refused)} named ${claim}; the other ${String(messages - refused)} named no member.`;
+}
+
 function NoPersonTotal() {
   const telemetry = useQuery({ queryKey: ["telemetry-people"], queryFn: api.telemetryPeople });
   const data = telemetry.data;
@@ -201,7 +209,7 @@ function NoPersonTotal() {
       <span className="font-medium">On no person: </span>
       {`${counted(data.no_person_messages, "message")} so far, `}
       <SpendCost cost={data.no_person_cost} messages={data.no_person_messages} notPriced={data.no_person_not_priced} currency={data.currency} inline />
-      {". Their agents named no member. "}
+      {`. ${namedWhom(data.no_person_messages, data.no_person_claims_refused)} `}
       <Link to="/people" hash="no-person" className={linkClass}>Say whose they are</Link>
     </Note>
   );
