@@ -943,6 +943,11 @@ fn token_cases(alpha: &Alpha, b: &Bravo) -> Vec<Case> {
     vec![
         case("GET", "/api/v1/api-tokens", vec![get(tokens).expect(OK)]),
         case(
+            "GET",
+            "/api/v1/api-tokens/refused",
+            vec![get(format!("{tokens}/refused")).expect(OK)],
+        ),
+        case(
             "POST",
             "/api/v1/api-tokens",
             vec![
@@ -2208,6 +2213,7 @@ async fn bravo_view(app: &Router, bravo: &Bravo) -> TestResult<Vec<String>> {
         "/api/v1/organization".to_owned(),
         "/api/v1/members".to_owned(),
         "/api/v1/api-tokens".to_owned(),
+        "/api/v1/api-tokens/refused".to_owned(),
         "/api/v1/tags".to_owned(),
         "/api/v1/attributes".to_owned(),
         "/api/v1/rules".to_owned(),
@@ -2490,7 +2496,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 107, "{documented:?}");
+    assert_eq!(documented.len(), 108, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

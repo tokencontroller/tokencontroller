@@ -1564,6 +1564,189 @@ async fn a_token_for_one_person_puts_everything_on_them_whatever_the_agent_claim
     assert_eq!(people["claimed"], json!([]));
 }
 
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn the_shared_token_cannot_name_a_member_who_has_a_token_of_their_own(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "kira@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let kira = invited["member"]["id"].as_str().unwrap().to_owned();
+    let (status, own) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Kira's laptop", "person_id": kira})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{own}");
+    let shared = |session: &str, email: &str| {
+        serde_json::to_vec(&export_with(session, &[("user.email", email)])).unwrap()
+    };
+    // Someone without their token file claims Kira through the shared
+    // token; a new hire with no token of her own claims Ana.
+    for (session, email) in [
+        ("s-kira", "kira@acme.example"),
+        ("s-ana", "ana.silva@acme.example"),
+    ] {
+        let answer = send(
+            &kestrel.app,
+            "/api/v1/ingest/otlp/v1/logs",
+            &kestrel.organization_token,
+            "application/json",
+            shared(session, email),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer.status, StatusCode::OK);
+    }
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT e.payload->'message'->>'session_id', e.payload->'message'->>'person',
+                e.payload->'message'->'signals'->'resource'->>'person_by',
+                e.payload->'message'->'signals'->'resource'->>'claim_refused'
+         FROM events e WHERE e.organization_id = $1 AND e.kind = 'message'
+         ORDER BY 1",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                "s-ana".to_owned(),
+                "ana.silva@acme.example".to_owned(),
+                Some("user.email".to_owned()),
+                None
+            ),
+            (
+                "s-kira".to_owned(),
+                "no person".to_owned(),
+                None,
+                Some("user.email".to_owned())
+            ),
+        ]
+    );
+    let (_, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(people["no_person_messages"], 1, "{people}");
+    assert_eq!(people["no_person"][0]["id"], "kira@acme.example");
+    assert_eq!(
+        people["no_person"][0]["claims_token_holder"],
+        "kira@acme.example"
+    );
+    // A change to the members moves nothing onto Kira either.
+    let (status, _) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "li@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    let on_kira: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM events e WHERE e.organization_id = $1 AND e.kind = 'message'
+         AND e.payload->'message'->>'person' = 'kira@acme.example'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(on_kira, 0);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_revoked_token_still_sent_is_listed_as_refused(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let (status, created) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Tomas's laptop", "person_id": null})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let (_, refused) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/api-tokens/refused",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused, json!([]));
+    let (status, _) = call(
+        &kestrel.app,
+        Method::DELETE,
+        &format!("/api/v1/api-tokens/{id}"),
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Revoked and not sent since: not listed.
+    let (_, refused) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/api-tokens/refused",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused, json!([]));
+    let answer = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        created["token"].as_str().unwrap(),
+        "application/json",
+        serde_json::to_vec(&export_with("s-revoked", &[])).unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    let (status, refused) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/api-tokens/refused",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let refused = refused.as_array().unwrap();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0]["id"], id.as_str());
+    assert_eq!(refused[0]["name"], "Tomas's laptop");
+    assert!(refused[0]["last_refused_at"].is_string());
+}
+
 /// Posts a token entries body with the `Content-Type` given, or none.
 async fn post_entries(
     kestrel: &Kestrel,

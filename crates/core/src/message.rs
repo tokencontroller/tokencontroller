@@ -297,6 +297,10 @@ pub struct Message {
 /// gave the call no id of its own, such as Codex telemetry (ADR 0018).
 pub const BUILT_ID_PREFIX: &str = "otel:";
 
+/// The person of a telemetry message whose agent named no member. It is
+/// nobody in particular: two messages on it may be anyone's.
+pub const NO_PERSON: &str = "no person";
+
 /// The signal that names the region a model call ran in, such as
 /// `europe-west1` on Vertex or `eu` for an Azure EU data zone deployment.
 /// `OpenTelemetry`'s name for it, so a resource attribute and a token
@@ -327,6 +331,20 @@ impl Message {
     #[must_use]
     pub fn has_built_id(&self) -> bool {
         self.message_id.as_str().starts_with(BUILT_ID_PREFIX)
+    }
+
+    /// Whether two messages come from the same agent: their harness names
+    /// match, ignoring case and a `-cli` ending, since `tc` names Codex
+    /// `codex` and its telemetry names it `codex-cli`.
+    #[must_use]
+    pub fn same_agent(&self, other: &Self) -> bool {
+        fn agent(harness: &str) -> String {
+            let lower = harness.trim().to_lowercase();
+            lower
+                .strip_suffix("-cli")
+                .map_or_else(|| lower.clone(), str::to_owned)
+        }
+        agent(&self.agent_harness) == agent(&other.agent_harness)
     }
 
     /// The region the call ran in, when the sender said: the signal
@@ -612,6 +630,21 @@ mod tests {
         assert!(message("otel:9461e8").has_built_id());
         assert!(!message("turn-1").has_built_id());
         assert!(!message("req_otel:1").has_built_id());
+    }
+
+    #[test]
+    fn the_same_agent_ignores_case_and_a_cli_ending() {
+        let named = |harness: &str| {
+            let mut sent = message("m1");
+            sent.agent_harness = harness.to_owned();
+            sent
+        };
+        assert!(named("codex").same_agent(&named("codex-cli")));
+        assert!(named("Codex-CLI").same_agent(&named(" codex")));
+        assert!(named("claude-code").same_agent(&named("claude-code")));
+        assert!(!named("codex-cli").same_agent(&named("copilot-cli")));
+        assert!(!named("codex").same_agent(&named("copilot")));
+        assert!(!named("cursor-cli-x").same_agent(&named("cursor")));
     }
 
     #[test]

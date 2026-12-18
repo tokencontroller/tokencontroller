@@ -153,6 +153,8 @@ type SeatFeePlan = CostReport["seat_fee_plans"][number];
 function FeeBase({ plan: p, currency, by }: { plan: SeatFeePlan; currency: string; by: string | undefined }) {
   // The report's grouping names who pays, such as "which team"; ungrouped, plain "who".
   const payer = by ? `which ${groupLabel(by).toLowerCase()}` : "who";
+  // Where an unassigned fee stays: on no row of the grouping, such as no team.
+  const nowhere = by ? `on no ${groupLabel(by).toLowerCase()}` : "on no one";
   const sent = (people: number | null | undefined) => (people === null || people === undefined ? "" : `, sent by ${String(people)} ${people === 1 ? "person" : "people"}`);
   const over = (what: string) =>
     p.base === null || p.base === undefined ? (
@@ -180,7 +182,7 @@ function FeeBase({ plan: p, currency, by }: { plan: SeatFeePlan; currency: strin
       return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
     default:
       // A plan set to all usage has no messages of its own by design: what it lacked was any usage at all.
-      return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : p.follows_all_usage ? <>no usage this month: unassigned, on no client</> : <>no messages of its own: unassigned, on no client</>;
+      return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : p.follows_all_usage ? <>no usage this month: unassigned, {nowhere}</> : <>no messages of its own: unassigned, {nowhere}</>;
   }
 }
 
@@ -228,7 +230,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label={feeTitle}>
           {feeTitle}, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
-          <Hint label={`About ${feeTitle.toLowerCase()}`}>Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays on no client until it gets one of those. Provisioned throughput on a cloud bill is a fixed fee too: it goes to each row by its share of the cost of the messages of the provisioned models named on the bill, and to no one until they are named or in a month without any.</Hint>
+          <Hint label={`About ${feeTitle.toLowerCase()}`}>Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays unassigned, on no row, until it gets one of those. Provisioned throughput on a cloud bill is a fixed fee too: it goes to each row by its share of the cost of the messages of the provisioned models named on the bill, and to no one until they are named or in a month without any.</Hint>
           <ul className="w-full" aria-label="Fee per plan">
             {data.seat_fee_plans.map((p) => (
               <li key={`${p.contract} ${p.split}`}>
@@ -246,7 +248,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Billed, no message explains">
           Billed, no message explains, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.unexplained_bills} currency={data.currency} /></span>
-          <Hint label="About what no message explains">The part of each bill starting in this range that no message accounts for yet, such as a pay-as-you-go bill whose usage was never sent. It is on its contract and on no client. See each bill's check under Bills.</Hint>
+          <Hint label="About what no message explains">The part of each bill starting in this range that no message accounts for yet, such as a pay-as-you-go bill whose usage was never sent. It is on its contract, and on no row of any other grouping. See each bill's check under Bills.</Hint>
         </div>
       ) : null}
       <MissingRate note={data.missing_rate} />

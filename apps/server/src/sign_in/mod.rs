@@ -38,6 +38,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(links::me))
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(tokens::revoke))
+        .routes(routes!(tokens::refused))
         .routes(routes!(tokens::hand_over))
         .routes(routes!(person_tokens::create_for_people))
 }

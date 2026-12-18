@@ -1467,6 +1467,7 @@ export const handlers = [
   })),
 
   // API tokens, Jira, the raw export
+  http.get(`${API}/api-tokens/refused`, member(({ db, me }) => HttpResponse.json((db.refusedTokens ?? []).filter((t) => me.role === "org_manager" || t.person_id === me.id)))),
   http.get(`${API}/api-tokens`, member(({ db, me }) => HttpResponse.json(db.tokens.filter((t) => me.role === "org_manager" || t.person_id === me.id)))),
   http.post(`${API}/api-tokens`, member(async ({ db, me, request }) => {
     const body = (await request.json()) as { kind: "service" | "read" | "organization" | "cli"; name?: string; person_id?: string | null };

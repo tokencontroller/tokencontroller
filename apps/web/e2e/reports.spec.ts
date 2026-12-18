@@ -133,7 +133,7 @@ test("a seat fee on a thin base says so where it is set and read", async ({ page
   await add.getByRole("combobox", { name: /^Currency/ }).selectOption("USD");
   await add.getByRole("button", { name: "Add the bill" }).click();
   const check = page.getByRole("group", { name: /^Claude Team plan/ }).first();
-  await expect(check.getByText(/goes to clients by only \$400\.00 of this plan's own messages, under 5 % of the fee/)).toBeVisible();
+  await expect(check.getByText(/is spread over reports' rows, such as clients or teams, by only \$400\.00 of this plan's own messages, under 5 % of the fee/)).toBeVisible();
   const contracts = page.getByRole("table", { name: "Contracts" });
   const team = contracts.locator("tr").filter({ hasText: "Claude Team plan" });
   await expect(team.getByText("thin base").filter({ visible: true })).toBeVisible();
@@ -184,6 +184,9 @@ test("an all-usage plan on a thin base or with no usage says what it lacked", as
   await page.getByLabel("From").fill("2026-01-01");
   await page.getByLabel("To", { exact: true }).fill("2026-01-31");
   await expect(page.getByLabel("Fee per plan").getByText("no usage this month: unassigned, on no client")).toBeVisible();
+  // Grouped by team, the unassigned fee is on no team, not on no client.
+  await page.getByLabel("Group by").selectOption("team");
+  await expect(page.getByLabel("Fee per plan").getByText("no usage this month: unassigned, on no team")).toBeVisible();
 });
 
 // Docs: Bills, seat plans and clients. Fixed shares need not all go to
