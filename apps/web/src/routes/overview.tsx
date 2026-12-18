@@ -220,7 +220,7 @@ function FirstSteps() {
     },
     {
       title: "Invite your team",
-      detail: "Invite people one by one or import a CSV file with their teams. Their email says how to install and connect.",
+      detail: "Invite people one by one or import a CSV file with their teams. Their invite says what they need to do: nothing to install once your agents send telemetry, otherwise how to connect.",
       done: people.data.length > 1,
       action: <Link to="/people" className={linkClass}>People</Link>,
     },

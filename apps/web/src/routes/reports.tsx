@@ -148,7 +148,9 @@ function ModelKey({ value }: { value: string }) {
 type SeatFeePlan = CostReport["seat_fee_plans"][number];
 
 /** What a seat plan's fee was spread over, beside the fee: the base, or that its shares are fixed. */
-function FeeBase({ plan: p, currency, allUsage }: { plan: SeatFeePlan; currency: string; allUsage: boolean }) {
+function FeeBase({ plan: p, currency, allUsage, by }: { plan: SeatFeePlan; currency: string; allUsage: boolean; by: string | undefined }) {
+  // The report's grouping names who pays, such as "which team"; ungrouped, plain "who".
+  const payer = by ? `which ${groupLabel(by).toLowerCase()}` : "who";
   const sent = (people: number | null | undefined) => (people === null || people === undefined ? "" : `, sent by ${String(people)} ${people === 1 ? "person" : "people"}`);
   const over = (what: string) =>
     p.base === null || p.base === undefined ? (
@@ -163,8 +165,8 @@ function FeeBase({ plan: p, currency, allUsage }: { plan: SeatFeePlan; currency:
       {metered
         ? "Thin base: the provisioned models' messages cost under 5 % of the fee, so a few small runs decide who carries it. Check the models named on the bill under Bills."
         : p.split === "all_usage"
-          ? "Thin base: all usage this month cost under 5 % of the fee, so a few small runs decide which client pays it. All usage still suits a chat-only plan; for a steadier split, such as by headcount, set Fixed shares on the contract under Bills."
-          : "Thin base: the usage is under 5 % of the fee, so a few small runs decide which client pays it. If most seats are used for chat, set All usage or Fixed shares on the contract under Bills."}
+          ? `Thin base: all usage this month cost under 5 % of the fee, so a few small runs decide ${payer} pays it. All usage still suits a chat-only plan; for a steadier split, such as by headcount, set Fixed shares on the contract under Bills.`
+          : `Thin base: the usage is under 5 % of the fee, so a few small runs decide ${payer} pays it. If most seats are used for chat, set All usage or Fixed shares on the contract under Bills.`}
     </span>
   ) : null;
   switch (p.split) {
@@ -233,7 +235,7 @@ function CostTab({ query }: { query: ReportQuery }) {
                 {p.contract_kind === "metered" ? <>provisioned throughput{" "}</> : null}
                 <span className="text-ink">{data.view === "share" ? shareText(p.fee) : <Amount value={p.fee} currency={data.currency} />}</span>
                 {" · "}
-                <FeeBase plan={p} currency={data.currency} allUsage={contracts.data?.find((c) => c.key === p.contract)?.fee_follows_all_usage ?? false} />
+                <FeeBase plan={p} currency={data.currency} allUsage={contracts.data?.find((c) => c.key === p.contract)?.fee_follows_all_usage ?? false} by={query.by} />
               </li>
             ))}
           </ul>

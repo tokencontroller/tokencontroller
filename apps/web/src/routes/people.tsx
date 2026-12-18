@@ -27,6 +27,13 @@ export function PeoplePage(): ReactNode {
   const [inviting, setInviting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [naming, setNaming] = useState<Member | null>(null);
+  // With hundreds of members, a filter on name, email, attribute or other id.
+  const [search, setSearch] = useState("");
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (people.data ?? []).filter((p) => {
+    const text = [displayName(p), p.email, ...Object.entries(p.attributes).map(([k, v]) => `${k}=${v} ${v}`), ...p.other_ids].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
   const resend = useMutation({ mutationFn: (p: Member) => api.resendInvite(p.id), onSuccess: (answer) => notify(answer.no_mail_server ? `No email sent: no mail server. The link for ${answer.member.email} is ${answer.invite_url}` : `Invite sent again to ${answer.member.email}`) });
   return (
     <>
@@ -43,15 +50,21 @@ export function PeoplePage(): ReactNode {
         }
       />
       {additions.parts.PeopleNote ? <additions.parts.PeopleNote /> : null}
-      <Section title="Members" flush hint="Roles and grants are under Grants and roles. Attributes such as team come from here or from Attributes, never from what an agent sends.">
+      <Section
+        title="Members"
+        flush
+        hint="Roles and grants are under Grants and roles. Attributes such as team come from here or from Attributes, never from what an agent sends."
+        actions={<Input type="search" aria-label="Search people" placeholder="Search name, email, team" className="w-56" value={search} onChange={(e) => setSearch(e.target.value)} />}
+      >
         {!people.data ? (
           <div className="px-5 pb-5"><Loading /></div>
         ) : (
           <DataTable
             caption="People"
             stack
-            rows={people.data}
+            rows={shown}
             rowKey={(p) => p.id}
+            empty={words.length ? "No one matches." : "No people yet."}
             columns={[
               { key: "name", header: "Person", cell: (p) => <span className="inline-flex flex-col items-end sm:items-start"><span className="flex items-center gap-1.5 font-medium">{displayName(p)}{p.status === "invited" ? <Badge>invited</Badge> : null}</span><span className="text-caption text-muted">{p.email}</span></span> },
               { key: "role", header: "Role", wide: true, cell: (p) => <span className="inline-flex flex-col">{roleLabel[p.role]}<span className="text-caption text-muted">{roleHint[p.role]}</span></span> },
