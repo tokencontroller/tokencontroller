@@ -269,13 +269,13 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   });
   const read = preview.data?.read;
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department.">
+    <Dialog wide open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department. A directory's user export works too, such as Google Workspace's or Microsoft Entra's.">
       <div className="flex flex-col gap-4">
         <FileDrop file={file} onFile={setFile} />
         <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,role,team,department,other_ids\nmei@example.com,Mei Lin,,data,product,mei-gh\narjun@example.com,Arjun Rao,org manager,web,product,arjun-gh"}</pre>
         {preview.isFetching ? <Loading /> : null}
         <FormError error={preview.error} />
-        {read ? <ImportPreview read={read} /> : null}
+        {read ? <ImportPreview read={read} sendInvites={sendInvites} /> : null}
         <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label={read?.uninvited ? "Email an invite to each new person and to everyone in the file not invited yet" : "Email each new person an invite"} />
         {sendInvites ? <SetupField setup={setup} onChange={setSetup} sendsTelemetry={sendsTelemetry} /> : null}
         <FormError error={save.error} />
@@ -288,27 +288,43 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ImportPreview({ read }: { read: PeopleImported }) {
+function ImportPreview({ read, sendInvites }: { read: PeopleImported; sendInvites: boolean }) {
+  const messages = (n: number) => counted(n, "message");
   return (
     <div className="flex flex-col gap-3">
       <p className="text-small text-ink-soft">
-        {`${String(read.invited)} to invite, ${String(read.updated)} to change.`}
+        {sendInvites ? `${String(read.invited)} to invite, ${String(read.updated)} to change.` : `${String(read.invited)} to add without an invite, ${String(read.updated)} to change.`}
         {read.uninvited ? ` ${String(read.uninvited)} in the file ${read.uninvited === 1 ? "was" : "were"} never sent an invite.` : ""}
         {read.new_values.length ? ` New values: ${read.new_values.join(", ")}.` : ""}
-        {read.moves ? ` ${String(read.moves)} ${read.moves === 1 ? "message" : "messages"} on no person will move to the people in the file.` : ""}
+        {read.inactive ? ` ${String(read.inactive)} suspended or disabled in the directory ${read.inactive === 1 ? "is" : "are"} left out.` : ""}
+        {read.moves ? ` ${messages(read.moves)} on no person will move to the people in the file.` : ""}
+        {read.stay_claimed ? ` ${messages(read.stay_claimed)} claimed through the shared token stay on no person: the person they name has a token of their own.` : ""}
+        {read.stay_before_cutoff ? ` ${messages(read.stay_before_cutoff)} dated before the cutoff stay on no person.` : ""}
       </p>
+      {read.left_out_columns.length ? <p className="text-small text-ink-soft">{`Left out, no attribute names: ${read.left_out_columns.join(", ")}. To import one, add it under Attributes first.`}</p> : null}
       {read.errors ? <Note tone="exception">{`${String(read.errors)} ${read.errors === 1 ? "row has" : "rows have"} an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
-      <div className="max-h-64 overflow-y-auto rounded-md ring-1 ring-inset ring-line">
+      <div className="max-h-72 overflow-y-auto rounded-md ring-1 ring-inset ring-line">
         <DataTable
           caption="Rows in the file"
           rows={read.rows}
           rowKey={(r) => String(r.line)}
           columns={[
-            { key: "line", header: "Line", cell: (r) => <span className="num text-muted">{r.line}</span> },
-            { key: "email", header: "Email", cell: (r) => <span className="inline-flex flex-col"><span>{r.email}</span><span className="text-caption text-muted">{[roleLabel[r.role], r.other_ids.length ? `other ids: ${r.other_ids.join(", ")}` : ""].filter(Boolean).join(" · ")}</span>{r.error ? <span className="text-caption text-exception">{r.error}</span> : null}</span> },
-            { key: "attributes", header: "Attributes", wide: true, cell: (r) => (Object.keys(r.attributes).length ? describeFilter(r.attributes) : "") },
-            { key: "moves", header: "From no person", align: "right", wide: true, cell: (r) => (r.moves ? `${String(r.moves)} ${r.moves === 1 ? "message" : "messages"}` : "") },
-            { key: "outcome", header: "", align: "right", cell: (r) => <Badge tone={r.outcome === "error" ? "exception" : r.outcome === "invite" ? "accent" : "neutral"}>{outcomeText[r.outcome] ?? r.outcome}</Badge> },
+            { key: "line", header: "Line", wide: true, cell: (r) => <span className="num text-muted">{r.line}</span> },
+            {
+              key: "email",
+              header: "Person",
+              cell: (r) => (
+                <span className="inline-flex min-w-0 flex-col">
+                  <span className="break-all">{r.name ? `${r.name} · ${r.email}` : r.email}</span>
+                  <span className="text-caption text-muted">{[roleLabel[r.role], r.other_ids.length ? `other ids: ${r.other_ids.join(", ")}` : ""].filter(Boolean).join(" · ")}</span>
+                  {r.moves ? <span className="text-caption text-ink-soft">{`${messages(r.moves)} from no person move here`}</span> : null}
+                  {r.stays ? <span className="text-caption text-muted">{`${messages(r.stays)} that name them stay on no person`}</span> : null}
+                  {r.error ? <span className="text-caption text-exception">{r.error}</span> : null}
+                </span>
+              ),
+            },
+            { key: "attributes", header: "Attributes", wide: true, cell: (r) => <span className="text-ink-soft">{Object.keys(r.attributes).length ? describeFilter(r.attributes) : ""}</span> },
+            { key: "outcome", header: "", align: "right", cell: (r) => <Badge tone={r.outcome === "error" ? "exception" : r.outcome === "invite" ? "accent" : "neutral"}>{r.outcome === "invite" && !sendInvites ? "add" : (outcomeText[r.outcome] ?? r.outcome)}</Badge> },
           ]}
         />
       </div>
