@@ -10,21 +10,21 @@ class Tc < Formula
   on_macos do
     on_arm do
       url "https://github.com/tokencontroller/tokencontroller/releases/download/v1.0.0/tc-aarch64-apple-darwin.tar.gz"
-      sha256 "c168f9c1bd0b18221a069d25780a8cc8ef07107aa1417080e6e2be77ffbf71ff"
+      sha256 "04df9f3fde74a814178b750f05497bd04be5ece5c80a498e9af348008b5b5299"
     end
     on_intel do
       url "https://github.com/tokencontroller/tokencontroller/releases/download/v1.0.0/tc-x86_64-apple-darwin.tar.gz"
-      sha256 "cd03f8b0ad2e5aae891887512de430e0e0dbfe35773d2888846b9835696828e5"
+      sha256 "6f2961676ed62c022b01e3b4f38412ad21440e881e85fca8e2164321b171abaf"
     end
   end
   on_linux do
     on_arm do
       url "https://github.com/tokencontroller/tokencontroller/releases/download/v1.0.0/tc-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "df08f20560e785dad0ff04c47a4719a3b6514baa182ed00117e96f02dc890922"
+      sha256 "4ab3b98275b435cf690582daa5a1e1bc475330504a5e4cf71dc2fb272ebf5434"
     end
     on_intel do
       url "https://github.com/tokencontroller/tokencontroller/releases/download/v1.0.0/tc-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "7aeb5ede9e1964499b51c03c7f401f5de076d754418b6220d24f419519af692c"
+      sha256 "2c3da5198c00d2a53cc17d7bfc8a3dcba16b5ed834c9240eb6c2c3f663bb3a5b"
     end
   end
 
