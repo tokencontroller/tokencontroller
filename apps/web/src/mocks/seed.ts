@@ -7,6 +7,7 @@
 
 import type {
   ApiToken,
+  RefusedApiToken,
   TelemetryPeople,
   BillConnection,
   Cutoff,
@@ -179,6 +180,8 @@ export interface Db {
   rules: Rule[];
   saved: SavedReport[];
   tokens: ApiToken[];
+  /** What GET /api-tokens/refused answers: revoked tokens still sent. */
+  refusedTokens?: RefusedApiToken[];
   /** What GET /telemetry-people answers: spend on no person and the ids that named members. */
   telemetryPeople: TelemetryPeople;
   tagSources: TagSource[];
@@ -465,13 +468,15 @@ export function createDb(): Db {
     ],
     saved: [],
     tokens: [{ id: "tok_bot", name: "review bot", kind: "service", person_id: ids.tom, shown_prefix: "tc_svc_9f2c", created_at: SETUP, last_used_at: "2026-04-09T02:00:00Z", needs_owner: false, pins_person: false }],
+    refusedTokens: [{ id: "tok_tom_old", name: "telemetry", kind: "organization", person_id: ids.tom, shown_prefix: "tc_org_4b1e", pins_person: true, revoked_at: "2026-04-02T10:00:00Z", last_refused_at: "2026-04-09T16:42:00Z" }],
     telemetryPeople: {
       currency: "USD",
-      no_person_messages: 5,
-      no_person_cost: "5.10",
+      no_person_messages: 6,
+      no_person_cost: "6.00",
       no_person: [
         { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", hosts: ["tom-mbp"], also: [], last_at: "2026-04-08T15:10:00Z" },
         { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", hosts: ["mara-mbp"], also: ["user.id=mara-k"], last_at: "2026-04-07T09:30:00Z" },
+        { attribute: "user.email", id: emails.priya, messages: 1, cost: "0.90", hosts: ["tom-mbp"], also: [], last_at: "2026-04-09T10:05:00Z", claims_token_holder: emails.priya },
       ],
       no_id: [
         { agent: "codex-cli", host: "build-01", messages: 2, sessions: 1, cost: "0.90", last_at: "2026-04-09T11:20:00Z" },

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT lower(p.email) AS \"email!\"\n           FROM api_tokens t\n           JOIN people p ON p.id = t.person_id\n           WHERE t.organization_id = $1 AND t.kind = 'organization'\n             AND t.pins_person AND t.revoked_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "30733f626295644d0e1b1f52495e7b9a42b51880b4923697df3b8c08ec179b97"
+}

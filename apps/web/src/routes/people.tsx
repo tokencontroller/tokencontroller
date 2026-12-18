@@ -258,12 +258,13 @@ function TelemetryIds() {
 
 function NoPerson({ data }: { data: TelemetryPeople }) {
   const noId = data.no_id;
+  const personName = usePersonName();
   return (
     <Section
       title="Spend on no person"
       flush
       badge={data.no_person_messages ? <Badge tone="exception">{counted(data.no_person_messages, "message")}</Badge> : undefined}
-      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them."
+      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them. An id claimed through the shared token names someone with a token of their own, which the shared token cannot name: it stays here. Check that machine for their token file."
     >
       {data.no_person_messages ? (
         <p className="px-5 pb-3 text-small text-ink-soft">
@@ -279,12 +280,13 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
           rows={data.no_person}
           rowKey={(u) => `${u.attribute}=${u.id}`}
           columns={[
-            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}</span> },
+            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}{u.claims_token_holder ? <Badge tone="exception">claimed through the shared token</Badge> : null}</span> },
             { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
             { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
             { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
             { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
-            { key: "act", header: "", align: "right", cell: (u) => <ThisIs unmatched={u} /> },
+            // A member with a token of their own is named by it alone (ADR 0046): no id moves these to them.
+            { key: "act", header: "", align: "right", cell: (u) => (u.claims_token_holder ? <span className="text-caption text-muted">{`${personName(u.claims_token_holder)} has a token of their own`}</span> : <ThisIs unmatched={u} />) },
           ]}
         />
       ) : null}

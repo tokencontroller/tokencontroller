@@ -120,7 +120,7 @@ function latestCheck(checks: Reconciliation[], key: string): Reconciliation | un
 export function ThinBase({ fee, base, currency, all, here = false }: { fee: string | null | undefined; base: string | null | undefined; currency: string; all: boolean; here?: boolean }) {
   return (
     <Note tone="exception">
-      The fee of <Amount value={fee ?? null} currency={currency} /> goes to clients by only <Amount value={base ?? null} currency={currency} /> of {all ? "usage" : "this plan's own messages"}, under 5 % of the fee. A few small runs decide where all of it goes. {all ? "All usage still suits a chat-only plan; for a steadier split, such as by headcount, choose " : "If most seats are used for chat, choose All usage or "}Fixed shares{here ? " above" : " under Contracts, Change"}.
+      The fee of <Amount value={fee ?? null} currency={currency} /> is spread over reports' rows, such as clients or teams, by only <Amount value={base ?? null} currency={currency} /> of {all ? "usage" : "this plan's own messages"}, under 5 % of the fee. A few small runs decide where all of it goes. {all ? "All usage still suits a chat-only plan; for a steadier split, such as by headcount, choose " : "If most seats are used for chat, choose All usage or "}Fixed shares{here ? " above" : " under Contracts, Change"}.
     </Note>
   );
 }
@@ -148,7 +148,7 @@ function Contracts({ contracts, bills, checks, error }: { contracts: Contract[] 
             { key: "provider", header: "Provider", cell: (c) => c.provider },
             { key: "kind", header: "Kind", cell: (c) => <KindBadge kind={c.kind} fee={false} /> },
             { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
-            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c, latestCheck(checks, c.key), titleOf) },
+            { key: "split", header: "Fee split", cell: (c) => feeSplitText(c, latestCheck(checks, c.key), titleOf) },
             { key: "edit", header: "", align: "right", cell: (c) => (c.kind === "flat" ? <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>Change</Button> : null) },
           ]}
         />
@@ -237,9 +237,9 @@ function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; 
         ) : null}
         {mode === saved && mode !== "fixed" && latest?.thin_base ? <ThinBase fee={latest.fee} base={latest.fee_base} currency={latest.currency} all={mode === "all"} here /> : null}
         {mode === "fixed" ? null : mode === "all" ? (
-          <p className="text-small text-muted">For a chat-only plan, whose seats send no messages the service sees. Each month, each client gets the part of the fee that matches its part of the cost of all messages, under any contract.</p>
+          <p className="text-small text-muted">For a chat-only plan, whose seats send no messages the service sees. Each month, each row of a report, such as a client or a team, gets the part of the fee that matches its part of the cost of all messages, under any contract.</p>
         ) : (
-          <p className="text-small text-muted">Each month, each client gets the part of the fee that matches its part of the cost of this plan's own messages. A month with none leaves the fee on no client, as unassigned overhead.</p>
+          <p className="text-small text-muted">Each month, each row of a report, such as a client or a team, gets the part of the fee that matches its part of the cost of this plan's own messages. A month with none leaves the fee unassigned, on no row.</p>
         )}
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">

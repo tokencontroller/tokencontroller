@@ -208,7 +208,7 @@ A message that came by [telemetry](/collect/telemetry#person) carries `signals.r
 | --- | --- |
 | `token` | It was sent with an [organization token for one person](/collect/telemetry#claims): the token named the person, whatever ids the agent sent. This is proof. |
 | An attribute name, such as `user.email` or `enduser.id` | No token for one person; that attribute's value, as the agent sent it and beside it in `resource`, is the member's email or one of their other ids. This is a claim nobody checked. |
-| missing | The message names no member and is on _no person_. |
+| missing | The message names no member and is on _no person_. With `claim_refused` beside it, such as `"claim_refused": "user.email"`, that attribute's id names a member who holds an organization token of their own, and the message came with the shared token, which cannot name them ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)). |
 
 The ids the agent sent stay in `resource` either way, so a message with `"person_by": "token"` and another member's `user.email` shows both; _People_ lists such messages under [Tokens for one person that named someone else](/account/people#claims). Messages from token entries and the CSV import have no `person_by`: their person is the sender's, or the one the entry names.
 

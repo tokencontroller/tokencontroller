@@ -97,6 +97,8 @@ function OrganizationSettings() {
 function ApiTokens() {
   const me = useMe();
   const tokens = useQuery({ queryKey: ["api-tokens"], queryFn: api.apiTokens });
+  // Revoked tokens a machine still sends: each use is refused, and the agent may show nothing.
+  const refused = useQuery({ queryKey: ["api-tokens", "refused"], queryFn: api.refusedApiTokens });
   const personName = usePersonName();
   const [kind, setKind] = useState<ApiTokenKind>("service");
   const [name, setName] = useState("");
@@ -165,6 +167,18 @@ function ApiTokens() {
               <option value="never">Never used</option>
             </Select>
             {search || neverUsed ? <span className="text-caption text-muted">{`${String(shown.length)} of ${String(tokens.data.length)}`}</span> : null}
+          </div>
+        ) : null}
+        {refused.data?.length ? (
+          <div className="px-5">
+            <Note tone="exception">
+              <span className="font-medium">Revoked, still sent.</span> Each use is refused, and the agent may show nothing. Remove the token from the machine's settings or token file.
+              <ul aria-label="Revoked, still sent" className="mt-1">
+                {refused.data.map((t) => (
+                  <li key={t.id}>{`${t.name} · ${t.kind === "organization" && !t.pins_person ? "Everyone" : personName(t.person_id)} · `}<span className="font-mono text-caption">{t.shown_prefix}</span>{` · last refused use ${formatDateTime(t.last_refused_at)}`}</li>
+                ))}
+              </ul>
+            </Note>
           </div>
         ) : null}
         <DataTable

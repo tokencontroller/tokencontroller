@@ -169,7 +169,7 @@ Anyone who holds the organization token can send any `user.email`, including a c
 
 Each message says how it found its person in the signal `person_by`: `token`, or the attribute that named the member, such as `user.email` ([Messages](/reference/api/messages#person-by)). When a token for one person arrives with another member's id, the messages stay on the token's person and _People_ lists the id under _Tokens for one person that named someone else_.
 
-Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. A token for one person on a shared machine puts everyone's use on that person.
+Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends, and from then on the shared token cannot name them ([below](#token-helper)). A token for one person on a shared machine puts everyone's use on that person.
 
 For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste (a list, or the text of a CSV file with an `email` column), and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then writes each person's token to a file in their home folder, `~/.config/tokencontroller/token`, readable only by them, and puts one helper script on every machine, the same for everyone ([below](#token-helper)). The shared, enforced settings of each agent run that helper:
 
@@ -208,6 +208,10 @@ The agents run it at start and again about every 29 minutes, as the person, so `
 
 On a machine the person's token has not reached yet, such as a new hire's laptop, the helper sends the shared token instead. That usage is not lost: it lands on the email the agent sends, or on _no person_, where _People_ shows the machine it came from. Under _Settings_ > _API tokens_, _Never used_ lists the people whose token has not sent anything yet. When the helper prints nothing, because neither file is there, the agent exports nothing: Codex says `OTel headers helper failed`, and Copilot only logs `OpenTelemetry headers provider is unavailable`.
 
+The shared token never names a member who has a token of their own. The person's file is in their home folder, so they can delete it, and the helper then sends the shared token with whatever email their agent claims, maybe a colleague's. So a message sent with the shared token whose id names a member with their own token (made for them and not revoked) lands on _no person_, marked _claimed through the shared token_ in _People_ with the machine it came from ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)). A member with no token of their own, such as a new hire before their token is made, is still named by their email. Make each person's token when their file goes out, not long before: until it arrives, their usage waits on _no person_ too.
+
+A revoked token that a machine still sends is refused, and the agent may show nothing. _Settings_ > _API tokens_ lists it under _Revoked, still sent_ with the time of its last refused use, for 30 days, so you can find the machine whose file still holds it.
+
 #### Codex with a token for each person {#codex-per-person}
 
 Codex takes `headers` in `[otel]` as static text, so `Bearer ${TC_TOKEN}` arrives as written and the usage is refused. Use `headers_helper` instead. An administrator enforces it, with the exporter, in `/etc/codex/requirements.toml`, where nobody can change it:
@@ -235,6 +239,7 @@ Set `telemetry.headersProvider` in the enterprise-managed settings, together wit
   "telemetry": {
     "enabled": true,
     "endpoint": "https://app.tokencontroller.com/api/v1/ingest/otlp",
+    "capture": { "identity": true },
     "headersProvider": {
       "path": "/bin/sh",
       "args": ["/usr/local/bin/tc-otel-headers"]
@@ -242,6 +247,8 @@ Set `telemetry.headersProvider` in the enterprise-managed settings, together wit
   }
 }
 ```
+
+`capture.identity` makes Copilot send the GitHub login as `user.name` and the machine's name, so a message on _no person_ shows where it came from; leave it out and _People_ shows Copilot's messages with no id from a machine _not named_.
 
 Managed telemetry settings win over each machine's settings and its environment, so the managed `endpoint` replaces `OTEL_EXPORTER_OTLP_ENDPOINT` and a person cannot switch it off. Copilot takes the whole `telemetry` block from one managed source and merges nothing into it: put every telemetry setting you want, such as `capture.identity`, in this block (see GitHub's [enterprise-managed settings reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/enterprise-managed-settings)). A person can try the same block in their own user settings first.
 
@@ -253,7 +260,9 @@ Where there is no server-managed policy, Copilot CLI reads the managed settings 
 | macOS | `/Library/Application Support/GitHubCopilot/managed-settings.json` |
 | Windows | `%ProgramFiles%\GitHubCopilot\managed-settings.json` |
 
-On Linux and macOS, Copilot CLI ignores the file unless it is a regular file owned by root, not a symbolic link, and not writable by group or others (for example `root`, mode `0644`). See GitHub's [deploy managed settings](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/deploy-managed-settings).
+On Linux and macOS the file must be a regular file owned by root, not a symbolic link, and not writable by group or others. Copilot CLI rejects any other file, and then **refuses to start** ("Copilot will not start until the managed policy can be resolved"), it does not skip it. See GitHub's [deploy managed settings](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/deploy-managed-settings).
+
+<div class="note"><b>One wrong mode stops Copilot on every machine.</b> A device management script that writes the file with mode <code>0664</code>, or as another user, takes Copilot CLI down everywhere it runs. Install the file in one step with the owner and mode set:<br><code>sudo install -D -o root -g root -m 0644 managed-settings.json /etc/github-copilot/managed-settings.json</code><br>On macOS, where root's group is <code>wheel</code>: <code>sudo mkdir -p "/Library/Application Support/GitHubCopilot" && sudo install -o root -g wheel -m 0644 managed-settings.json "/Library/Application Support/GitHubCopilot/managed-settings.json"</code>. To fix a file already in place: <code>sudo chown root:root /etc/github-copilot/managed-settings.json && sudo chmod 0644 /etc/github-copilot/managed-settings.json</code> (<code>root:wheel</code> on macOS). Check it with <code>ls -l</code>: <code>-rw-r--r-- root root</code>.</div>
 
 `path` is run directly, not through a shell, and a repository's settings never set it (see GitHub's [OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) and `copilot help monitoring`). Leave `OTEL_EXPORTER_OTLP_HEADERS` out; the helper's headers win over it anyway. On Copilot Business without a GitHub Enterprise account, server-managed settings are not available: deploy the same settings with your device management tool or as a file ([GitHub: managed settings for Copilot Business](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/copilot-business-only)).
 

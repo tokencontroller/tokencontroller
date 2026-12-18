@@ -180,6 +180,72 @@ pub(super) async fn list(
     Ok(Json(tokens))
 }
 
+/// A revoked token that something still sends: a helper script or a
+/// settings file on some machine that nobody updated. Each use is refused
+/// with 401, and the agent may say nothing.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RefusedApiToken {
+    pub id: Uuid,
+    pub kind: TokenKind,
+    pub name: String,
+    pub shown_prefix: String,
+    pub person_id: Uuid,
+    pub pins_person: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub revoked_at: OffsetDateTime,
+    /// The last time it was sent and refused, at most a minute off.
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_refused_at: OffsetDateTime,
+}
+
+/// How long after its last refused use a revoked token is still listed.
+const REFUSED_SHOWN_DAYS: i32 = 30;
+
+/// Revoked tokens that were still sent after they were revoked, in the last
+/// 30 days, most recent first: yours, or every one in the organization for
+/// an org manager.
+#[utoipa::path(
+    get,
+    path = "/api-tokens/refused",
+    tag = "api-tokens",
+    responses((status = OK, body = Vec<RefusedApiToken>)),
+)]
+pub(super) async fn refused(
+    State(state): State<AppState>,
+    member: Member,
+) -> Result<Json<Vec<RefusedApiToken>>, ApiError> {
+    let everyone = member.role >= Role::OrgManager;
+    let rows = sqlx::query!(
+        r#"SELECT id, kind, name, shown_prefix, person_id, pins_person,
+                  revoked_at AS "revoked_at!", last_refused_at AS "last_refused_at!"
+           FROM api_tokens
+           WHERE organization_id = $1 AND ($2 OR person_id = $3)
+             AND revoked_at IS NOT NULL AND last_refused_at > revoked_at
+             AND last_refused_at > now() - make_interval(days => $4)
+           ORDER BY last_refused_at DESC"#,
+        member.organization_id,
+        everyone,
+        member.person_id,
+        REFUSED_SHOWN_DAYS
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| RefusedApiToken {
+                id: row.id,
+                kind: TokenKind::from_db(&row.kind),
+                name: row.name,
+                shown_prefix: row.shown_prefix,
+                person_id: row.person_id,
+                pins_person: row.pins_person,
+                revoked_at: row.revoked_at,
+                last_refused_at: row.last_refused_at,
+            })
+            .collect(),
+    ))
+}
+
 /// Create an API token. Anyone can create service and read tokens for
 /// themselves; only an org manager creates the organization token.
 #[utoipa::path(

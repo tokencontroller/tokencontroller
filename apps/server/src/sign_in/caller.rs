@@ -385,8 +385,11 @@ async fn api_token(state: &AppState, token: &str, kind: &str) -> Result<Caller, 
         kind
     )
     .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::InvalidToken)?;
+    .await?;
+    let Some(row) = row else {
+        note_refused(state, &hash, kind).await;
+        return Err(ApiError::InvalidToken);
+    };
     let credential = match kind {
         "service" => Credential::Service { token_id: row.id },
         "read" => Credential::Read { token_id: row.id },
@@ -404,6 +407,24 @@ async fn api_token(state: &AppState, token: &str, kind: &str) -> Result<Caller, 
         person_removed: row.person_removed,
         credential,
     })
+}
+
+/// Notes that a revoked token was still sent, at most once a minute, so
+/// Settings can show what still sends it. The caller is refused either
+/// way; a failure to note it is only logged.
+async fn note_refused(state: &AppState, hash: &[u8], kind: &str) {
+    let noted = sqlx::query!(
+        r#"UPDATE api_tokens SET last_refused_at = now()
+           WHERE token_hash = $1 AND kind = $2 AND revoked_at IS NOT NULL
+             AND (last_refused_at IS NULL OR last_refused_at < now() - interval '1 minute')"#,
+        hash,
+        kind
+    )
+    .execute(&state.db)
+    .await;
+    if let Err(error) = noted {
+        tracing::warn!(%error, "could not note a revoked token's use");
+    }
 }
 
 /// A person's role, from the grants their role gave them in the log.

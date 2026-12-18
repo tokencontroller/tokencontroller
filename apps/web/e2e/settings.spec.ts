@@ -85,3 +85,13 @@ test("the token list finds a token and shows the ones never used", async ({ page
   await page.getByLabel("Search tokens").fill("nobody here");
   await expect(tokens).toContainText("No token matches.");
 });
+
+// Docs: Telemetry push, the helper script. A revoked token that a machine
+// still sends shows with its last refused use.
+test("a revoked token still sent shows its last refused use", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  const refused = page.getByRole("list", { name: "Revoked, still sent" });
+  await expect(refused.getByText(/telemetry · Tom Lindqvist · /)).toBeVisible();
+  await expect(refused.getByText(/last refused use/)).toBeVisible();
+});

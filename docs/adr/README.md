@@ -43,5 +43,6 @@ One file per decision, numbered in the order they were made. Each one says what 
 | 0043 | A provisioned throughput fee is spread like a seat plan's |
 | 0044 | OpenAI's completion windows are service tiers |
 | 0045 | An API key's message falls back onto a metered contract |
+| 0046 | A shared token cannot name someone who has a token of their own |
 
 The Enterprise plan features and our own billing and support tools are built in a private repo (ADR 0020). Decisions about how they plug in and how instances are run are recorded there.

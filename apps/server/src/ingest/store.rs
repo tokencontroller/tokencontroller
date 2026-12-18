@@ -629,7 +629,7 @@ fn telemetry_activity(
 /// organization token's creator, who did not make the call. Reports show
 /// it as its own person, so cost per person stays honest. It is no email,
 /// so no member can have it.
-pub const NO_PERSON: &str = "no person";
+pub const NO_PERSON: &str = tokencontroller_core::NO_PERSON;
 
 /// The name of the signal that says how a telemetry message found its
 /// person: [`BY_TOKEN`], or the attribute whose id named the member, such
@@ -640,6 +640,14 @@ pub const PERSON_BY: &str = "person_by";
 /// [`PERSON_BY`] for a message sent with an organization token for one
 /// person.
 pub const BY_TOKEN: &str = "token";
+
+/// The signal on a message sent with a shared organization token whose ids
+/// name a member who holds a token of their own: the attribute that named
+/// them, such as `user.email`. Their own token is the proof, so the shared
+/// token cannot name them, and the message stays on [`NO_PERSON`]
+/// (ADR 0046). Otherwise anyone could delete their own token file and put
+/// their use on a colleague through the shared token.
+pub const CLAIM_REFUSED: &str = "claim_refused";
 
 /// The member a record's agent names: the first of its person ids, in the
 /// order of `otlp::PERSON_ATTRIBUTES`, that is a member's email or one of
@@ -668,13 +676,18 @@ struct Person {
     /// [`BY_TOKEN`] or the attribute that named the member; `None` for
     /// [`NO_PERSON`].
     by: Option<String>,
+    /// On [`NO_PERSON`]: the attribute whose id named a member who has a
+    /// token of their own, which the shared token cannot claim.
+    refused: Option<String>,
 }
 
 impl Person {
     /// The member the token is for, when it is for one; otherwise the
-    /// member the agent names, else [`NO_PERSON`].
+    /// member the agent names, unless they hold a token of their own
+    /// (`owners`, lowercased emails); else [`NO_PERSON`].
     fn of(
         people: &BTreeMap<String, String>,
+        owners: &BTreeSet<String>,
         ids: &[PersonId],
         pinned: Option<&str>,
     ) -> Result<Self, ApiError> {
@@ -682,16 +695,19 @@ impl Person {
             return Ok(Self {
                 value: events::person(email)?,
                 by: Some(BY_TOKEN.to_owned()),
+                refused: None,
             });
         }
         Ok(match person_and_attribute(people, ids) {
-            Some((email, attribute)) => Self {
+            Some((email, attribute)) if !owners.contains(&email.to_lowercase()) => Self {
                 value: events::person(email)?,
                 by: Some(attribute.to_owned()),
+                refused: None,
             },
-            None => Self {
+            found => Self {
                 value: events::person(NO_PERSON)?,
                 by: None,
+                refused: found.map(|(_, attribute)| attribute.to_owned()),
             },
         })
     }
@@ -712,6 +728,9 @@ impl Person {
         }
         if let Some(by) = &self.by {
             signals.insert(PERSON_BY.to_owned(), by.clone());
+        }
+        if let Some(attribute) = &self.refused {
+            signals.insert(CLAIM_REFUSED.to_owned(), attribute.clone());
         }
         signals
     }
@@ -792,6 +811,8 @@ pub async fn store_received_telemetry(
     let limit = quota::limit_unless(state, organization_id, reread).await?;
     quota::check(state, organization_id, limit.as_ref(), 0).await?;
     let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
+    let owners =
+        crate::organizations::other_ids::with_own_token(&state.db, organization_id).await?;
     let now = OffsetDateTime::now_utc();
     let mut outcome = TelemetryOutcome::default();
     let mut new_events = Vec::new();
@@ -812,7 +833,7 @@ pub async fn store_received_telemetry(
             outcome.known_messages = outcome.known_messages.saturating_add(1);
             continue;
         }
-        let person = Person::of(&people, &message.person_ids, pinned)?;
+        let person = Person::of(&people, &owners, &message.person_ids, pinned)?;
         let tags = telemetry_tags(&state.db, organization_id, &message).await?;
         let record = telemetry_record(&message, &person, tags, received)?;
         let event = Event::new(
@@ -833,7 +854,7 @@ pub async fn store_received_telemetry(
     }
     let mut read = Vec::with_capacity(activities.len());
     for activity in &activities {
-        let person = Person::of(&people, &activity.person_ids, pinned)?;
+        let person = Person::of(&people, &owners, &activity.person_ids, pinned)?;
         read.push(telemetry_activity(activity, &person, received)?);
     }
     let ids: Vec<String> = read.iter().map(|(id, _)| id.clone()).collect();

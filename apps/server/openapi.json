@@ -119,6 +119,29 @@
         }
       }
     },
+    "/api/v1/api-tokens/refused": {
+      "get": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Revoked tokens that were still sent after they were revoked, in the last\n30 days, most recent first: yours, or every one in the organization for\nan org manager.",
+        "operationId": "refused",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RefusedApiToken"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/api-tokens/{id}": {
       "delete": {
         "tags": [
@@ -9904,6 +9927,51 @@
           }
         }
       },
+      "RefusedApiToken": {
+        "type": "object",
+        "description": "A revoked token that something still sends: a helper script or a\nsettings file on some machine that nobody updated. Each use is refused\nwith 401, and the agent may say nothing.",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "shown_prefix",
+          "person_id",
+          "pins_person",
+          "revoked_at",
+          "last_refused_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TokenKind"
+          },
+          "last_refused_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The last time it was sent and refused, at most a minute off."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pins_person": {
+            "type": "boolean"
+          },
+          "revoked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "shown_prefix": {
+            "type": "string"
+          }
+        }
+      },
       "Rejection": {
         "type": "object",
         "description": "Why a submission is rejected.",
@@ -11111,6 +11179,13 @@
           "attribute": {
             "type": "string",
             "description": "Where the agent sent it, such as `user.email` or `user.name`."
+          },
+          "claims_token_holder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member these messages named who holds an organization token of\ntheir own, so the shared token could not name them (ADR 0046): sent\nby someone without their token file, maybe not them. Empty when the\nids name no such member."
           },
           "cost": {
             "type": "string",

@@ -118,6 +118,7 @@ export type NewRule = Schemas["NewRule"];
 export type EventView = Schemas["EventView"];
 
 export type ApiToken = Schemas["ApiToken"];
+export type RefusedApiToken = Schemas["RefusedApiToken"];
 export type ApiTokenKind = Schemas["TokenKind"];
 export type CreatedApiToken = Schemas["CreatedApiToken"];
 export type TagSource = Schemas["TagSourceView"];

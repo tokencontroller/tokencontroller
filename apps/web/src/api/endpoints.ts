@@ -237,6 +237,7 @@ export const api = {
 
   // Settings: API tokens, Jira, the raw export
   apiTokens: () => ok(typed.GET("/api/v1/api-tokens")),
+  refusedApiTokens: () => ok(typed.GET("/api/v1/api-tokens/refused")),
   createApiToken: (kind: ApiTokenKind, name: string, personId?: string) => ok(typed.POST("/api/v1/api-tokens", { body: { kind, name, ...(personId ? { person_id: personId } : {}) } })),
   createPersonTokens: (emails: string[] | null, name: string) => ok(typed.POST("/api/v1/api-tokens/for-people", { body: { ...(emails ? { emails } : {}), ...(name.trim() ? { name } : {}) } })),
   revokeApiToken: (id: string) => ok(typed.DELETE("/api/v1/api-tokens/{id}", path(id))),

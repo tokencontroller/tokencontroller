@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::model::PersonId;
 use super::otlp::PERSON_ATTRIBUTES;
-use super::store::{self, BY_TOKEN, NO_PERSON, PERSON_BY};
+use super::store::{self, BY_TOKEN, CLAIM_REFUSED, NO_PERSON, PERSON_BY};
 use crate::AppState;
 use crate::error::ApiError;
 use crate::events::{self, Log, access, json};
@@ -46,6 +46,12 @@ pub struct UnmatchedId {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_at: OffsetDateTime,
+    /// The member these messages named who holds an organization token of
+    /// their own, so the shared token could not name them (ADR 0046): sent
+    /// by someone without their token file, maybe not them. Empty when the
+    /// ids name no such member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claims_token_holder: Option<String>,
 }
 
 /// One id by which telemetry named a member. The agent sent it, nobody
@@ -181,11 +187,16 @@ pub(super) async fn telemetry_people(
     let mut unmatched = Unmatched::new();
     let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
     let mut no_id = NoIdGroups::default();
+    let matched = fold.matched();
     let people =
         crate::organizations::other_ids::people_by_id(&state.db, member.organization_id).await?;
     let mut mismatches = Mismatches::new();
     for recorded in fold.messages() {
         let message = &recorded.value;
+        // A message matched to another source's counts there, as in reports.
+        if matched.contains_key(&message.key()) {
+            continue;
+        }
         let resource = &message.signals.resource;
         let host = resource.get(HOST);
         if message.person.as_str() == NO_PERSON {
@@ -321,6 +332,7 @@ fn add_unmatched(
                     hosts: Vec::new(),
                     also: Vec::new(),
                     last_at: message.at,
+                    claims_token_holder: None,
                 },
                 Money::zero(cost.currency()),
             )
@@ -329,6 +341,12 @@ fn add_unmatched(
     *entry_cost = entry_cost.checked_add(cost)?;
     entry.last_at = entry.last_at.max(message.at);
     add_host(&mut entry.hosts, host);
+    // The member a refused claim named, read from the id its signal names.
+    if let Some(attribute) = message.signals.resource.get(CLAIM_REFUSED)
+        && let Some(id) = message.signals.resource.get(attribute)
+    {
+        entry.claims_token_holder.get_or_insert_with(|| id.clone());
+    }
     for other in others {
         let also = format!("{}={}", other.attribute, other.value);
         if !entry.also.contains(&also) {
@@ -546,6 +564,9 @@ pub async fn claim(
     let log = Log::load(state, organization_id).await?;
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
+    // A member with a token of their own is named by it alone (ADR 0046).
+    let owners =
+        crate::organizations::other_ids::with_own_token(&state.db, organization_id).await?;
     let may_adjust = access::require(&fold, by, Capability::Adjust, &Filter::default()).is_ok();
     let cutoff = fold.cutoff();
     let mut done = Claimed::default();
@@ -561,6 +582,9 @@ pub async fn claim(
         let Some((email, attribute)) = store::person_and_attribute(&people, &ids) else {
             continue;
         };
+        if owners.contains(&email.to_lowercase()) {
+            continue;
+        }
         if !may_adjust
             && cutoff
                 .is_some_and(|cutoff| tokencontroller_core::price::date_of(message.at) < cutoff)

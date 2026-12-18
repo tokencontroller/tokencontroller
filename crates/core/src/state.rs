@@ -32,7 +32,7 @@ use crate::bill::{Bill, Reconciliation};
 use crate::contract::{ContractAssignment, ContractBy, ContractKind, ContractTerms};
 use crate::estimate::{DistributionError, Estimate};
 use crate::event::{DateRange, Event, EventId, Record};
-use crate::message::{Message, MessageId, ModelRef, SessionId};
+use crate::message::{Message, MessageId, ModelRef, NO_PERSON, SessionId};
 use crate::money::{Currency, Money, MoneyError};
 use crate::plan::{Share, ShareSum, share_sums};
 use crate::price::{
@@ -419,8 +419,11 @@ impl State {
     /// counts however finely the cache writes are told, and times within
     /// [`MATCH_WINDOW`]. It looks inside the message's own session first,
     /// whatever person each source names there; only a session with no
-    /// other source's messages looks at the same person's other sessions, which the time window keeps to those that
-    /// overlap it. Session totals are never
+    /// other source's messages looks at the same person's other sessions of
+    /// the same agent, which the time window keeps to those that overlap
+    /// it. _No person_ is nobody in particular, so its messages are never
+    /// matched across sessions, and neither are two agents' calls, such as
+    /// a Codex call and a Copilot call seconds apart with the same counts. Session totals are never
     /// used. Each message is matched once, the closest in time first. A
     /// built message with no match keeps counting: it may be a call only
     /// that source sees.
@@ -455,6 +458,8 @@ impl State {
                         other.session_id == built.session_id
                     } else {
                         other.person == built.person
+                            && other.person.as_str() != NO_PERSON
+                            && other.same_agent(built)
                     }) && other.model.model == built.model.model
                         && match (&other.model.provider, &built.model.provider) {
                             (Some(a), Some(b)) => a == b,
@@ -3188,7 +3193,36 @@ mod tests {
         // In another session it may be anyone's call: not matched.
         let elsewhere = call("c2", "turn-1", Some("openai"), later(2), 100);
         let lonely = nobody(call("tel", "otel:g", Some("openai"), later(4), 100));
-        assert!(matched_of(&[elsewhere, lonely]).is_empty());
+        assert!(matched_of(&[elsewhere.clone(), lonely.clone()]).is_empty());
+        // Nor when both are on no person: two people's calls, maybe.
+        assert!(matched_of(&[nobody(elsewhere), lonely]).is_empty());
+    }
+
+    #[test]
+    fn a_built_id_never_matches_another_agents_call() {
+        let at = datetime!(2026-03-10 09:00 UTC);
+        let later = |seconds| at.saturating_add(Duration::seconds(seconds));
+        let by = |harness: &str, event: Event| {
+            let Record::Message(mut message) = event.record else {
+                panic!("a message")
+            };
+            message.agent_harness = harness.to_owned();
+            Event::new(event.id.as_str(), APRIL, Record::Message(message)).unwrap()
+        };
+        // Copilot's call and a Codex call by the same person seconds apart,
+        // with the same model and counts: two calls.
+        let copilot = by("copilot-cli", call("cp", "call-1", Some("openai"), at, 100));
+        let codex = by(
+            "codex-cli",
+            call("cx", "otel:a", Some("openai"), later(3), 100),
+        );
+        assert!(matched_of(&[copilot, codex.clone()]).is_empty());
+        // The same agent as tc names it: one call.
+        let file = by("codex", call("cx-file", "turn-1", Some("openai"), at, 100));
+        assert_eq!(
+            matched_of(&[file, codex]),
+            [("cx/otel:a".to_owned(), "cx-file/turn-1".to_owned())]
+        );
     }
 
     fn contract_bill(provider: &str, contract: Option<&str>, from: Date, amount: &str) -> Bill {

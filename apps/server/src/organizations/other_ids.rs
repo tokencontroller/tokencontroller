@@ -4,7 +4,7 @@
 //! the person of a message by the member's email or any of these, ignoring
 //! case (docs: Collect > Telemetry push, Account > Grants and roles).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -52,6 +52,32 @@ pub async fn people_by_id(
         people.insert(email.clone(), email);
     }
     Ok(people)
+}
+
+/// The emails, lowercased, of members who hold an organization token made
+/// for them alone that is not revoked. Telemetry sent with a shared
+/// organization token cannot name them: their own token is the proof, and
+/// a claim of their id through the shared token stays on _no person_
+/// (ADR 0046).
+///
+/// # Errors
+///
+/// A database error.
+pub async fn with_own_token(
+    db: &PgPool,
+    organization_id: Uuid,
+) -> Result<BTreeSet<String>, ApiError> {
+    let emails = sqlx::query_scalar!(
+        r#"SELECT DISTINCT lower(p.email) AS "email!"
+           FROM api_tokens t
+           JOIN people p ON p.id = t.person_id
+           WHERE t.organization_id = $1 AND t.kind = 'organization'
+             AND t.pins_person AND t.revoked_at IS NULL"#,
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(emails.into_iter().collect())
 }
 
 /// Each member's other ids, by member, in alphabetical order.
