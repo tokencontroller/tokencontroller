@@ -206,12 +206,18 @@ async fn log_first_sign_up(
         .fetch_one(&state.db)
         .await?;
     if !any {
-        tracing::warn!(
-            "no mail server (TC_SMTP_URL) and no organization yet: to create {:?} as {email}, open {url} within {LINK_MINUTES} minutes",
-            sign_up.organization_name
-        );
+        log_first_link(email, &sign_up.organization_name, url);
     }
     Ok(())
+}
+
+/// The log line with the first sign-up's link. Its target keeps it out of
+/// Sentry: a live link must stay in the log ([`crate::LOG_ONLY`]).
+fn log_first_link(email: &str, organization: &str, url: &str) {
+    tracing::warn!(
+        target: crate::LOG_ONLY,
+        "no mail server (TC_SMTP_URL) and no organization yet: to create {organization:?} as {email}, open {url} within {LINK_MINUTES} minutes"
+    );
 }
 
 /// How many links were asked for in the last hour for addresses that
@@ -1118,6 +1124,42 @@ a{{color:#2563CF}}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records what the Sentry layer's filter makes of each event.
+    struct SentryFilterSeen(std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SentryFilterSeen {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let ignored = crate::sentry_event_filter(event.metadata()).is_empty();
+            if let Ok(mut seen) = self.0.lock() {
+                seen.push((event.metadata().target().to_owned(), ignored));
+            }
+        }
+    }
+
+    #[test]
+    fn the_logged_sign_up_link_never_reaches_sentry() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(SentryFilterSeen(seen.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            log_first_link(
+                "markus@alpenwerk.example",
+                "Alpenwerk",
+                "http://localhost:8080/api/v1/sign-in/link?token=tc_link_x",
+            );
+            tracing::warn!("any other warning");
+        });
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        // The link's line is dropped; any other warning stays a breadcrumb.
+        assert_eq!(seen[0], (crate::LOG_ONLY.to_owned(), true));
+        assert!(!seen[1].1, "{seen:?}");
+    }
 
     #[test]
     fn email_addresses_are_lower_cased_and_checked() {

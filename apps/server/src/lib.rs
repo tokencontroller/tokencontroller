@@ -299,6 +299,25 @@ fn init_error_reports() -> Option<sentry::ClientInitGuard> {
     Some(sentry::init(options))
 }
 
+/// The target of log lines that must stay in the service's own log, such
+/// as one that carries a live sign-in link: the Sentry layer drops them, so
+/// they never become breadcrumbs.
+pub const LOG_ONLY: &str = "tokencontroller::log_only";
+
+/// What Sentry makes of a log event: nothing for [`LOG_ONLY`], else
+/// Sentry's default (reports for `error!`, breadcrumbs for `warn!` and
+/// `info!`).
+#[must_use]
+pub fn sentry_event_filter(
+    metadata: &tracing::Metadata<'_>,
+) -> sentry::integrations::tracing::EventFilter {
+    if metadata.target() == LOG_ONLY {
+        sentry::integrations::tracing::EventFilter::Ignore
+    } else {
+        sentry::integrations::tracing::default_event_filter(metadata)
+    }
+}
+
 fn init_tracing() {
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
@@ -310,7 +329,7 @@ fn init_tracing() {
         .with_ansi(std::io::stdout().is_terminal());
     // `error!` events become Sentry reports, `warn!` and above breadcrumbs;
     // without a DSN the layer does nothing.
-    let reports = sentry::integrations::tracing::layer();
+    let reports = sentry::integrations::tracing::layer().event_filter(sentry_event_filter);
     // A second call (in tests) keeps the first subscriber.
     let _already_set = tracing_subscriber::registry()
         .with(filter)
