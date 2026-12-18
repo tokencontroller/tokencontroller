@@ -22,12 +22,13 @@ describe("the worked month in the mocks", () => {
     expect(cost({ department: "engineering" })).toBe("950.00");
   });
 
-  test("the seat plan's fee of 200 follows each client's use", () => {
+  test("the seat plan's fee of 200 follows its own messages", () => {
     const parts = feeParts(db);
     const of = (client: string | undefined) => dec(parts.filter((p) => p.tags.client === client).reduce((sum, p) => sum + p.nanos, 0));
     expect(dec(parts.reduce((sum, p) => sum + p.nanos, 0))).toBe("200.00");
-    expect(of("acme")).toBe("168.42");
-    expect(of(undefined)).toBe("31.58");
+    // S1, Mara's 400 on KD-1 for Acme, is the plan's only session.
+    expect(of("acme")).toBe("200.00");
+    expect(of(undefined)).toBe("0.00");
   });
 
   test("an org manager views all of it", () => {

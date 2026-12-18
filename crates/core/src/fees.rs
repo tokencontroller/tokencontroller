@@ -1,15 +1,17 @@
 //! Fee shares: a flat contract's fee spread over the work it paid for
 //! (ADR 0033).
 //!
-//! A seat plan's fee is paid whatever the seats were used for. Each bill of
-//! a flat contract with a known fee is spread over the tag sets of the
-//! organization's usage in the bill's range, in proportion to what each
-//! tag set's messages cost at the price table. A report by client then
-//! shows each client's share of the fee beside its cost, and so does a
-//! report by project, person or any other name, from the same parts. A
-//! contract may instead set fixed shares by hand on one tag name. A month
-//! with no usage leaves the fee in one part with no tags but the contract.
-//! The parts of one fee always add up to the fee.
+//! Each bill of a flat contract with a known fee is spread over the tag sets
+//! of the messages under that contract in the bill's range, in proportion
+//! to what each tag set's messages cost at the price table (ADR 0040): a
+//! Copilot seat plan's fee stays on the people and teams who used Copilot.
+//! A report by client then shows each client's share of the fee beside its
+//! cost, and so does a report by project, person or any other name, from
+//! the same parts. A contract may instead set fixed shares by hand on one
+//! tag name. A plan with no priced messages of its own in the range, such
+//! as idle seats or chat seats without fixed shares, leaves the fee in one
+//! part with no tags but the contract: unassigned overhead. The parts of
+//! one fee always add up to the fee.
 
 use std::collections::BTreeMap;
 
@@ -27,7 +29,8 @@ use crate::tags::{Filter, TagName, TagValue, Tags};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FeeSplitBy {
-    /// In proportion to the cost of the usage in the bill's range.
+    /// In proportion to the cost of the messages under the contract in the
+    /// bill's range.
     Usage,
     /// By the contract's fixed shares.
     Fixed,
@@ -132,9 +135,10 @@ impl State {
                 .map(|parts| (parts, FeeSplitBy::Fixed)),
                 None => None,
             };
+            let range = bill.value.range;
             let parts = match fixed {
                 Some(parts) => Some(parts),
-                None => spread(fee, self.usage_weights(&contract, bill.value.range)?)?
+                None => spread(fee, self.usage_weights(&contract, range)?)?
                     .map(|parts| (parts, FeeSplitBy::Usage)),
             };
             let (parts, by) = parts.unwrap_or_else(|| {
@@ -154,8 +158,8 @@ impl State {
         Ok(shares)
     }
 
-    /// The tag sets of the usage in a range, with `contract` set to the
-    /// flat contract, weighted by what their messages cost.
+    /// The tag sets of the usage under the flat contract in a range,
+    /// weighted by what their messages cost.
     fn usage_weights(
         &self,
         contract: &TagValue,
@@ -165,7 +169,7 @@ impl State {
         for line in self
             .lines()
             .iter()
-            .filter(|line| range.contains_moment(line.at))
+            .filter(|line| range.contains_moment(line.at) && line.contract() == Some(contract))
         {
             let Ok(weight) = u64::try_from(line.amount.nanos()) else {
                 continue;
@@ -419,21 +423,25 @@ mod tests {
     }
 
     #[test]
-    fn a_fee_follows_the_months_usage() {
+    fn a_fee_follows_the_messages_under_its_contract() {
         let mut events = world(Some(flat(Some("100"), None)));
+        // Mara's March message on shop moves to the plan too: 30 of 40.
+        events.push(message(
+            "m5",
+            "mara",
+            datetime!(2026-03-05 10:00 UTC),
+            3,
+            &["project=shop", "contract=team"],
+        ));
         events.push(bill("b1", "team", march(), None));
         let state = fold(&events);
         assert_eq!(
             by(&state, "client", march()),
-            vec![
-                (some("-"), usd("20")),
-                (some("acme"), usd("60")),
-                (some("globex"), usd("20"))
-            ]
+            vec![(some("acme"), usd("75")), (some("globex"), usd("25"))]
         );
         assert_eq!(
             by(&state, "person", march()),
-            vec![(some("mara"), usd("60")), (some("tom"), usd("40"))]
+            vec![(some("mara"), usd("75")), (some("tom"), usd("25"))]
         );
         assert_eq!(
             by(&state, "contract", march()),
@@ -455,7 +463,81 @@ mod tests {
         let late_march = DateRange::new(date!(2026 - 03 - 02), date!(2026 - 03 - 31)).unwrap();
         assert!(by(&state, "client", late_march).is_empty());
         let first_day = DateRange::day(date!(2026 - 03 - 01));
-        assert_eq!(by(&state, "client", first_day).len(), 3);
+        assert_eq!(by(&state, "client", first_day).len(), 2);
+    }
+
+    #[test]
+    fn two_seat_plans_stay_with_their_own_messages() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(value(
+            "contract",
+            "seats",
+            &[],
+            Some(flat(Some("40"), None)),
+        ));
+        events.push(message(
+            "m5",
+            "mara",
+            datetime!(2026-03-05 10:00 UTC),
+            2,
+            &["project=shop", "contract=seats"],
+        ));
+        events.push(bill("b1", "team", march(), None));
+        events.push(bill("b2", "seats", march(), None));
+        let state = fold(&events);
+        // Tom's portal message is the team plan's only one, Mara's shop
+        // message the seats plan's only one.
+        assert_eq!(
+            by(&state, "contract", march()),
+            vec![(some("seats"), usd("40")), (some("team"), usd("100"))]
+        );
+        assert_eq!(
+            by(&state, "person", march()),
+            vec![(some("mara"), usd("40")), (some("tom"), usd("100"))]
+        );
+    }
+
+    #[test]
+    fn a_plan_with_no_messages_of_its_own_is_unassigned_overhead() {
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(value("contract", "chat", &[], Some(flat(Some("50"), None))));
+        events.push(bill("b1", "chat", march(), None));
+        let state = fold(&events);
+        // Other plans' usage carries none of it: one part on the contract.
+        assert_eq!(by(&state, "client", march()), vec![(some("-"), usd("50"))]);
+        let shares = state.fee_shares().unwrap();
+        assert_eq!(shares.len(), 1);
+        let only = shares.first().unwrap();
+        assert_eq!(only.by, FeeSplitBy::Unsplit);
+        assert_eq!(only.tags, tags(&["contract=chat"]));
+        // A plan whose own messages are not priced is unassigned too.
+        let mut events = world(Some(flat(Some("50"), None)));
+        events.retain(|event| event.id.as_str() != "m2");
+        events.push(
+            Event::new(
+                "m6",
+                datetime!(2026-03-31 23:00 UTC),
+                Record::Message(Box::new(Message {
+                    session_id: SessionId::new("m6").unwrap(),
+                    message_id: MessageId::new("1").unwrap(),
+                    person: key("tom"),
+                    model: ModelRef::new("anthropic", "claude-unknown"),
+                    tokens: Some(TokenCounts::new().with(TokenKind::INPUT, 1_000_000)),
+                    at: datetime!(2026-03-31 23:00 UTC),
+                    agent_harness: "claude-code".to_owned(),
+                    agent_name: None,
+                    reported_cost: None,
+                    tags: tags(&["contract=team"]),
+                    signals: Signals::default(),
+                    session: SessionFacts::default(),
+                    received: None,
+                })),
+            )
+            .unwrap(),
+        );
+        events.push(bill("b1", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(by(&state, "client", march()), vec![(some("-"), usd("50"))]);
     }
 
     #[test]
@@ -503,7 +585,7 @@ mod tests {
         // Fixed shares are on clients, not people.
         assert_eq!(by(&state, "person", march()), vec![(some("-"), usd("120"))]);
 
-        // Shares of nothing fall back to usage.
+        // Shares of nothing fall back to usage: the plan's own message.
         let none = FeeShares {
             by: TagName::client(),
             percents: [(key("acme"), 0)].into_iter().collect(),
@@ -513,11 +595,7 @@ mod tests {
         let state = fold(&events);
         assert_eq!(
             by(&state, "client", march()),
-            vec![
-                (some("-"), usd("24")),
-                (some("acme"), usd("72")),
-                (some("globex"), usd("24"))
-            ]
+            vec![(some("globex"), usd("120"))]
         );
     }
 
@@ -601,8 +679,15 @@ mod tests {
             "m5",
             "mara",
             datetime!(2026-03-03 10:00 UTC),
+            4,
+            &["project=shop", "contract=team"],
+        ));
+        events.push(message(
+            "m6",
+            "tom",
+            datetime!(2026-03-04 10:00 UTC),
             1,
-            &["project=shop"],
+            &["contract=team"],
         ));
         events.push(bill("b1", "team", march(), Some("0.000000007")));
         events.push(bill("b2", "team", march(), Some("0.000000001")));

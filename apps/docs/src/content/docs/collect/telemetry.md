@@ -27,7 +27,7 @@ The person of a message is the member the agent names, by email or by one of the
 | --- | --- | --- |
 | Claude Code | Its route, `anthropic.provider`: the Anthropic API, Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) or Foundry | `organization.id` for a claude.ai or Console sign-in |
 | Gemini CLI | Its sign-in, `auth_type`: a Gemini API key or Google sign-in, or Vertex AI | |
-| Copilot CLI | `gen_ai.provider.name`, when it names a provider the price table knows | |
+| Copilot CLI | `github`: Copilot sends its calls to GitHub, which bills them under your Copilot plan whatever model answers. Only a call to another server, with a model key of your own, takes the provider in `gen_ai.provider.name` | |
 | Codex CLI, Cursor | None | |
 
 A message without a provider is priced when every provider in the price table charges the same for its model; otherwise it is [not priced yet](/account/price-table#missing) until it gets a contract. A shipped sign-in rule puts Claude Code messages with an `organization.id` under that organization's own contract; see [which contract a message gets](/reference/data-model#contract).

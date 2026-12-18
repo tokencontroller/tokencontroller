@@ -922,10 +922,8 @@ fn copilot_cli_calls() -> [TelemetryMessage; 2] {
         attributes.extend_from_slice(extra);
         TelemetryMessage {
             harness: TelemetryHarness::CopilotCli,
-            provider: extra
-                .iter()
-                .any(|(name, _)| *name == "gen_ai.provider.name")
-                .then(|| "github".to_owned()),
+            // Copilot's calls go to GitHub, with or without a provider name.
+            provider: Some("github".to_owned()),
             session_id: "5f0c2a8e-91d4-4b6a-a3e7-2c8d0f4b6a19".to_owned(),
             message_id: message_id.to_owned(),
             model: model.to_owned(),
@@ -1923,6 +1921,61 @@ fn the_provider_comes_from_the_route_the_agent_reports() {
     assert_eq!(call(text("gen_ai.provider.name", "acme")).0, None);
     // Nothing is guessed from the model's name.
     assert_eq!(call(text("team", "web")).0, None);
+}
+
+#[test]
+fn copilot_calls_are_githubs_unless_they_go_to_another_server() {
+    let call = |extra: Vec<KeyValue>| {
+        let mut attributes = vec![
+            text("gen_ai.operation.name", "chat"),
+            text("gen_ai.request.model", "gpt-5.1-codex"),
+            text("gen_ai.conversation.id", "s-1"),
+            int("gen_ai.usage.input_tokens", 10),
+            int("gen_ai.usage.output_tokens", 2),
+        ];
+        attributes.extend(extra);
+        let request = traces_request(
+            vec![text("service.name", "github-copilot")],
+            "github.copilot",
+            vec![span(
+                "chat gpt-5.1-codex",
+                1_791_205_507_777_000_000,
+                attributes,
+            )],
+        );
+        extract_from_traces(&request).messages[0].provider.clone()
+    };
+    let github = Some("github".to_owned());
+    // The model's maker in the provider name does not bill the call.
+    assert_eq!(call(vec![text("gen_ai.provider.name", "openai")]), github);
+    assert_eq!(call(vec![]), github);
+    for host in [
+        "api.githubcopilot.com",
+        "API.Business.GitHubCopilot.com",
+        "githubcopilot.com",
+        "copilot-api.octo.ghe.com",
+    ] {
+        assert_eq!(
+            call(vec![
+                text("gen_ai.provider.name", "openai"),
+                text("server.address", host)
+            ]),
+            github,
+            "{host}"
+        );
+    }
+    // A key of your own: the server's provider bills it.
+    assert_eq!(
+        call(vec![
+            text("gen_ai.provider.name", "openai"),
+            text("server.address", "api.openai.com")
+        ]),
+        Some("openai".to_owned())
+    );
+    assert_eq!(
+        call(vec![text("server.address", "notgithubcopilot.com")]),
+        None
+    );
 }
 
 // Claude Code's web search tool (ADR 0030), as Claude Code 2.1.340 logs it:
