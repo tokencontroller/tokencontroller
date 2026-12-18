@@ -29,6 +29,10 @@ curl https://app.tokencontroller.com/api/v1/token-entries \
   }'
 ```
 
+:::caution[A session's totals are priced as one call]
+A token entry without `messages` stands for one model call with its totals. Some prices depend on the size of one call's prompt: Claude Haiku 5.5 costs five times as much per token over 100,000 prompt tokens, and several OpenAI and Gemini models cost more over 200,000 or 272,000 (see [Long prompts](/reference/pricing-tables#long-prompts)). Ten calls of 15,000 tokens sent as one 150,000-token entry are priced at the long rate. For those models, send one entry per call, or one session entry with each call in `messages`.
+:::
+
 The `Content-Type: application/json` header is required; without it the answer is `415`. The person who created the service token is the person of the message. `tokens` holds the counts by kind; a kind left out has no tokens, and any other kind, such as `cache_write_1h`, is sent by its name. A token entry with no kind at all is a count error with no cost. When your agent calls a provider's API directly, send its `usage` object instead of `tokens`: see [Paste the provider's usage object](#usage).
 
 Send `provider` when you know who charges for the calls, spelled as bills spell it, such as `anthropic`, `aws_bedrock` or `openai`. It is never guessed from the model's name. Without it, the message is priced when every provider in the price table charges the same for its model, and is otherwise [not priced yet](/account/price-table#missing) until it gets a contract.

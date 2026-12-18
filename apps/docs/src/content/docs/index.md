@@ -92,6 +92,7 @@ Everything the web app does is a call to the [HTTP API](/reference/api). Create 
 ```http
 POST https://app.tokencontroller.com/api/v1/token-entries
 Authorization: Bearer tc_svc_…
+Content-Type: application/json
 
 {
   "agent_harness": "support-desk",

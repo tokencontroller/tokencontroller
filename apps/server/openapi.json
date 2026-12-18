@@ -6199,6 +6199,7 @@
           },
           "filter": {
             "type": "object",
+            "description": "The filter the report answers: tags, and `agent_harness`,\n`agent_name`, `model` or `label` when sent.",
             "additionalProperties": {
               "type": "string"
             },
