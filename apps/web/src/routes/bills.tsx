@@ -10,7 +10,7 @@ import { Empty, ErrorBox, Figure, Hint, Loading, Note, PageHeader, Section } fro
 import { Field, FormError, Input, Select, Textarea } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
-import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
+import { formatDate, formatDateTime, formatRange, lastMonth, counted } from "@/lib/format";
 import { parseAmount, sum, toDecimal } from "@/lib/money";
 import { refreshAll, useAttributes, useMe, useTags } from "@/lib/queries";
 import { Segmented } from "@/components/ui/tabs";
@@ -23,6 +23,13 @@ const providerName: Record<BillApi, string> = {
   anthropic_enterprise: "Anthropic Enterprise",
   anthropic_console: "Anthropic Console",
   openai: "OpenAI",
+};
+
+/** Where each provider's key comes from (docs: Bills, connect a provider). */
+const keyHint: Record<BillApi, string> = {
+  anthropic_enterprise: "An Enterprise Analytics API key with the read:analytics scope. The primary owner makes it in claude.ai under Organization settings, API.",
+  anthropic_console: "An Admin API key, which starts with sk-ant-admin. A Console admin makes it in the Claude Console under Settings, Admin keys; ask yours.",
+  openai: "An Admin key, which starts with sk-admin-. An organization owner makes it in OpenAI under Organization settings, Admin keys.",
 };
 
 // Docs: Bills and reconciliation. Each bill is checked under its contract on
@@ -88,14 +95,15 @@ function feeOf(c: Contract, bills: Bill[]): ReactNode {
 }
 
 /** How a seat plan's fee is divided over clients: by its own messages, by all usage, or by fixed shares. */
-function feeSplitText(c: Contract, latest: Reconciliation | undefined): ReactNode {
+function feeSplitText(c: Contract, latest: Reconciliation | undefined, titleOf: (by: string, key: string) => string): ReactNode {
   if (c.kind !== "flat") return null;
   const shares = c.fee_shares;
   const thin = latest?.thin_base ? <> <Badge tone="exception">thin base</Badge></> : null;
   if (c.fee_follows_all_usage && !shares) return <span className="text-muted">by all usage{thin}</span>;
   if (!shares) return <span className="text-muted">by its own messages{thin}</span>;
-  const parts = Object.entries(shares.percents).map(([key, percent]) => `${key} ${String(percent)} %`);
-  if (shares.unassigned) parts.push(`no ${shares.by} ${String(shares.unassigned)} %`);
+  // By the values' titles, such as Acme GmbH, as the Change dialog and reports show them.
+  const parts = Object.entries(shares.percents).map(([key, percent]) => `${titleOf(shares.by, key)} ${String(percent)} %`);
+  if (shares.unassigned) parts.push(`No ${shares.by} (internal) ${String(shares.unassigned)} %`);
   return parts.join(", ");
 }
 
@@ -120,6 +128,9 @@ export function ThinBase({ fee, base, currency, all, here = false }: { fee: stri
 /** Every contract of the organization: from its bills, its values of `contract` and its rules. */
 function Contracts({ contracts, bills, checks, error }: { contracts: Contract[] | undefined; bills: Bill[]; checks: Reconciliation[]; error: Error | null }) {
   const [editing, setEditing] = useState<Contract | null>(null);
+  const tags = useTags();
+  const attributes = useAttributes();
+  const titleOf = (by: string, key: string) => [...(tags.data ?? []), ...(attributes.data ?? [])].find((n) => n.name === by)?.values.find((v) => v.key === key)?.title ?? key;
   return (
     <Section title="Contracts" flush hint="Each bill and each message is under one contract. A new contract comes with a bill, a value of contract under Tags, or a rule.">
       {error ? <div className="px-5 pb-5"><ErrorBox error={error} /></div> : null}
@@ -137,7 +148,7 @@ function Contracts({ contracts, bills, checks, error }: { contracts: Contract[] 
             { key: "provider", header: "Provider", cell: (c) => c.provider },
             { key: "kind", header: "Kind", cell: (c) => <KindBadge kind={c.kind} fee={false} /> },
             { key: "fee", header: "Fee per month", align: "right", cell: (c) => feeOf(c, bills) },
-            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c, latestCheck(checks, c.key)) },
+            { key: "split", header: "Fee to clients", cell: (c) => feeSplitText(c, latestCheck(checks, c.key), titleOf) },
             { key: "edit", header: "", align: "right", cell: (c) => (c.kind === "flat" ? <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>Change</Button> : null) },
           ]}
         />
@@ -246,7 +257,7 @@ function status(r: Reconciliation): ReactNode {
   // Nothing is covered and nothing is balanced before any message arrives.
   if (r.message_count === 0) return <Badge>no usage yet</Badge>;
   // Messages whose model has no price yet are usage all the same: say how many, not "no usage".
-  if (r.not_priced_messages === r.message_count) return <span title={`No price row for ${r.not_priced_models.join(", ")}: add one under Price table, or the fee cannot follow these messages.`}><Badge tone="exception">{r.message_count === 1 ? "1 message" : `${String(r.message_count)} messages`}, not priced yet</Badge></span>;
+  if (r.not_priced_messages === r.message_count) return <span title={`No price row for ${r.not_priced_models.join(", ")}: add one under Price table, or the fee cannot follow these messages.`}><Badge tone="exception">{counted(r.message_count, "message")}, not priced yet</Badge></span>;
   if (r.contract_kind === "flat" && (r.covered === null || r.covered === undefined)) return <Badge>fee not known</Badge>;
   if (Number(r.unexplained) > 0) return <span title="Part of the bill that no message explains"><Badge>gap</Badge></span>;
   if (r.covered !== null && r.covered !== undefined) return Number(r.covered) > 0 ? <Badge tone="posted">covered</Badge> : <Badge>nothing covered</Badge>;
@@ -355,7 +366,7 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
           {r.count_errors ? (
             <li className="flex justify-between gap-3 text-exception">
               <span>Count errors</span>
-              <span className="num">{r.count_errors} messages</span>
+              <span className="num">{counted(r.count_errors, "message")}</span>
             </li>
           ) : null}
           {/* The check names the models only; their messages and tokens are on the price table. */}
@@ -533,7 +544,7 @@ function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
             ))}
           </Select>
         </Field>
-        <Field label="Admin key">
+        <Field label="Admin key" hint={keyHint[provider]}>
           <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} />
         </Field>
         <FormError error={connect.error} />
@@ -611,9 +622,11 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
   const suggested = `${providerLabel} ${kind === "flat" ? "seats" : "API"}`;
   const newKey = keyOf(newName || suggested);
   const billAmount = kind === "flat" ? flatAmount(fee, extra, shownCurrency) : amount.trim();
+  // The name as typed, such as "Claude Team", is the new contract's title; the key is made from it.
+  const newTitle = (newName.trim() || suggested).trim();
   const add = useMutation({
-    mutationFn: () =>
-      api.addBill({
+    mutationFn: async () => {
+      const bill = await api.addBill({
         provider,
         from,
         to,
@@ -623,10 +636,14 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
         ...(chosen ? { contract: chosen.key } : { contract: newKey, contract_kind: kind }),
         ...(kind === "flat" && fee.trim() ? { fee: fee.trim() } : {}),
         ...(kind === "flat" && extra.trim() ? { extra_usage: extra.trim() } : {}),
-      }),
+      });
+      // The bill made the contract with its terms; the title keeps them.
+      if (!chosen && newTitle && newTitle !== newKey) await api.addTagValue("contract", { key: newKey, title: newTitle });
+      return bill;
+    },
     onSuccess: async () => {
       await refreshAll();
-      notify("Bill added", `${chosen?.title ?? chosen?.key ?? newKey}, ${formatRange(from, to)}`);
+      notify("Bill added", `${chosen?.title ?? chosen?.key ?? newTitle}, ${formatRange(from, to)}`);
       setAmount("");
       setFee("");
       setExtra("");

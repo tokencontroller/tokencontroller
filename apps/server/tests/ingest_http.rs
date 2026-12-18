@@ -1222,14 +1222,16 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
     assert!(people["no_id"][0]["cost"].is_string());
     assert!(people["no_id"][0]["last_at"].is_string());
     assert_eq!(people["currency"], "USD");
-    // In a euro organization the costs are in euros at today's rate, as
-    // reports are, never dollars under a euro heading.
+    // In a euro organization the costs are in euros at the rate of their
+    // month's last day, as that month's report shows them (today's while
+    // the month runs), never dollars under a euro heading.
     sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
         .bind(kestrel.organization_id)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES (CURRENT_DATE, 'USD', 1250000000)")
+    // The messages are from October: October's last rate counts.
+    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES ('2026-10-30', 'USD', 1250000000)")
         .execute(&pool)
         .await
         .unwrap();

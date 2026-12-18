@@ -13,7 +13,7 @@ import { DataTable } from "@/components/ui/table";
 import { Segmented } from "@/components/ui/tabs";
 import { TagRow, TagValueList } from "@/components/ui/tag";
 import { notify } from "@/components/ui/toast";
-import { formatDay, formatFraction, formatTime } from "@/lib/format";
+import { formatDay, formatFraction, formatTime, counted } from "@/lib/format";
 import { refreshAll, useMe, usePersonName, useTags } from "@/lib/queries";
 import { fromDecimal, sum, toDecimal } from "@/lib/money";
 import { hasRole } from "@/lib/roles";
@@ -33,7 +33,7 @@ export function SessionsPage(): ReactNode {
     mutationFn: api.submit,
     onSuccess: async (s) => {
       await refreshAll();
-      notify("Submitted", `${String(s.messages)} messages · $${s.cost}`);
+      notify("Submitted", `${counted(s.messages, "message")} · $${s.cost}`);
     },
   });
   const rows = sessions.data?.sessions ?? [];
