@@ -7,7 +7,7 @@ Rules place most sessions, but you may want each person to confirm what their se
 
 ## Submit {#submit}
 
-A submit covers all of a person's own messages inside a window: from their last submit to now. The person [checks](/attribute/review) their sessions, fixes the feature where a rule got it wrong, answers what waits in the review list, reads the summaries, and submits from the CLI, the Claude Code mod or the web app. Messages count in reports as they arrive; a submit marks them confirmed by their person. An empty submit says there was nothing to add.
+A submit covers all of a person's own messages inside a window: from their last submit to now. The person [checks](/attribute/review) their sessions, fixes the feature where a rule got it wrong, answers what waits in the review list, reads the summaries, and submits from the CLI, the Claude Code mod or the web app. Messages count in reports as they arrive; a submit marks them confirmed by their person. An empty submit says there was nothing to add. With approval off and nobody asking, submitting is optional: sessions sent by telemetry already count, and _Check and submit_ says so.
 
 Messages that arrive after a submit, such as a second session the same day, and splits changed after it are submitted with the next submit. When they fall inside a window already submitted, that window is submitted again, and an approval of it starts over. Nothing is lost and nobody has to reject anything first.
 

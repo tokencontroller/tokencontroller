@@ -179,11 +179,26 @@ function FeeBase({ plan: p, currency, by }: { plan: SeatFeePlan; currency: strin
     case "all_usage":
       return <>{over("all usage, as set for a chat-only plan")}{thin}</>;
     case "fixed":
-      return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
+      // Shares by another grouping than the report's are not divided again
+      // by usage (ADR 0047): say where they went, so the row on none does
+      // not read as a fee nobody placed.
+      return p.fixed_by && sharesElsewhere(p, by) ? (
+        <>fixed shares by {p.fixed_by}, whatever the usage. A share goes to a {groupLabel(by).toLowerCase()} only when its {p.fixed_by}&apos;s default tags name one, else it is {nowhere}: group by {p.fixed_by} to see the shares.</>
+      ) : (
+        <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>
+      );
     default:
       // A plan set to all usage has no messages of its own by design: what it lacked was any usage at all.
       return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : p.follows_all_usage ? <>no usage this month: unassigned, {nowhere}</> : <>no messages of its own: unassigned, {nowhere}</>;
   }
+}
+
+/** Groupings a fee belongs to no row of, or whose row the share always reaches (its contract). */
+const feeOnNoRow = new Set(["model", "day", "label", "agent_harness", "agent_name", "contract"]);
+
+/** A plan whose fixed shares are by another grouping than the report's, such as by client in a report by project. */
+function sharesElsewhere(p: SeatFeePlan, by: string | undefined): boolean {
+  return p.split === "fixed" && !!p.fixed_by && !!by && by !== p.fixed_by && !feeOnNoRow.has(by);
 }
 
 /** A decimal amount with its sign turned, such as `400.00` to `-400.00`. */
@@ -214,6 +229,8 @@ function CostTab({ query }: { query: ReportQuery }) {
   const paidTitle = provisioned ? "In a fixed fee" : "On a plan, in its fee";
   const feeColumn = fees && data.rows.some((r) => r.seat_fees !== null && r.seat_fees !== undefined);
   const shareText = (value: string) => `${(Number(value) * 100).toFixed(1)} %`;
+  // Fixed shares by another grouping, such as by client in a report by project: named on the row with none.
+  const elsewhere = [...new Set(data.seat_fee_plans.filter((p) => sharesElsewhere(p, query.by)).map((p) => p.fixed_by ?? ""))];
   // What bills have that no message explains, such as a pay-as-you-go bill
   // with no usage sent: beside the cost too, on its contract's row.
   const open = Number(data.unexplained_bills) !== 0;
@@ -288,7 +305,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         ]}
         columns={[
           // A value's title on record, such as Acme GmbH, with its key beside it.
-          { key: "key", header: groupLabel(query.by), cell: (r) => (r.title ? <span className="inline-flex flex-col items-end sm:items-start">{r.title}<span className="font-mono text-caption text-muted">{keyText(r.key)}</span></span> : query.by === "model" && r.key ? <ModelKey value={r.key} /> : keyText(r.key)), csv: (r) => r.key ?? (query.by === "client" ? keyText(r.key) : "") },
+          { key: "key", header: groupLabel(query.by), cell: (r) => (r.title ? <span className="inline-flex flex-col items-end sm:items-start">{r.title}<span className="font-mono text-caption text-muted">{keyText(r.key)}</span></span> : query.by === "model" && r.key ? <ModelKey value={r.key} /> : (r.key === null || r.key === undefined) && elsewhere.length && Number(r.seat_fees ?? "0") !== 0 ? <span className="inline-flex flex-col items-end sm:items-start">{keyText(r.key)}<span className="text-caption text-muted">with fees in fixed shares by {elsewhere.join(", ")}</span></span> : keyText(r.key)), csv: (r) => r.key ?? (query.by === "client" ? keyText(r.key) : "") },
           { key: "title", header: "Title", csvOnly: true, cell: () => null, csv: (r) => r.title ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },

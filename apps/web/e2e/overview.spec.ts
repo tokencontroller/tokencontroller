@@ -9,6 +9,11 @@ test("the org manager's overview is the worked month", async ({ page }) => {
   // This month (April) holds sessions that are not priced yet; no bill yet.
   await expect(page.getByText("1 Apr – 30 Apr 2026")).toBeVisible();
   await expect(page.getByText("No bill for these days yet.")).toBeVisible();
+  // April's usage is on no client yet: To invoice is there all the same,
+  // naming the step that puts usage on a client (onboarding round 7).
+  await expect(page.getByRole("heading", { name: "To invoice" })).toBeVisible();
+  await expect(page.getByText("No usage on a client yet.")).toBeVisible();
+  await expect(page.getByText(/Until then everything stays internal, on no client: \$20\.00/)).toBeVisible();
   // Kestrel Digital has usage, bills and tags: no first steps.
   await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
   await page.getByRole("button", { name: "Last month" }).click();
@@ -134,7 +139,7 @@ test("first steps say they are done until hidden", async ({ page }) => {
   });
   await page.reload();
   await expect(page.getByText("4 of 4 done")).toBeVisible();
-  await expect(page.getByText(/Your first number is under To invoice below/)).toBeVisible();
+  await expect(page.getByText(/Next is To invoice below/)).toBeVisible();
   await page.getByRole("button", { name: "Hide" }).click();
   await expect(page.getByRole("heading", { name: "First steps" })).toHaveCount(0);
   await page.reload();
