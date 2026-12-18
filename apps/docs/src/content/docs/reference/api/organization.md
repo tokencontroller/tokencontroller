@@ -255,7 +255,7 @@ Makes one organization token for one person per member, as `POST /api-tokens` do
 
 `skipped` lists the members left out because they already had one. Under _Settings_, _Tokens for each person_ does the same and downloads the tokens as a CSV file with the columns `email,token`.
 
-`GET /api-tokens` lists your tokens without their secrets, or every token in the organization for an org manager, CLI tokens (`kind: "cli"`) included. `needs_owner` is set when the person left: the token's entries show as an error until `POST /api-tokens/{id}/hand-over` with `{"person_id": "…"}` gives it a new owner, and only future entries follow. `DELETE /api-tokens/{id}` revokes a token, `204`. See [The person of a message](/account/roles#person).
+`GET /api-tokens` lists your tokens without their secrets, or every token in the organization for an org manager, CLI tokens (`kind: "cli"`) included. `needs_owner` is set when the person left: the token's entries show as an error until `POST /api-tokens/{id}/hand-over` with `{"person_id": "…"}` gives it a new owner, and only future entries follow. `DELETE /api-tokens/{id}` revokes a token, `204`. An organization token, also one made for one person, is revoked only by an org manager; anyone else gets `403`, so a member cannot stop their own telemetry from arriving. See [The person of a message](/account/roles#person).
 
 ## Price table {#price-table}
 

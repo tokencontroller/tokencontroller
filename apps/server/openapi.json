@@ -124,7 +124,7 @@
         "tags": [
           "api-tokens"
         ],
-        "summary": "Revoke an API token or a CLI token: your own, or any as an org manager.",
+        "summary": "Revoke an API token or a CLI token: your own, or any as an org manager.\nAn organization token is revoked only by an org manager, also one made\nfor you: it carries your agents' telemetry, and revoking it would stop\nyour usage from arriving without anyone who rolled it out noticing.",
         "operationId": "revoke",
         "parameters": [
           {
@@ -140,6 +140,15 @@
         "responses": {
           "204": {
             "description": "Revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
             "content": {
