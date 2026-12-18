@@ -32,6 +32,7 @@ export type Me = Schemas["Me"];
 export type Member = Schemas["MemberView"];
 export type MemberChange = Schemas["MemberChange"];
 export type NewMember = Schemas["NewMember"];
+export type InviteSetup = Schemas["InviteSetup"];
 export type MemberLimit = Schemas["MemberLimitView"];
 export type PeopleImport = Schemas["PeopleImport"];
 export type PeopleImported = Schemas["PeopleImported"];

@@ -14,6 +14,7 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `PATCH /members/{id}`, `DELETE /members/{id}` | Change a member's name, email, role, filters or other ids; remove a member. | Org manager, in the web app |
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
+| `POST /members/invites` | Send the invite of everyone invited who was never sent one. | Org manager, in the web app |
 | `POST /members/import` | Invite people and set their attributes and other ids from a CSV file. | Org manager, in the web app |
 | `GET /telemetry-people` | Spend on no person with the ids it carried, the spend that carried none, and the ids that named members. | Org manager |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
@@ -41,12 +42,13 @@ One organization is one event log, one cutoff and one reporting currency. These 
   "approval": true,
   "sign_in_domains": ["kestrel.example"],
   "keep_content_text": false,
+  "sends_telemetry": true,
   "cutoff": "2026-02-28",
   "created_at": "2026-02-01T08:50:00Z"
 }
 ```
 
-`PATCH /organization` takes any of `name`, `reporting_currency`, `approval`, `sign_in_domains` and `keep_content_text`; fields left out stay. `keep_content_text` (default `false`) keeps prompts, responses, tool output and file contents in the [received records](/reference/api/messages#received-records); the log never holds them, and no screen shows them. `approval` says whether submissions need approval. `sign_in_domains` limits magic-link sign-in to these email domains; empty means any. `slug` is used in invite links. `cutoff` is the cutoff in force, `null` until one is set. See [Organization settings](/account/organizations#settings).
+`PATCH /organization` takes any of `name`, `reporting_currency`, `approval`, `sign_in_domains` and `keep_content_text`; fields left out stay. `keep_content_text` (default `false`) keeps prompts, responses, tool output and file contents in the [received records](/reference/api/messages#received-records); the log never holds them, and no screen shows them. `approval` says whether submissions need approval. `sign_in_domains` limits magic-link sign-in to these email domains; empty means any. `slug` is used in invite links. `cutoff` is the cutoff in force, `null` until one is set. `sends_telemetry` is `true` once the organization has an organization token in force or telemetry has arrived; invites then default to telemetry (below). See [Organization settings](/account/organizations#settings).
 
 `GET /organization/member-limit` answers `{"members": 5, "member_limit": 150, "message": null}`; `members` counts everyone invited or joined who has not left, `member_limit` is `null` where there is none, as on the open edition, and `message` is what an invite past the limit is refused with. See [Plans and limits](/plans#members).
 
@@ -55,10 +57,10 @@ One organization is one event log, one cutoff and one reporting currency. These 
 ```http
 POST /api/v1/members
 
-{ "name": "Mara Lind", "email": "mara@kestrel.example", "role": "agent_manager", "attributes": { "team": "web" } }
+{ "name": "Mara Lind", "email": "mara@kestrel.example", "role": "agent_manager", "attributes": { "team": "web" }, "setup": "telemetry" }
 ```
 
-`role` is `agent_manager` (the default), `people_manager` or `org_manager`; a people manager also takes `filters`, at least one, the filters their role is granted on, such as `[{"team": "web"}]`. `201`:
+`role` is `agent_manager` (the default), `people_manager` or `org_manager`; a people manager also takes `filters`, at least one, the filters their role is granted on, such as `[{"team": "web"}]`. `setup` says what the invite mail asks of them: `telemetry` (nothing to install, their agents send through your managed settings) or `install` (install tc and the Claude Code mod); left out, `telemetry` when `sends_telemetry` is `true`, else `install`. `201`:
 
 ```json
 {
@@ -72,6 +74,7 @@ POST /api/v1/members
     "other_ids": [],
     "status": "invited",
     "invited_at": "2026-02-01T09:20:00Z",
+    "invite_sent_at": "2026-02-01T09:20:01Z",
     "joined_at": null
   },
   "invite_url": "https://app.tokencontroller.com/i/kestrel-4f2a9c1e7b03",
@@ -79,7 +82,7 @@ POST /api/v1/members
 }
 ```
 
-The person gets the link by mail; `tc connect` takes it too. `no_mail_server` is `true` on a self-hosted service without `TC_SMTP_URL`: no mail went out, so pass the link on yourself. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
+The person gets the link by mail; `tc connect` takes it too. `no_mail_server` is `true` on a self-hosted service without `TC_SMTP_URL`: no mail went out, so pass the link on yourself. `409` when the address is already a member or the member limit is reached. `GET /members` lists everyone in the `member` shape; `status` is `invited`, `joined` or `removed`, and `attributes` are theirs today. `invite_sent_at` is when their invite was last mailed, `null` when it never was, such as after an import without invites or with no mail server. `POST /members/{id}/invite` sends it again with the same `setup` as before. `POST /members/invites` with `{"setup": "telemetry"}` (or `install`, or `{}` for the default) mails the invite of everyone who is `invited` with no `invite_sent_at`, and answers `{"sent": 200, "not_sent": 0, "no_mail_server": false}`; `not_sent` counts mails the mail server refused, or all of them when there is no mail server. `PATCH /members/{id}` changes `name`, `email`, `role`, `filters` or `other_ids`; a new role or new filters replace the grants the old ones gave. `other_ids` replaces the member's other ids, up to 20 emails or account ids their agents may report, such as `["mara.home@example.com"]`; telemetry that names one of them is theirs ([who a message belongs to](/collect/telemetry#person)). They come back lowercased; `[]` removes them, `409` when one already names another member. `DELETE /members/{id}` removes a member: they can no longer sign in, their past messages keep them as their person, and their service tokens wait for a new owner. `409` when the organization would have no org manager left.
 
 ### Telemetry's people {#telemetry-people}
 
@@ -90,11 +93,13 @@ The person gets the link by mail; `tc connect` takes it too. `no_mail_server` is
   "currency": "USD",
   "no_person_messages": 12,
   "no_person_cost": "11.45",
+  "no_person_not_priced": 2,
   "no_person": [
-    { "attribute": "user.email", "id": "mei.lin@fernhill-old.example", "messages": 9, "cost": "8.20", "hosts": ["mei-mbp"], "last_at": "2026-12-03T10:12:00Z" }
+    { "attribute": "user.email", "id": "mei.lin@fernhill-old.example", "messages": 9, "cost": "8.20", "not_priced": 0, "hosts": ["mei-mbp"], "last_at": "2026-12-03T10:12:00Z" }
   ],
   "no_id": [
-    { "agent": "codex-cli", "host": "build-01", "messages": 3, "sessions": 2, "cost": "3.25", "last_at": "2026-12-03T09:40:00Z" }
+    { "agent": "codex-cli", "host": "build-01", "messages": 3, "sessions": 2, "cost": "3.25", "not_priced": 0, "last_at": "2026-12-03T09:40:00Z" },
+    { "agent": "copilot-cli", "host": "vm", "messages": 2, "sessions": 1, "cost": "0.00", "not_priced": 2, "last_at": "2026-12-03T09:44:00Z" }
   ],
   "claimed": [
     { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
@@ -102,7 +107,7 @@ The person gets the link by mail; `tc connect` takes it too. `no_mail_server` is
 }
 ```
 
-Costs are in `currency`: the reporting currency, each message at the rate of its month's last day, as that month's report shows it, or US dollars while one of those rates is missing. `no_person` lists the ids the messages on _no person_ carried, most messages first. A message counts once, under the first id it carried in lookup order, so the rows add up to `no_person_messages`; its other ids are in `also`, as `attribute=id`, and any of them still claims it. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claims_token_holder`, on a `no_person` row, is the id that named a member who holds an organization token of their own: sent with the shared token, which cannot name them ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)); such messages never move to them. A message matched to another source's record of the same call counts there and not here, as in reports. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
+Costs are in `currency`: the reporting currency, each message at the rate of its month's last day, as that month's report shows it, or US dollars while one of those rates is missing. `no_person` lists the ids the messages on _no person_ carried, most messages first. A message counts once, under the first id it carried in lookup order, so the rows add up to `no_person_messages`; its other ids are in `also`, as `attribute=id`, and any of them still claims it. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claims_token_holder`, on a `no_person` row, is the id that named a member who holds an organization token of their own: sent with the shared token, which cannot name them ([ADR 0046](https://github.com/tokencontroller/tokencontroller/blob/main/docs/adr/0046-a-shared-token-cannot-name-someone-with-their-own.md)); such messages never move to them. A message matched to another source's record of the same call counts there and not here, as in reports. `not_priced` counts the messages with no cost figure yet ([not priced yet](/account/price-table#missing), or a count error); they add nothing to `cost`, so a row whose messages are all not priced has a `cost` of `0.00` that the web app shows as _not priced yet_. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
 
 ### Import from a CSV file {#import}
 
@@ -112,7 +117,7 @@ POST /api/v1/members/import
 { "csv": "email,name,team,other_ids\nmei@fernhill.example,Mei Lin,data,mei-gh\n", "preview": true }
 ```
 
-`csv` is the file's text, with the columns on [People](/account/people#import). `preview` (default `false`) only checks the file. `send_invites` (default `true`) emails each new person their invite. `200`:
+`csv` is the file's text, with the columns on [People](/account/people#import). `preview` (default `false`) only checks the file. `send_invites` (default `true`) emails each new person their invite, and each member in the file who was invited and never sent one; `setup` works as for an invite. `200`:
 
 ```json
 {
@@ -131,6 +136,8 @@ POST /api/v1/members/import
   ],
   "invited": 1,
   "updated": 0,
+  "uninvited": 0,
+  "invites_sent": 0,
   "new_values": ["team: data"],
   "errors": 0,
   "moves": 3,
@@ -138,7 +145,7 @@ POST /api/v1/members/import
 }
 ```
 
-`outcome` is `invite`, `update`, `unchanged` or `error`, with the reason in `error`; `line` counts the header as line 1. `new_values` are the attribute values the import adds. `moves` counts the messages on _no person_ that carry the row's email or one of its other ids and move to that person when the import is written; the top-level `moves` counts each message once. Without `preview`, a file with any error is refused with `400`, which names the first line, and nothing is written. `400` also for a column that is no attribute name of the organization, a file without an `email` column, or more than 1,000 rows; `409` when the new people would pass the member limit.
+`outcome` is `invite`, `update`, `unchanged` or `error`, with the reason in `error`; `line` counts the header as line 1. `new_values` are the attribute values the import adds. `uninvited` counts the members on record in the file who were invited and never sent the invite; `invites_sent` counts the invites the import mailed. `moves` counts the messages on _no person_ that carry the row's email or one of its other ids and move to that person when the import is written; the top-level `moves` counts each message once. Without `preview`, a file with any error is refused with `400`, which names the first line, and nothing is written. `400` also for a column that is no attribute name of the organization, a file without an `email` column, or more than 1,000 rows; `409` when the new people would pass the member limit.
 
 ## Grants {#grants}
 

@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Input, Select, SettingRow, Textarea } from "@/components/ui/form";
 import { Switch } from "@/components/ui/switch";
+import { Segmented } from "@/components/ui/tabs";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
@@ -152,7 +153,7 @@ function ApiTokens() {
       {created ? (
         <div className="px-5 [&>*]:mb-3">
           <Note>Store it now; it is never shown again: <code className="break-all">{created.token}</code></Note>
-          {created.kind === "organization" ? <ClaudeCodeSettings token={created.token} /> : null}
+          {created.kind === "organization" ? <AgentSettings token={created.token} /> : null}
         </div>
       ) : null}
       {!tokens.data ? (
@@ -263,38 +264,87 @@ function revokeEffect(token: ApiToken, person: string): string {
   return "Anything that sends or reads with it is refused from now on. It cannot be undone.";
 }
 
-// Docs: Telemetry push, Claude Code. The managed settings with the new
-// organization token filled in, ready to paste under claude.ai
-// Organization settings > Claude Code > Managed settings, or into one
-// person's ~/.claude/settings.json to try it first.
-function ClaudeCodeSettings({ token }: { token: string }) {
-  const settings = JSON.stringify(
-    {
-      env: {
-        CLAUDE_CODE_ENABLE_TELEMETRY: "1",
-        OTEL_METRICS_EXPORTER: "otlp",
-        OTEL_LOGS_EXPORTER: "otlp",
-        OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
-        OTEL_EXPORTER_OTLP_ENDPOINT: `${window.location.origin}/api/v1/ingest/otlp`,
-        OTEL_EXPORTER_OTLP_HEADERS: `Authorization=Bearer ${token}`,
-        OTEL_METRICS_INCLUDE_REPOSITORY: "true",
-      },
-    },
-    null,
-    2,
-  );
+type Agent = "claude-code" | "codex" | "copilot" | "gemini";
+
+// Docs: Telemetry push, settings by agent. The docs' block for each agent
+// with the new organization token and this service's address filled in;
+// keep each in step with its section of collect/telemetry.md.
+function agentSettings(agent: Agent, token: string): { text: string; where: string; anchor: string } {
+  const ingest = `${window.location.origin}/api/v1/ingest/otlp`;
+  switch (agent) {
+    case "claude-code":
+      return {
+        text: JSON.stringify(
+          {
+            env: {
+              CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+              OTEL_METRICS_EXPORTER: "otlp",
+              OTEL_LOGS_EXPORTER: "otlp",
+              OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+              OTEL_EXPORTER_OTLP_ENDPOINT: ingest,
+              OTEL_EXPORTER_OTLP_HEADERS: `Authorization=Bearer ${token}`,
+              OTEL_METRICS_INCLUDE_REPOSITORY: "true",
+            },
+          },
+          null,
+          2,
+        ),
+        where: "Paste this under claude.ai Organization settings, Claude Code, Managed settings. To try it first, put it in one person's ~/.claude/settings.json.",
+        anchor: "claude-code",
+      };
+    case "codex":
+      return {
+        text: ["[otel]", "log_user_prompt = false", "exporter = { otlp-http = {", `  endpoint = "${ingest}/v1/logs",`, '  protocol = "binary",', `  headers = { "Authorization" = "Bearer ${token}" }`, "}}"].join("\n"),
+        where: "Put this in /etc/codex/requirements.toml on each machine, where nobody can change it, or in one person's ~/.codex/config.toml to try it first.",
+        anchor: "codex",
+      };
+    case "copilot":
+      return {
+        text: [`OTEL_EXPORTER_OTLP_ENDPOINT=${ingest}`, `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ${token}"`].join("\n"),
+        where: "Set these in each machine's environment, for example through device management. Setting the endpoint switches Copilot CLI's telemetry on. To enforce it and name each person, use managed settings with the helper script.",
+        anchor: "copilot-cli",
+      };
+    case "gemini":
+      return {
+        text: ["GEMINI_TELEMETRY_ENABLED=true", `GEMINI_TELEMETRY_OTLP_ENDPOINT=${ingest}`, "GEMINI_TELEMETRY_OTLP_PROTOCOL=http", `GEMINI_TELEMETRY_OTLP_HEADERS="Authorization=Bearer ${token}"`, "GEMINI_TELEMETRY_LOG_PROMPTS=false"].join("\n"),
+        where: "Set these in each machine's environment, or the same under telemetry in Gemini CLI's system settings.json. A person can switch them off.",
+        anchor: "gemini-cli",
+      };
+  }
+}
+
+/** The settings that send each agent's telemetry with a new organization token. */
+function AgentSettings({ token }: { token: string }) {
+  const [agent, setAgent] = useState<Agent>("claude-code");
+  const settings = agentSettings(agent, token);
   return (
-    <div className="rounded-md border border-line p-3" role="group" aria-label="Claude Code settings">
-      <div className="mb-2 flex items-start justify-between gap-3">
-        <span className="text-small text-muted">For Claude Code: paste this under claude.ai Organization settings, Claude Code, Managed settings. To try it first, put it in one person's ~/.claude/settings.json.</span>
-        <Button size="sm" onClick={() => void navigator.clipboard.writeText(settings).then(() => notify("Copied"))}>Copy</Button>
+    <div className="rounded-md border border-line p-3" role="group" aria-label="Agent settings">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <Segmented<Agent>
+          label="Agent"
+          value={agent}
+          onValueChange={setAgent}
+          options={[
+            { value: "claude-code", label: "Claude Code" },
+            { value: "codex", label: "Codex" },
+            { value: "copilot", label: "Copilot" },
+            { value: "gemini", label: "Gemini" },
+          ]}
+        />
+        <Button size="sm" onClick={() => void navigator.clipboard.writeText(settings.text).then(() => notify("Copied"))}>Copy</Button>
       </div>
-      <pre className="overflow-x-auto rounded bg-hover p-3 font-mono text-caption">{settings}</pre>
-      {/* Claude Code skips claude.ai's managed settings when it runs on a cloud (docs: Telemetry push, sending the person's email). */}
-      <p className="mt-2 text-small text-muted">
-        On Bedrock, Agent Platform or Foundry, Claude Code skips claude.ai&apos;s settings: put this in a managed settings file on each machine instead, with the person&apos;s <code className="font-mono">enduser.id</code> in <code className="font-mono">OTEL_RESOURCE_ATTRIBUTES</code>, and on a regional Agent Platform endpoint or an Azure Data Zone also <code className="font-mono">cloud.region</code>, such as <code className="font-mono">enduser.id=…,cloud.region=eu</code>, or messages get the global price.{" "}
-        <a className="text-accent hover:underline" href="https://docs.tokencontroller.com/collect/telemetry/#send-email" target="_blank" rel="noreferrer">How</a>
+      <p className="mb-2 text-small text-muted">
+        {settings.where}{" "}
+        <a className="text-accent hover:underline" href={`https://docs.tokencontroller.com/collect/telemetry/#${agent === "copilot" ? "copilot-per-person" : settings.anchor}`} target="_blank" rel="noreferrer">How</a>
       </p>
+      <pre aria-label={`Settings for ${agent}`} className="overflow-x-auto rounded bg-hover p-3 font-mono text-caption">{settings.text}</pre>
+      {/* Claude Code skips claude.ai's managed settings when it runs on a cloud (docs: Telemetry push, sending the person's email). */}
+      {agent === "claude-code" ? (
+        <p className="mt-2 text-small text-muted">
+          On Bedrock, Agent Platform or Foundry, Claude Code skips claude.ai&apos;s settings: put this in a managed settings file on each machine instead, with the person&apos;s <code className="font-mono">enduser.id</code> in <code className="font-mono">OTEL_RESOURCE_ATTRIBUTES</code>, and on a regional Agent Platform endpoint or an Azure Data Zone also <code className="font-mono">cloud.region</code>, such as <code className="font-mono">enduser.id=…,cloud.region=eu</code>, or messages get the global price.{" "}
+          <a className="text-accent hover:underline" href="https://docs.tokencontroller.com/collect/telemetry/#send-email" target="_blank" rel="noreferrer">How</a>
+        </p>
+      ) : null}
     </div>
   );
 }

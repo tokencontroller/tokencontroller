@@ -36,6 +36,39 @@ test("a file with an error imports nothing", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
 });
 
+// Docs: People, import from a file. People imported without invites get
+// theirs later in one action, and a second import says who still has none.
+test("an org manager invites everyone an import did not", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  const file = { name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("email,name\nmei@kestrel.example,Mei Lin\nkira@kestrel.example,Kira Ivanova\n") };
+  await page.getByRole("button", { name: "Import people" }).click();
+  let dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles(file);
+  await expect(dialog.getByText("2 to invite, 0 to change.")).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Email each new person an invite" }).click();
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByText("2 added without an invite, 0 changed")).toBeVisible();
+  const people = page.getByRole("table", { name: "People" });
+  await expect(people.locator("tr").filter({ hasText: "Mei Lin" }).getByText("not invited yet").filter({ visible: true })).toBeVisible();
+
+  // The same file again: nobody new, and it says two were never sent theirs.
+  await page.getByRole("button", { name: "Import people" }).click();
+  dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles(file);
+  await expect(dialog.getByText("0 to invite, 0 to change. 2 in the file were never sent an invite.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await expect(page.getByText("2 people were never sent their invite")).toBeVisible();
+  await page.getByRole("button", { name: "Invite all not yet invited" }).click();
+  dialog = page.getByRole("dialog", { name: "Invite all not yet invited" });
+  await dialog.getByLabel("How they send usage").selectOption("telemetry");
+  await dialog.getByRole("button", { name: "Send 2 invites" }).click();
+  await expect(page.getByText("2 invites sent")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Invite all not yet invited" })).toHaveCount(0);
+  await expect(people.getByText("not invited yet")).toHaveCount(0);
+});
+
 // Docs: Telemetry push, who a message belongs to. An org manager adds the
 // address a person's agent reports, such as a claude.ai login.
 test("an org manager adds another id a person's agent reports", async ({ page }) => {
@@ -58,8 +91,13 @@ test("an org manager invites a person from People", async ({ page }) => {
   await page.getByRole("button", { name: "Invite a person" }).click();
   const dialog = page.getByRole("dialog", { name: "Invite a person" });
   await expect(dialog.getByText("They join as an agent manager")).toBeVisible();
-  // No organization token yet: the dialog says to set up telemetry first.
+  // No organization token yet: the invite defaults to installing tc, and
+  // the org manager may pick telemetry instead.
   await expect(dialog.getByText(/Telemetry is not set up yet/)).toBeVisible();
+  const setup = dialog.getByLabel("How they send usage");
+  await expect(setup).toHaveValue("install");
+  await setup.selectOption("telemetry");
+  await expect(dialog.getByText("The email says there is nothing to install").first()).toBeVisible();
   await dialog.getByLabel("Work email").fill("lea@kestrel.example");
   await dialog.getByRole("button", { name: "Invite" }).click();
   await expect(dialog.getByText("Invited.")).toBeVisible();
@@ -102,11 +140,17 @@ test("a claim through the shared token on someone with their own token stays on 
 test("spend with no id shows by agent and machine", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "People");
-  await expect(page.getByText("$6.00")).toBeVisible();
+  // A line at the top of People says what waits on no person, with a jump to it.
+  await expect(page.getByText("7 messages,")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Say whose they are" })).toHaveAttribute("href", "#no-person");
   const noId = page.getByRole("table", { name: "Messages with no id" });
   const row = noId.locator("tr").filter({ hasText: "codex-cli" });
   await expect(row.getByText("build-01").filter({ visible: true })).toBeVisible();
   await expect(row.getByText("$0.90").filter({ visible: true })).toBeVisible();
+  // A Copilot model GitHub does not price: not priced yet, as on Bills and Reports, never $0.00.
+  const copilot = noId.locator("tr").filter({ hasText: "copilot-cli" });
+  await expect(copilot.getByText("not priced yet").filter({ visible: true })).toBeVisible();
+  await expect(copilot.getByText("$0.00")).toHaveCount(0);
   await expect(page.getByText("Every message names a member.")).toHaveCount(0);
 });
 

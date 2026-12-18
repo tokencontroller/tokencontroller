@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "@/api/contract";
-import { describeFilter } from "./format";
+import { describeFilter, describeScope } from "./format";
 import { checkRows } from "./sessions";
 
 function session(id: string, agent: string, cost: string, name: string | null = null): Session {
@@ -27,5 +27,15 @@ describe("describeFilter", () => {
   it("names the cost report's agent filters as people read them", () => {
     expect(describeFilter({ agent_harness: "support-bot", client: "acme" })).toBe("agent harness: support-bot and client: acme");
     expect(describeFilter({})).toBe("Whole organization");
+  });
+});
+
+describe("describeScope", () => {
+  it("heads a report with what the reader may view, never the whole organization for a manager of less", () => {
+    expect(describeScope({}, { role: "org_manager", filters: [] })).toBe("Whole organization");
+    expect(describeScope({ client: "acme" }, { role: "org_manager", filters: [] })).toBe("client: acme");
+    expect(describeScope({}, { role: "agent_manager", filters: [] })).toBe("Your own messages");
+    expect(describeScope({}, { role: "people_manager", filters: [{ team: "web" }, { team: "data" }] })).toBe("team: web or team: data");
+    expect(describeScope({ project: "shop" }, { role: "people_manager", filters: [{ team: "web" }] })).toBe("project: shop, within team: web");
   });
 });

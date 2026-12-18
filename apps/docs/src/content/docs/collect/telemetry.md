@@ -15,6 +15,8 @@ If you want every agent's usage counted without asking each person to install so
 | [Copilot CLI](#copilot-cli) | Environment variables | `OTEL_EXPORTER_OTLP_ENDPOINT` | `OTEL_EXPORTER_OTLP_HEADERS` | Nothing; leave message content capture off. |
 | [Cursor Enterprise](#cursor) | _Team Settings_ > _OpenTelemetry Export_ in Cursor | Base URL | Auth header | Logs on; conversation content off. |
 
+When you create an organization token under _Settings_ > _API tokens_, the web app shows the blocks below for Claude Code, Codex CLI, Copilot CLI and Gemini CLI, with your token and address filled in, ready to copy.
+
 The ingest endpoint takes OTLP over HTTP, as protobuf or JSON, plain or gzip. It does not take gRPC.
 
 The endpoint stores what it received as a received record, after removing content text (prompts, responses, tool output, file contents), unless your organization switches keeping it on. Nothing is refused for content text. When records carried prompts or responses, the answer is a partial success that says how many, with nothing rejected, as a hint to turn prompt logging off in the agent. Tool arguments, tool output and system instructions are removed the same way, but no agent setting stops them, so they alone bring no such hint. See [What the usage endpoints keep](/collect#received).
