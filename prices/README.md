@@ -8,3 +8,5 @@ The service's built-in price table (ADR 0029, docs Reference > Price tables).
 - `LICENSE-litellm`: LiteLLM's MIT licence, which its price data comes under.
 
 Refresh: `python3 scripts/prices/update.py`, then open a pull request with the diff.
+
+GitHub Copilot (`github`) rows in `overrides.csv` come from GitHub's [Models and pricing for GitHub Copilot](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing), read on 2026-12-18 (USD per million tokens; 1 AI credit is 0.01 USD): Claude Sonnet 4 and GPT-6.3 Astra, which LiteLLM's `github_copilot` list lacks. Every other model on that page matched LiteLLM's rows on input, cached input and output.

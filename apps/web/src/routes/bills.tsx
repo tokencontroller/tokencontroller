@@ -234,7 +234,9 @@ function FeeSplitDialog({ contract: c, latest, onClose }: { contract: Contract; 
 function status(r: Reconciliation): ReactNode {
   if (r.a_message_is_wrong) return <Badge tone="exception">a message is wrong</Badge>;
   // Nothing is covered and nothing is balanced before any message arrives.
-  if (Number(r.messages) === 0) return <Badge>no usage yet</Badge>;
+  if (r.message_count === 0) return <Badge>no usage yet</Badge>;
+  // Messages whose model has no price yet are usage all the same: say how many, not "no usage".
+  if (r.not_priced_messages === r.message_count) return <span title={`No price row for ${r.not_priced_models.join(", ")}: add one under Price table, or the fee cannot follow these messages.`}><Badge tone="exception">{r.message_count === 1 ? "1 message" : `${String(r.message_count)} messages`}, not priced yet</Badge></span>;
   if (r.contract_kind === "flat" && (r.covered === null || r.covered === undefined)) return <Badge>fee not known</Badge>;
   if (Number(r.unexplained) > 0) return <span title="Part of the bill that no message explains"><Badge>gap</Badge></span>;
   if (r.covered !== null && r.covered !== undefined) return Number(r.covered) > 0 ? <Badge tone="posted">covered</Badge> : <Badge>nothing covered</Badge>;

@@ -4813,6 +4813,13 @@ async fn the_price_table_as_of_before_its_row_is_empty(pool: PgPool) {
 async fn a_reversed_price_row_leaves_the_messages_unpriced(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();
     let result: TestResult<()> = async {
+        let rows = k
+            .get(&k.nadia, "/reconciliation")
+            .await?
+            .ok(StatusCode::OK)?;
+        let team = check_of(&rows, "claude-team")?;
+        assert_eq!(team["message_count"], 1);
+        assert_eq!(team["not_priced_messages"], 0);
         k.post(
             &k.nadia,
             "/reversals",
@@ -4834,6 +4841,14 @@ async fn a_reversed_price_row_leaves_the_messages_unpriced(pool: PgPool) {
         let api = check_of(&rows, "anthropic-api")?;
         assert_eq!(count(&api["not_priced_models"]), 1);
         assert_eq!(text(api, "unexplained"), "270.00");
+        // The plan's messages are all not priced now, and the check still
+        // counts them: it has usage, only no cost yet.
+        let team = check_of(&rows, "claude-team")?;
+        assert_eq!(text(team, "messages"), "0.00");
+        assert_eq!(team["message_count"], 1);
+        assert_eq!(team["not_priced_messages"], 1);
+        assert_eq!(api["message_count"], 2);
+        assert_eq!(api["not_priced_messages"], 2);
         Ok(())
     }
     .await;

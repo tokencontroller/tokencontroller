@@ -22,7 +22,7 @@ use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use tokencontroller_core::{
-    Bill, ContractKind, Currency, DateRange, Event, Money, Record, TagValue,
+    Bill, ContractKind, CostLabel, Currency, DateRange, Event, Money, Record, TagValue,
 };
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -216,6 +216,13 @@ pub struct ReconciliationView {
     pub count_errors: usize,
     /// Models in the range with no price row, as `provider/model`.
     pub not_priced_models: Vec<String>,
+    /// How many messages have the bill's contract in its range, priced or
+    /// not: a plan whose messages are all not priced yet still has usage.
+    #[schema(example = 4)]
+    pub message_count: usize,
+    /// How many of those are not priced yet, so `messages` leaves them out.
+    #[schema(example = 0)]
+    pub not_priced_messages: usize,
     /// When the fee follows usage: the cost reports spread the fee over.
     /// Flat: the plan's own messages or, for a plan set to follow all
     /// usage, every message in the range. Metered with a fixed fee: the
@@ -713,6 +720,8 @@ async fn reconcile(
     let fee_base = fold
         .fee_base(&in_core)
         .map_err(|error| ApiError::Internal(error.into()))?;
+    let (message_count, not_priced_messages) =
+        message_counts(fold, &reconciliation.contract, bill.range);
     let thin_base = match (reconciliation.fee, fee_base) {
         (Some(fee), Some(base)) => tokencontroller_core::thin_base(fee, base),
         _ => false,
@@ -743,7 +752,31 @@ async fn reconcile(
             .collect(),
         fee_base: fee_base.map(out).transpose()?,
         thin_base,
+        message_count,
+        not_priced_messages,
     }))
+}
+
+/// How many messages carry the contract in the range, and how many of
+/// them are not priced yet. A message split into parts counts once.
+fn message_counts(
+    fold: &tokencontroller_core::State,
+    contract: &TagValue,
+    range: DateRange,
+) -> (usize, usize) {
+    let mut all = std::collections::BTreeSet::new();
+    let mut not_priced = std::collections::BTreeSet::new();
+    for line in fold
+        .lines()
+        .iter()
+        .filter(|line| range.contains_moment(line.at) && line.contract() == Some(contract))
+    {
+        all.insert(line.key());
+        if line.cost_label == CostLabel::NotPricedYet {
+            not_priced.insert(line.key());
+        }
+    }
+    (all.len(), not_priced.len())
 }
 
 /// The id of the reversal that reversed `id`, if any was recorded by

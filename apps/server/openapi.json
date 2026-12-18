@@ -9693,6 +9693,8 @@
           "a_message_is_wrong",
           "count_errors",
           "not_priced_models",
+          "message_count",
+          "not_priced_messages",
           "thin_base"
         ],
         "properties": {
@@ -9768,10 +9770,22 @@
             "description": "The currency the provider invoiced in.",
             "example": "EUR"
           },
+          "message_count": {
+            "type": "integer",
+            "description": "How many messages have the bill's contract in its range, priced or\nnot: a plan whose messages are all not priced yet still has usage.",
+            "example": 4,
+            "minimum": 0
+          },
           "messages": {
             "type": "string",
             "description": "The cost of the messages with the bill's contract in the range.",
             "example": "950.00"
+          },
+          "not_priced_messages": {
+            "type": "integer",
+            "description": "How many of those are not priced yet, so `messages` leaves them out.",
+            "example": 0,
+            "minimum": 0
           },
           "not_priced_models": {
             "type": "array",
