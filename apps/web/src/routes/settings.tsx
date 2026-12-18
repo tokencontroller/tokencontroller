@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import type { ApiTokenKind } from "@/api/contract";
+import type { ApiToken, ApiTokenKind } from "@/api/contract";
 import { api } from "@/api/endpoints";
 import { EnterpriseSettings } from "@/components/enterprise-settings";
 import { Button } from "@/components/ui/button";
@@ -115,7 +115,17 @@ function ApiTokens() {
       setOpen(false);
     },
   });
-  const revoke = useMutation({ mutationFn: api.revokeApiToken, onSuccess: refreshAll });
+  const orgManager = hasRole(me.person, "org_manager");
+  // Asked first: a revoked token stops whatever sends with it.
+  const [revoking, setRevoking] = useState<ApiToken | null>(null);
+  const revoke = useMutation({
+    mutationFn: api.revokeApiToken,
+    onSuccess: async () => {
+      await refreshAll();
+      setRevoking(null);
+      notify("Revoked");
+    },
+  });
   return (
     <Section
       title="API tokens"
@@ -150,11 +160,30 @@ function ApiTokens() {
             { key: "person", header: "Person", cell: (t) => (t.kind === "organization" && !t.pins_person ? <span className="inline-flex flex-col items-end sm:items-start">Everyone<span className="text-caption text-muted">made by {personName(t.person_id)}</span></span> : personName(t.person_id)) },
             { key: "prefix", header: "Starts with", wide: true, cell: (t) => <span className="font-mono text-caption text-muted">{t.shown_prefix}</span> },
             { key: "used", header: "Last used", wide: true, cell: (t) => <span className="text-muted">{t.last_used_at ? formatDateTime(t.last_used_at) : "never"}</span> },
-            { key: "act", header: "", align: "right", cell: (t) => <Button size="sm" variant="danger" onClick={() => revoke.mutate(t.id)}>Revoke</Button> },
+            // An organization token, also one made for you, is the org manager's to revoke.
+            { key: "act", header: "", align: "right", cell: (t) => (orgManager || t.kind !== "organization" ? <Button size="sm" variant="danger" onClick={() => setRevoking(t)}>Revoke</Button> : <span className="text-caption text-muted">Your org manager revokes it</span>) },
           ]}
         />
       )}
-      <div className="px-5 [&>*]:mb-3"><FormError error={revoke.error} /></div>
+      <Dialog
+        open={revoking !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setRevoking(null);
+            revoke.reset();
+          }
+        }}
+        title={`Revoke ${revoking?.name ?? "the token"}?`}
+        description={revoking ? revokeEffect(revoking, personName(revoking.person_id)) : undefined}
+      >
+        <div className="flex flex-col gap-4">
+          <FormError error={revoke.error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setRevoking(null)}>Cancel</Button>
+            <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking.id)}>Revoke</Button>
+          </div>
+        </div>
+      </Dialog>
       <Dialog open={open} onOpenChange={setOpen} title="Create a token" description="It is shown once, right after you create it.">
         <form
           className="flex flex-col gap-4"
@@ -186,6 +215,17 @@ function ApiTokens() {
       </Dialog>
     </Section>
   );
+}
+
+/** What stops when a token is revoked. It cannot be undone. */
+function revokeEffect(token: ApiToken, person: string): string {
+  if (token.kind === "organization") {
+    return token.pins_person
+      ? `Telemetry from ${person}'s agents stops arriving until their machine gets a new token. It cannot be undone.`
+      : "Telemetry from every agent that sends with it stops arriving. It cannot be undone.";
+  }
+  if (token.kind === "cli") return "That machine is signed out of tc. It cannot be undone.";
+  return "Anything that sends or reads with it is refused from now on. It cannot be undone.";
 }
 
 // Docs: Telemetry push, Claude Code. The managed settings with the new

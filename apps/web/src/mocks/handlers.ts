@@ -1498,7 +1498,10 @@ export const handlers = [
     });
     return HttpResponse.json({ created, skipped }, { status: 201 });
   })),
-  http.delete(`${API}/api-tokens/:id`, member(({ db, params }) => {
+  http.delete(`${API}/api-tokens/:id`, member(({ db, me, params }) => {
+    const token = db.tokens.find((t) => t.id === params.id && (me.role === "org_manager" || t.person_id === me.id));
+    if (!token) return error(404, "not_found", "not found");
+    if (token.kind === "organization" && me.role !== "org_manager") return error(403, "forbidden", "Only an org manager revokes an organization token, also one made for you.");
     db.tokens = db.tokens.filter((t) => t.id !== params.id);
     return new HttpResponse(null, { status: 204 });
   })),

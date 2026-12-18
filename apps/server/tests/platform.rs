@@ -3235,6 +3235,86 @@ async fn an_org_manager_makes_a_token_for_each_person_at_once(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.text);
 }
 
+// Docs: Telemetry push, a token for one person. Mei sees the token made
+// for her but cannot revoke it, so her usage keeps arriving; her own
+// service token she still revokes, and the org manager revokes hers.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn only_an_org_manager_revokes_a_token_made_for_a_person(pool: PgPool) {
+    let app = app(&pool);
+    let (organization_id, priya) = organization(&pool, "Larch", "priya@larch.example")
+        .await
+        .unwrap();
+    let mei: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (organization_id, email, joined_at) VALUES ($1, 'mei@larch.example', now()) RETURNING id",
+    )
+    .bind(organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mei_session = session_for(&pool, mei, "browser").await.unwrap();
+    let made = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens/for-people",
+        Auth::Cookie(&priya),
+        Some(json!({"emails": ["mei@larch.example"]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let telemetry = made.json["created"][0]["id"].as_str().unwrap().to_owned();
+    let service = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Auth::Cookie(&mei_session),
+        Some(json!({"kind": "service", "name": "ci"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(service.status, StatusCode::CREATED, "{}", service.text);
+    let revoke = |id: String, session: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Method::DELETE,
+                &format!("/api/v1/api-tokens/{id}"),
+                Auth::Cookie(&session),
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let refused = revoke(telemetry.clone(), mei_session.clone()).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert!(refused.text.contains("org manager"), "{}", refused.text);
+    let hers = send(
+        &app,
+        Method::GET,
+        "/api/v1/api-tokens",
+        Auth::Cookie(&mei_session),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(hers.json.as_array().unwrap().len(), 2, "{}", hers.text);
+    let own = revoke(
+        service.json["id"].as_str().unwrap().to_owned(),
+        mei_session.clone(),
+    )
+    .await;
+    assert_eq!(own.status, StatusCode::NO_CONTENT, "{}", own.text);
+    let by_manager = revoke(telemetry, priya.clone()).await;
+    assert_eq!(
+        by_manager.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        by_manager.text
+    );
+}
+
 // Docs: People, invite a person. An organization that collects telemetry
 // for everyone invites with nothing to install.
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

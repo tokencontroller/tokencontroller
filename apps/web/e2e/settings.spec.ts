@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openFromMenu, signIn } from "./helpers";
+import { mainMenu, openFromMenu, signIn } from "./helpers";
 
 // Docs: Telemetry push, Claude Code. A new organization token comes with
 // Claude Code's managed settings, the token filled in, and a token for
@@ -18,4 +18,39 @@ test("an organization token comes with Claude Code's settings", async ({ page })
   await expect(settings).toContainText("/api/v1/ingest/otlp");
   const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Claude Team telemetry" });
   await expect(row.getByText("Everyone").filter({ visible: true })).toBeVisible();
+});
+
+// Docs: Telemetry push, a token for one person. The member sees the token
+// made for her but only the org manager revokes it; her own tokens she
+// revokes after a question.
+test("a token made for a person is the org manager's to revoke", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  await page.getByRole("button", { name: "Create a token" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Create a token" });
+  await dialog.getByLabel("Access").selectOption("organization");
+  await dialog.getByRole("combobox", { name: /^For/ }).selectOption({ label: "Only Mara Ortner" });
+  await dialog.getByLabel("Token name").fill("Mara's laptop");
+  await dialog.getByRole("button", { name: "Create a token" }).click();
+
+  await mainMenu(page);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await signIn(page, "mara");
+  await openFromMenu(page, "Settings");
+  const tokens = page.getByRole("table", { name: "API tokens" });
+  const hers = tokens.locator("tr").filter({ hasText: "Mara's laptop" });
+  await expect(hers.getByText("Your org manager revokes it").filter({ visible: true })).toBeVisible();
+  await expect(hers.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Create a token" }).first().click();
+  const create = page.getByRole("dialog", { name: "Create a token" });
+  await create.getByLabel("Token name").fill("ci");
+  await create.getByRole("button", { name: "Create a token" }).click();
+  const ci = tokens.locator("tr").filter({ has: page.getByText("ci", { exact: true }) });
+  await ci.getByRole("button", { name: "Revoke" }).filter({ visible: true }).click();
+  const ask = page.getByRole("dialog", { name: "Revoke ci?" });
+  await expect(ask).toContainText("refused from now on");
+  await ask.getByRole("button", { name: "Revoke" }).click();
+  await expect(ci).toHaveCount(0);
+  await expect(hers).toHaveCount(1);
 });

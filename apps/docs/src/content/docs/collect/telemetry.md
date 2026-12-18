@@ -151,7 +151,7 @@ For many people at once, _Settings_ > _Tokens for each person_ makes a token for
 | Copilot CLI | `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer …"` in the person's environment, or `telemetry.headersProvider` in the user settings or the enterprise-managed telemetry policy: a command, with no shell, that prints `{"Authorization": "Bearer …"}` (see `copilot help monitoring`) |
 | Cursor Enterprise | Not per person: Cursor sends from its own servers with one header |
 
-Running it again after new people join makes tokens only for them.
+Running it again after new people join makes tokens only for them. Only an org manager revokes a token for one person: the member sees it under _Settings_ but cannot revoke it, so their usage keeps arriving.
 
 The downloaded file ends its lines in LF alone, so `cut -d, -f2` or `while IFS=, read -r email token` gives the token without a stray carriage return.
 

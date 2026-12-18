@@ -280,6 +280,9 @@ pub(super) async fn create(
 }
 
 /// Revoke an API token or a CLI token: your own, or any as an org manager.
+/// An organization token is revoked only by an org manager, also one made
+/// for you: it carries your agents' telemetry, and revoking it would stop
+/// your usage from arriving without anyone who rolled it out noticing.
 #[utoipa::path(
     delete,
     path = "/api-tokens/{id}",
@@ -287,6 +290,7 @@ pub(super) async fn create(
     params(("id" = Uuid, Path)),
     responses(
         (status = NO_CONTENT, description = "Revoked"),
+        (status = FORBIDDEN, body = crate::error::ErrorBody),
         (status = NOT_FOUND, body = crate::error::ErrorBody),
     ),
 )]
@@ -297,9 +301,28 @@ pub(super) async fn revoke(
 ) -> Result<StatusCode, ApiError> {
     member.require_session()?;
     let everyone = member.role >= Role::OrgManager;
+    if !everyone {
+        let organization_token = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM api_tokens
+               WHERE id = $1 AND organization_id = $2 AND person_id = $3
+                 AND kind = 'organization' AND revoked_at IS NULL) AS "exists!""#,
+            id,
+            member.organization_id,
+            member.person_id
+        )
+        .fetch_one(&state.db)
+        .await?;
+        if organization_token {
+            return Err(ApiError::NoCapability(
+                "Only an org manager revokes an organization token, also one made for you."
+                    .to_owned(),
+            ));
+        }
+    }
     let revoked = sqlx::query!(
         r#"UPDATE api_tokens SET revoked_at = now()
-           WHERE id = $1 AND organization_id = $2 AND revoked_at IS NULL AND ($3 OR person_id = $4)"#,
+           WHERE id = $1 AND organization_id = $2 AND revoked_at IS NULL
+             AND ($3 OR (person_id = $4 AND kind <> 'organization'))"#,
         id,
         member.organization_id,
         everyone,
