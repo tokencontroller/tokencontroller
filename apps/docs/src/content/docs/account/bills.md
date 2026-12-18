@@ -56,7 +56,7 @@ For a seat plan or any bill no API reports, choose _Add a bill_. Pick _Seat plan
 
 ## Restated bills and currency {#sources}
 
-A provider can restate a bill. The new figure is a new bill event for the same contract and range; the old one is reversed and stays visible. A pull with the same figures changes nothing. A bill in another currency keeps its own amount and the exchange rate of its last day. Every check shows its figures in the organization's reporting currency, at the rate of the bill's last day, and the bill as invoiced beside it when the provider charged in another currency. So a Claude Team bill of €360 in an organization that reports in euros reads €360.00, and a Bedrock bill of $1,176.28 reads in euros with "Invoiced $1,176.28" under it.
+A provider can restate a bill. The new figure is a new bill event for the same contract and range; the old one is reversed and stays visible. A pull with the same figures changes nothing. A bill in another currency keeps its own amount and the exchange rate of its last day. Every check shows its figures in the organization's reporting currency, at the rate of the bill's last day, and the bill as invoiced beside it when the provider charged in another currency. So a Claude Team bill of €360 in an organization that reports in euros reads €360.00, and a Bedrock bill of $1,176.28 reads in euros with "Invoiced $1,176.28" under it. While the rate from US dollars to the reporting currency for that day is not known yet, the check is shown in US dollars and says so; the daily rate refresh brings the rate.
 
 ## Reconciliation {#reconciliation}
 

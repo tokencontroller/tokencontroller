@@ -88,7 +88,7 @@ With `--json` every command prints one JSON value and nothing else. Messages go 
 
 ## The service program {#server}
 
-The service's own program is `tokencontroller`. In the open image it takes these commands; run them in the container, such as `docker compose exec tokencontroller tokencontroller reread …`. `serve`, `sign-in-link` and `reread` read the service's [environment variables](/self-hosting/configuration#vars), `seed` needs only `DATABASE_URL`, and `openapi` and `otlp-decode` need none.
+The service's own program is `tokencontroller`. In the open image it takes these commands; run them in the container, such as `docker compose exec tokencontroller tokencontroller reread …`. `serve`, `sign-in-link`, `reread` and `run-job` read the service's [environment variables](/self-hosting/configuration#vars), `seed` needs only `DATABASE_URL`, and `openapi` and `otlp-decode` need none.
 
 | Command | What it does |
 | --- | --- |
@@ -97,6 +97,7 @@ The service's own program is `tokencontroller`. In the open image it takes these
 | `tokencontroller openapi` | Prints the OpenAPI document of the [HTTP API](/reference/api). |
 | `tokencontroller sign-in-link EMAIL` | Prints a sign-in link for a member, or for an address that signed up in the last day a link that creates its organization: for an instance whose mail does not work. See [Sign-in without mail](/self-hosting/configuration#sign-in-without-mail). |
 | `tokencontroller otlp-decode logs\|traces\|metrics [--content-type TYPE] [--content-encoding ENCODING] FILE` | Reads one saved OpenTelemetry export request the way the [OpenTelemetry endpoint](/collect/telemetry) does and prints, as JSON, the messages and activities it holds, after content text is removed. `-` reads standard input; without `--content-type` the body is protobuf. |
+| `tokencontroller run-job NAME` | Runs one background job now and waits for it, such as `exchange-rates` after a [company certificate authority](/self-hosting/configuration#company-ca) was set, and prints whether it succeeded or its error. The names are those on the status endpoint. When the service is running the job at that moment, it says so and leaves it alone. |
 | `tokencontroller reread ORGANIZATION_ID` | Reads an organization's stored OpenTelemetry records again with this version, oldest first, and adds the model calls and activities not on record yet. Each re-read is logged with the version. Token entries and CSV files are read whole on arrival, so they are not read again. What a re-read adds does not count against a daily cap. |
 
 The Enterprise image takes `serve`, `seed` and `openapi`.

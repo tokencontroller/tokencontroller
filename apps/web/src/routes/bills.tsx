@@ -276,6 +276,9 @@ function Check({ row: r, title, allUsage }: { row: Reconciliation; title: string
   const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={r.currency} />;
   // The bill as invoiced, when the provider charged in another currency than the check shows.
   const invoiced = r.invoiced_currency !== r.currency ? <Amount value={r.invoiced} currency={r.invoiced_currency} /> : null;
+  // The check falls back to US dollars while the rate to the reporting currency is missing.
+  const { organization } = useMe();
+  const noRate = r.currency !== organization.reporting_currency;
   return (
     <div role="group" aria-label={`${title} ${formatRange(r.from, r.to)}`}>
       <Section
@@ -309,6 +312,11 @@ function Check({ row: r, title, allUsage }: { row: Reconciliation; title: string
           )}
         </div>
         {r.thin_base ? <div className="mt-4 [&>*]:mb-0"><ThinBase fee={r.fee} base={r.fee_base} currency={r.currency} all={allUsage} /></div> : null}
+        {noRate ? (
+          <p className="mt-4 border-t border-line pt-3 text-small text-exception">
+            Shown in {r.currency}: no {r.currency} to {organization.reporting_currency} rate for {formatDate(r.to)} or an earlier day is known yet. The exchange rate refresh brings it, and the check then shows in {organization.reporting_currency}.
+          </p>
+        ) : null}
         {/* The two lines beside every check, 0.00 included, so a check cannot balance by leaving messages out. */}
         <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-small">
           {flat || provisioned ? (

@@ -124,3 +124,17 @@ test("a cloud's own cost export is one month's bill", async ({ page }) => {
   await dialog.getByRole("button", { name: "Upload the bill" }).click();
   await expect(page.getByRole("group", { name: /^aws_bedrock/ })).toBeVisible();
 });
+
+// Docs: Bills, Reconciliation. While the rate to the reporting currency is
+// missing, a check is shown in US dollars and says so.
+test("a check without a rate to the reporting currency says it is in US dollars", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.evaluate(async () => {
+    await fetch("/api/v1/organization", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ reporting_currency: "SEK" }) });
+  });
+  await page.reload();
+  const api = page.getByRole("group", { name: /^Anthropic API/ });
+  await expect(api.getByText("$270.00")).toBeVisible();
+  await expect(api.getByText(/Shown in USD: no USD to SEK rate for/)).toBeVisible();
+});
