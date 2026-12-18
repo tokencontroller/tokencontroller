@@ -601,6 +601,9 @@ pub async fn claim(
             .signals
             .resource
             .insert(PERSON_BY.to_owned(), attribute.to_owned());
+        // Named now: a refusal from when the member held a token is no
+        // longer true of the moved message.
+        moved.signals.resource.remove(CLAIM_REFUSED);
         let event = events::event(Record::Message(Box::new(moved)))?
             .superseding(recorded.id.clone())
             .by(by.clone());

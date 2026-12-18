@@ -1682,6 +1682,39 @@ async fn the_shared_token_cannot_name_a_member_who_has_a_token_of_their_own(pool
     .await
     .unwrap();
     assert_eq!(on_kira, 0);
+    // Once her token is revoked, the claim names her again: the next change
+    // to members moves the message, without the old refusal.
+    let (status, _) = call(
+        &kestrel.app,
+        Method::DELETE,
+        &format!("/api/v1/api-tokens/{}", own["id"].as_str().unwrap()),
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "mei@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    let moved: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT e.payload->'message'->'signals'->'resource'->>'person_by',
+                e.payload->'message'->'signals'->'resource'->>'claim_refused'
+         FROM events e WHERE e.organization_id = $1 AND e.kind = 'message'
+         AND e.payload->'message'->>'person' = 'kira@acme.example'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(moved, (Some("user.email".to_owned()), None));
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
