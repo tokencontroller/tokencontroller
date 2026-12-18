@@ -102,9 +102,9 @@ export function formatFraction(fraction: string): string {
 /** The label of a split, in the docs' words. */
 export const labelText: Record<string, string> = {
   direct: "Direct",
-  project_overhead: "Project overhead",
+  project_overhead: "Project work",
   organization_overhead: "Organization overhead",
-  "project overhead": "Project overhead",
+  "project overhead": "Project work",
   "organization overhead": "Organization overhead",
 };
 

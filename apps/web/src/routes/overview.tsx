@@ -81,7 +81,7 @@ export function OverviewPage(): ReactNode {
               />
             )}
             <Kpi label="Direct" value={<Amount value={lineOf("direct")} currency={cost.data.currency} />} note="On a feature" />
-            <Kpi label="Project overhead" value={<Amount value={lineOf("project overhead")} currency={cost.data.currency} />} note="On a project, no feature" />
+            <Kpi label="Project work" value={<Amount value={lineOf("project overhead")} currency={cost.data.currency} />} note="On a project, no feature; goes to its client" />
             <Kpi label="Organization overhead" value={<Amount value={lineOf("organization overhead")} currency={cost.data.currency} />} note="On no project" tone={Number(lineOf("organization overhead")) > 0 ? "exception" : undefined} />
           </KpiRow>
           {cost.data.count_errors || cost.data.not_priced_models.length ? (
