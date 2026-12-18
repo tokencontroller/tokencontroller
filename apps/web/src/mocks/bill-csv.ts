@@ -181,7 +181,7 @@ const clouds: Record<Cloud, { provider: string; service: string; export: string;
   },
   vertex: {
     provider: "gcp_vertex",
-    service: "Vertex AI",
+    service: "Agent Platform (Vertex AI)",
     export: "a Google Cloud billing export",
     date: ["usage_start_date", "usage_start_time", "usage_date"],
     cost: ["unrounded_cost", "cost"],

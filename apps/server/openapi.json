@@ -5645,7 +5645,7 @@
               "string",
               "null"
             ],
-            "description": "The kind of contract the bill named, when it named one."
+            "description": "The kind of that contract, `metered` or `flat`."
           },
           "currency": {
             "type": "string",
@@ -5702,7 +5702,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReconciliationView",
-                "description": "The bill against its messages; `null` for a reversed bill, or when\nno rate to USD is known."
+                "description": "The bill against its messages, in the reporting currency; `null`\nfor a reversed bill, or when no rate to USD is known."
               },
               {
                 "type": "null"
@@ -6034,6 +6034,7 @@
           "currency",
           "view",
           "total",
+          "total_exact",
           "rows",
           "count_errors",
           "not_priced_models",
@@ -6126,6 +6127,11 @@
             "type": "string",
             "example": "950.00"
           },
+          "total_exact": {
+            "type": "string",
+            "description": "The total with every digit it has, the sum of the unrounded costs.",
+            "example": "950.00"
+          },
           "unpriced_kinds": {
             "type": "array",
             "items": {
@@ -6144,12 +6150,18 @@
         "description": "One row of the cost report.",
         "required": [
           "amount",
+          "amount_exact",
           "share",
           "messages"
         ],
         "properties": {
           "amount": {
             "type": "string",
+            "example": "700.00"
+          },
+          "amount_exact": {
+            "type": "string",
+            "description": "The row's cost with every digit it has, such as `0.1024`: `amount`\nis rounded to the cent and rows rounded on their own need not add\nup to `total`, which sums the unrounded costs. Money, also in the\nshare view.",
             "example": "700.00"
           },
           "key": {
@@ -8278,7 +8290,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UsageFormat",
-                "description": "Whose usage object `usage` is: `anthropic` (Messages API), `openai`\n(Responses or Chat Completions API, and `OpenRouter`) or `litellm`.\nRequired with `usage`."
+                "description": "Whose usage object `usage` is: `anthropic` (Messages API, also\nthrough `OpenRouter`), `openai` (Responses or Chat Completions API,\nalso through `OpenRouter`) or `litellm`. An `OpenRouter` run's\n`deferred_tools_details` counts the whole run in every shape.\nRequired with `usage`."
               },
               {
                 "type": "null"
@@ -8287,6 +8299,49 @@
           }
         },
         "additionalProperties": false
+      },
+      "NoIdSpend": {
+        "type": "object",
+        "description": "Spend on _no person_ whose agent sent no id at all, such as Codex or\nGemini CLI on an API key, or Copilot CLI without identity capture: one\ngroup per agent and machine. No id can claim it; a token for one person\nor an email set for the agent names the person from then on.",
+        "required": [
+          "agent",
+          "messages",
+          "sessions",
+          "cost",
+          "last_at"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The agent harness, such as `codex-cli`."
+          },
+          "cost": {
+            "type": "string",
+            "description": "Their cost, in `currency`; messages not priced yet add nothing."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine, where the agent named one."
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions those messages belong to.",
+            "minimum": 0
+          }
+        }
       },
       "NotPricedYet": {
         "type": "object",
@@ -9238,9 +9293,11 @@
       },
       "ReconciliationView": {
         "type": "object",
-        "description": "One bill next to the cost of the messages with its contract in its\nrange, in the core's currency (USD), with what a check could otherwise\nhide beside it.",
+        "description": "One bill next to the cost of the messages with its contract in its\nrange, in the organization's reporting currency, with what a check\ncould otherwise hide beside it.",
         "required": [
           "currency",
+          "invoiced",
+          "invoiced_currency",
           "contract",
           "contract_kind",
           "bill",
@@ -9273,7 +9330,7 @@
           },
           "contract_kind": {
             "type": "string",
-            "description": "`metered`: the bill should equal its messages. `flat`: the bill is a\nfee plus extra usage.",
+            "description": "`metered`: the bill should equal its messages, or, when the bill\ngives a fixed fee such as provisioned throughput, the fee plus its\non-demand usage. `flat`: the bill is a fee plus extra usage. The\ncontract's own kind, the same on every screen.",
             "example": "metered"
           },
           "count_errors": {
@@ -9286,25 +9343,36 @@
               "string",
               "null"
             ],
-            "description": "Flat: the cost of its messages less the extra usage, what the plan\nwas worth. `null` while the fee is not known."
+            "description": "The cost of its messages less the extra usage, what the plan or the\nprovisioned capacity was worth; never below zero on a metered bill.\n`null` while the fee is not known."
           },
           "currency": {
             "type": "string",
-            "example": "USD"
+            "description": "The currency of every figure of the check: the organization's\nreporting currency, or US dollars while the rate for the bill's last\nday is not known.",
+            "example": "EUR"
           },
           "extra_usage": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Flat: the extra usage, from the bill or as the bill less the fee."
+            "description": "The extra (on-demand) usage, from the bill or as the bill less the\nfee."
           },
           "fee": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth."
+            "description": "Flat: the fee, from the bill, or from the contract for a whole\nmonth. Metered: the bill's fixed fee, such as provisioned\nthroughput, when it gives one."
+          },
+          "invoiced": {
+            "type": "string",
+            "description": "The bill as the provider invoiced it, in `invoiced_currency`.",
+            "example": "360.00"
+          },
+          "invoiced_currency": {
+            "type": "string",
+            "description": "The currency the provider invoiced in.",
+            "example": "EUR"
           },
           "messages": {
             "type": "string",
@@ -9325,7 +9393,7 @@
           },
           "unexplained": {
             "type": "string",
-            "description": "Metered: what the bill has that no message explains; negative means\na message is wrong. Flat: what the bill has besides its fee and\nextra usage, zero when the parts add up.",
+            "description": "Metered: what the bill has that no message explains; negative means\na message is wrong. With a fixed fee, the on-demand usage beyond\nevery message. Flat: what the bill has besides its fee and extra\nusage, zero when the parts add up.",
             "example": "50.00"
           }
         }
@@ -9953,7 +10021,8 @@
               "string",
               "null"
             ],
-            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars.\n`null` when none of them is priced yet: not priced is never zero."
+            "description": "`C(e)` summed over the entry's messages, as of now, in US dollars,\nwith every digit it has (at least two decimals), such as `0.0051`:\nanswers added up give the session's cost, not a sum of rounded\ncents. `null` when none of them is priced yet: not priced is never\nzero.",
+            "example": "0.0051"
           },
           "currency": {
             "type": "string"
@@ -10262,12 +10331,13 @@
       },
       "TelemetryPeople": {
         "type": "object",
-        "description": "Telemetry's people: the ids that came with spend on _no person_, and\nthe unchecked ids that named members.",
+        "description": "Telemetry's people: the ids that came with spend on _no person_, the\nspend that came with none, and the unchecked ids that named members.",
         "required": [
           "currency",
           "no_person_messages",
           "no_person_cost",
           "no_person",
+          "no_id",
           "claimed"
         ],
         "properties": {
@@ -10280,6 +10350,13 @@
           },
           "currency": {
             "type": "string"
+          },
+          "no_id": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoIdSpend"
+            },
+            "description": "Messages on _no person_ that carry no id, by agent and machine, most\nmessages first."
           },
           "no_person": {
             "type": "array",

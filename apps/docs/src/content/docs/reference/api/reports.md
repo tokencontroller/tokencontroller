@@ -48,10 +48,11 @@ Authorization: Bearer tc_read_…
   "currency": "USD",
   "view": "money",
   "total": "950.00",
+  "total_exact": "950.00",
   "rows": [
-    { "key": null, "amount": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "52.63" },
-    { "key": "KD-1", "amount": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "122.11" },
-    { "key": "KD-2", "amount": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "25.26" }
+    { "key": null, "amount": "250.00", "amount_exact": "250.00", "share": "0.263158", "messages": 2, "seat_fees": "52.63" },
+    { "key": "KD-1", "amount": "580.00", "amount_exact": "580.00", "share": "0.610526", "messages": 2, "seat_fees": "122.11" },
+    { "key": "KD-2", "amount": "120.00", "amount_exact": "120.00", "share": "0.126316", "messages": 1, "seat_fees": "25.26" }
   ],
   "count_errors": 0,
   "not_priced_models": [],
@@ -64,7 +65,7 @@ Authorization: Bearer tc_read_…
 }
 ```
 
-The rows of one grouping add up to `total`: 250 + 580 + 120 = 950. The row with `key: null` comes first and holds the cost with no value for that name, here Tom's review bot on Shop and his session on nothing. `messages` counts the messages a row has a part of, so S2, split over KD-1 and KD-2, counts in both.
+The rows of one grouping add up to `total`: 250 + 580 + 120 = 950. `amount` and `total` are rounded to the cent, each on its own, so rounded rows can miss the total by a few cents: five clients at 0.102 each show `0.10` each and a total of `0.51`. `amount_exact` and `total_exact` carry every digit, and the exact rows add up to the exact total; use them when you add figures up yourself. The row with `key: null` comes first and holds the cost with no value for that name, here Tom's review bot on Shop and his session on nothing. `messages` counts the messages a row has a part of, so S2, split over KD-1 and KD-2, counts in both.
 
 `on_a_plan` is the part of `total` under a flat contract, which a fee pays: S1 under the seat plan `claude-team`. `metered` is the part under metered contracts and `no_contract` the part with no contract yet; the three add up to `total`. With `view=share` they are fractions too.
 

@@ -87,7 +87,8 @@ A `usage` object is read into token kinds as each provider documents its fields.
 | `openai` | `output_tokens` (Responses) or `completion_tokens` (Chat Completions) | `output`, reasoning tokens included. |
 | `openai` | `output_tokens_details.reasoning_tokens` or `completion_tokens_details.reasoning_tokens` | Not counted again: they are inside output. Never send them as a `reasoning` kind next to output. |
 | `openai` | `cost` (OpenRouter) | `reported_cost`, unless the entry sends one. Kept as a fact, never the figure. |
-| `openai` | `deferred_tools_details.prompt_tokens`, `.completion_tokens` (OpenRouter) | The input and output of the whole multi-turn run, in place of the last turn's. |
+| `openai`, `anthropic` | `deferred_tools_details.prompt_tokens`, `.completion_tokens` (OpenRouter, the same names in every shape) | The whole multi-turn run is counted. The native fields hold the last turn only: its cache reads and writes are kept, the prompt tokens of the turns before it count as `input`, and `output` is the run's completion tokens. |
+| `anthropic` | `cost` (OpenRouter) | `reported_cost`, unless the entry sends one. Kept as a fact, never the figure. |
 | `litellm` | `prompt_tokens` | `input`, less the cache reads and writes, which LiteLLM counts inside it. |
 | `litellm` | `prompt_tokens_details.cached_tokens`, else `cache_read_input_tokens` | `cache_read` |
 | `litellm` | `cache_creation_input_tokens` | `cache_write_5m`, `cache_write_30m`, `cache_write_1h` and `cache_write_12h` from `prompt_tokens_details.cache_creation_token_details`, else `cache_write`. |

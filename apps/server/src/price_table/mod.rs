@@ -367,7 +367,8 @@ async fn price_as_model(
 
 /// The organization's rows that price `model` as `same_as`: one for each
 /// token kind and valid-from date `same_as` has a row of its own for, at
-/// the price that counts on that day for every contract. Rows already in
+/// the price that counts on that day for every contract, and the same for
+/// its long prompt rows (`above_100k/<same_as>`). Rows already in
 /// force are left out.
 ///
 /// # Errors
@@ -399,23 +400,35 @@ pub fn same_as_rows(
             "model and same_as are the same name".to_owned(),
         ));
     }
-    let days: std::collections::BTreeSet<(&TokenKind, Date)> = table
+    // The model's own rows and its long prompt rows (`above_100k/<model>`,
+    // ADR 0037), each copied under the same prefix in front of the name.
+    let prefix_of = |name: &str| -> Option<String> {
+        if name == same_as {
+            return Some(String::new());
+        }
+        let (_, under) = tokencontroller_core::long_prompt_name(name)?;
+        (under == same_as)
+            .then(|| name.strip_suffix(under).map(str::to_owned))
+            .flatten()
+    };
+    let days: std::collections::BTreeSet<(String, &TokenKind, Date)> = table
         .rows()
-        .filter(|row| {
-            row.provider == provider
-                && row.model == same_as
-                && row.contract.is_none()
-                && row.attribute.is_none()
-        })
-        .map(|row| (&row.kind, row.valid_from))
+        .filter(|row| row.provider == provider && row.contract.is_none() && row.attribute.is_none())
+        .filter_map(|row| Some((prefix_of(&row.model)?, &row.kind, row.valid_from)))
         .collect();
     let rows: Vec<PriceRow> = days
         .into_iter()
-        .filter_map(|(kind, valid_from)| {
-            let per_million = table.price(provider, same_as, kind, valid_from, None)?;
+        .filter_map(|(prefix, kind, valid_from)| {
+            let per_million = table.price(
+                provider,
+                &format!("{prefix}{same_as}"),
+                kind,
+                valid_from,
+                None,
+            )?;
             Some(PriceRow {
                 provider: provider.to_owned(),
-                model: model.to_owned(),
+                model: format!("{prefix}{model}"),
                 kind: kind.clone(),
                 per_million,
                 valid_from,
@@ -767,13 +780,15 @@ mod tests {
         );
         // Names with anything else in front are still left out. A service
         // tier may stand in front of the region (ADR 0035).
+        // A long prompt's threshold stands in front of both (ADR 0037).
         let tiers = ["batch", "flex", "fast", "ultrafast"];
         for row in &rows {
-            let name = row
-                .model
+            let name = tokencontroller_core::long_prompt_name(&row.model)
+                .map_or(row.model.as_str(), |(_, rest)| rest);
+            let name = name
                 .split_once('/')
                 .filter(|(tier, _)| tiers.contains(tier))
-                .map_or(row.model.as_str(), |(_, rest)| rest);
+                .map_or(name, |(_, rest)| rest);
             let Some((region, rest)) = name.split_once('/') else {
                 continue;
             };
@@ -788,6 +803,90 @@ mod tests {
                 row.model
             );
         }
+    }
+
+    #[test]
+    fn a_long_prompt_is_priced_at_the_built_in_long_prompt_rows() {
+        let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
+        for row in built_in().unwrap() {
+            if row.provider == "anthropic" || row.provider == "google" {
+                table.insert(row).unwrap();
+            }
+        }
+        let at = time::macros::datetime!(2026-12-17 10:00 UTC);
+        let cost =
+            |provider: &str, model: &str, tier: Option<&str>, tokens: &[(TokenKind, u64)]| {
+                let counts: tokencontroller_core::TokenCounts = tokens.iter().cloned().collect();
+                table
+                    .cost_for(
+                        Some(&counts),
+                        tokencontroller_core::Priced::model(Some(provider), model).in_tier(tier),
+                        at,
+                        None,
+                        &tokencontroller_core::Tags::new(),
+                    )
+                    .unwrap()
+                    .amount
+                    .map(json::money_exact)
+            };
+        let haiku = "claude-haiku-5-5";
+        // Anthropic's pricing page: 0.10 and 0.50 per million up to 100,000
+        // prompt tokens, 0.50 and 2.50 over it, cache reads counted in.
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                None,
+                &[(TokenKind::INPUT, 200_000), (TokenKind::OUTPUT, 20_000)]
+            )
+            .as_deref(),
+            Some("0.15")
+        );
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                None,
+                &[
+                    (TokenKind::INPUT, 20_000),
+                    (TokenKind::CACHE_READ, 100_000),
+                    (TokenKind::OUTPUT, 10_000)
+                ]
+            )
+            .as_deref(),
+            Some("0.04")
+        );
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                None,
+                &[(TokenKind::INPUT, 100_000), (TokenKind::OUTPUT, 20_000)]
+            )
+            .as_deref(),
+            Some("0.02")
+        );
+        assert_eq!(
+            cost(
+                "anthropic",
+                haiku,
+                Some("batch"),
+                &[(TokenKind::INPUT, 200_000), (TokenKind::OUTPUT, 20_000)]
+            )
+            .as_deref(),
+            Some("0.075")
+        );
+        // Gemini 2.5 Pro doubles its input price over 200,000 tokens.
+        assert_eq!(
+            cost(
+                "google",
+                "gemini-2.5-pro",
+                None,
+                &[(TokenKind::INPUT, 300_000)]
+            )
+            .as_deref(),
+            Some("0.75")
+        );
     }
 
     #[test]
@@ -823,10 +922,16 @@ mod tests {
             "{kinds:?}"
         );
         for row in &rows {
-            assert_eq!(row.model, arn);
+            // Sonnet 4.5 costs more over 200,000 prompt tokens on Bedrock.
+            let prefix = row.model.strip_suffix(arn).unwrap();
+            assert!(
+                prefix.is_empty() || prefix == "above_200k/",
+                "{}",
+                row.model
+            );
             assert_eq!(row.source, PriceSource::Organization);
             assert!(table.contains(&PriceRow {
-                model: profile.to_owned(),
+                model: format!("{prefix}{profile}"),
                 source: PriceSource::Managed,
                 ..row.clone()
             }));
@@ -844,9 +949,11 @@ mod tests {
         for row in rows {
             table.insert(row).unwrap();
         }
+        // A prompt of a million tokens is over 200,000: the profile's long
+        // prompt prices, 6.60 and 24.75 per million, not 3.30 and 16.50.
         assert_eq!(
             cost(&table).amount.map(json::money_exact).as_deref(),
-            Some("4.95")
+            Some("9.075")
         );
         // Asked again, nothing is new.
         assert!(matches!(
@@ -864,6 +971,39 @@ mod tests {
                 Err(ApiError::BadRequest(_))
             ));
         }
+    }
+
+    #[test]
+    fn a_name_priced_as_a_model_gets_its_long_prompt_rows_too() {
+        let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
+        for row in built_in().unwrap() {
+            if row.provider == "aws_bedrock" {
+                table.insert(row).unwrap();
+            }
+        }
+        let arn = "arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/summarizer";
+        let haiku = "global.anthropic.claude-haiku-5-5";
+        let rows = same_as_rows(&table, "aws_bedrock", arn, haiku).unwrap();
+        let long = format!("above_100k/{arn}");
+        assert!(
+            rows.iter().any(|row| row.model == long
+                && row.kind == TokenKind::INPUT
+                && json::money_exact(row.per_million) == "0.5"),
+            "{:?}",
+            rows.iter().map(|row| &row.model).collect::<Vec<_>>()
+        );
+        assert!(rows.iter().all(|row| row.model == arn || row.model == long));
+        for row in rows {
+            table.insert(row).unwrap();
+        }
+        let counts = tokencontroller_core::TokenCounts::new()
+            .with(TokenKind::INPUT, 200_000)
+            .with(TokenKind::OUTPUT, 20_000);
+        let at = time::macros::datetime!(2026-12-17 10:00 UTC);
+        let cost = table
+            .cost_of(Some(&counts), Some("aws_bedrock"), arn, at, None)
+            .unwrap();
+        assert_eq!(cost.amount.map(json::money_exact).as_deref(), Some("0.15"));
     }
 
     #[test]

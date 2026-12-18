@@ -25,7 +25,7 @@ The person of a message is the member the agent names, by email or by one of the
 
 | Agent | Provider it reports | Sign-in it reports |
 | --- | --- | --- |
-| Claude Code | Its route, `anthropic.provider`: the Anthropic API, Bedrock, Vertex or Foundry | `organization.id` for a claude.ai or Console sign-in |
+| Claude Code | Its route, `anthropic.provider`: the Anthropic API, Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) or Foundry | `organization.id` for a claude.ai or Console sign-in |
 | Gemini CLI | Its sign-in, `auth_type`: a Gemini API key or Google sign-in, or Vertex AI | |
 | Copilot CLI | `github`: Copilot sends its calls to GitHub, which bills them under your Copilot plan whatever model answers. Only a call to another server, with a model key of your own, takes the provider in `gen_ai.provider.name` | |
 | Codex CLI, Cursor | None | |
@@ -141,7 +141,7 @@ Each person's machine needs its own value. Set it in that person's environment, 
 | Agent | Without a setting it sends | Set this per person |
 | --- | --- | --- |
 | Claude Code, claude.ai or Console sign-in | The email it is signed in with | Nothing, when that is the member's email. Otherwise add the login as an other id, or set `enduser.id` |
-| Claude Code with an API key, Bedrock, Vertex or Foundry | No email | `OTEL_RESOURCE_ATTRIBUTES=enduser.id=m.ortner@kestrel.example` in the `env` of its managed settings file |
+| Claude Code with an API key, Bedrock, Agent Platform or Foundry | No email | `OTEL_RESOURCE_ATTRIBUTES=enduser.id=m.ortner@kestrel.example` in the `env` of its managed settings file |
 | Codex CLI with an API key | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
 | Gemini CLI with an API key or Vertex AI | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
 | Copilot CLI | A pseudonymous id; with identity capture on in your Copilot policy, the GitHub login as `user.name` | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment, or add each GitHub login as an other id once |
@@ -149,7 +149,7 @@ Each person's machine needs its own value. Set it in that person's environment, 
 
 The value takes no spaces, quotes, commas or semicolons. Several attributes go in one variable, separated by commas.
 
-<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Vertex and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. Codex lets an administrator enforce its telemetry settings in <code>requirements.toml</code>; Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy. Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment.</div>
+<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Agent Platform and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. Codex lets an administrator enforce its telemetry settings in <code>requirements.toml</code>; Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy. Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment.</div>
 
 ## Resource attributes are signals {#tags}
 
@@ -163,13 +163,13 @@ A resource attribute arrives as a [signal](/attribute/rules#signals). When its n
 
 ### Regions {#regions}
 
-On Vertex and Azure a model costs more in a region than on the global endpoint, and the agents do not report where they ran. Send it as `cloud.region`, the OpenTelemetry name for it, so messages get the [regional price](/account/price-table#regions):
+On Agent Platform and Azure a model costs more in a region than on the global endpoint, and the agents do not report where they ran. Send it as `cloud.region`, the OpenTelemetry name for it, so messages get the [regional price](/account/price-table#regions):
 
 ```sh
 "OTEL_RESOURCE_ATTRIBUTES": "cloud.region=europe-west1"
 ```
 
-Use the region Claude Code runs in on Vertex (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
+Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
 
 ## What telemetry sees, and what it does not {#sees}
 

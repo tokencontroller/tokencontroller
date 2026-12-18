@@ -43,13 +43,13 @@ export function CutoffPage(): ReactNode {
       ok: !r.a_message_is_wrong,
       text:
         r.contract_kind === "flat" ? (
-          <>{r.contract} bill {formatRange(r.from, r.to)}: covered <Amount value={r.covered ?? null} />{r.a_message_is_wrong ? ", negative: a message is wrong." : "."}</>
+          <>{r.contract} bill {formatRange(r.from, r.to)}: covered <Amount value={r.covered ?? null} currency={r.currency} />{r.a_message_is_wrong ? ", negative: a message is wrong." : "."}</>
         ) : (
-          <>{r.contract} bill {formatRange(r.from, r.to)}: what no message explains <Amount value={r.unexplained} />{r.a_message_is_wrong ? ", negative: a message is wrong." : "."}</>
+          <>{r.contract} bill {formatRange(r.from, r.to)}: what no message explains <Amount value={r.unexplained} currency={r.currency} />{r.a_message_is_wrong ? ", negative: a message is wrong." : "."}</>
         ),
     })),
     ...(inRange.length ? [] : [{ key: "no-bill", ok: true, text: "No bill ends between the cutoff and this day." }]),
-    { key: "overhead", ok: Number(orgOverhead) === 0, text: <>Organization overhead since the cutoff: <Amount value={orgOverhead} />. Some of it may belong on a project.</> },
+    { key: "overhead", ok: Number(orgOverhead) === 0, text: <>Organization overhead since the cutoff: <Amount value={orgOverhead} currency={overhead.data?.currency} />. Some of it may belong on a project.</> },
     ...(me.organization.approval
       ? [{ key: "submissions", ok: !pending.length, text: pending.length ? `Submissions not approved yet: ${pending.map((s) => `${personName(s.person)} (${s.status})`).join(", ")}.` : "Every submission in the range is approved." }]
       : []),

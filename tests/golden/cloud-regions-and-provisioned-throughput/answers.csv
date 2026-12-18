@@ -19,7 +19,7 @@ as_of,kind,filter,from,to,argument,key,amount,note
 2026-12-05T00:00:00Z,check,,,,ba,unexplained,0.00,
 2026-12-05T00:00:00Z,check,,,,ba,same provider no contract,0.00,
 2026-12-05T00:00:00Z,check,,,,ba,contract from fallback,7.35,
-2026-12-05T00:00:00Z,check,,,,bb,contract,,aws_bedrock flat
+2026-12-05T00:00:00Z,check,,,,bb,contract,,aws_bedrock metered
 2026-12-05T00:00:00Z,check,,,,bb,bill,109.90,
 2026-12-05T00:00:00Z,check,,,,bb,messages,14.85,
 2026-12-05T00:00:00Z,check,,,,bb,unexplained,0.00,
