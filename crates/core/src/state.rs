@@ -237,6 +237,8 @@ pub struct State {
     splits: BTreeMap<SplitTarget, Recorded<Split>>,
     contract_assignments: BTreeMap<SplitTarget, Recorded<ContractAssignment>>,
     contracts: BTreeMap<TagValue, ContractTerms>,
+    /// The contracts the shipped sign-in rule gives that no bill is for.
+    signed_in: BTreeSet<TagValue>,
     grants: Vec<Grant>,
     cutoff: Option<Date>,
     submissions: Vec<Submission>,
@@ -293,6 +295,7 @@ impl State {
             splits: BTreeMap::new(),
             contract_assignments: BTreeMap::new(),
             contracts: BTreeMap::new(),
+            signed_in: BTreeSet::new(),
             grants: Vec::new(),
             cutoff: None,
             submissions: Vec::new(),
@@ -516,6 +519,15 @@ impl State {
         TagValue::new(&bill.provider).unwrap_or_else(|_| TagValue::known("unnamed"))
     }
 
+    /// Whether the contract is a sign-in's own: the rule we ship on how an
+    /// agent was signed in gives it, and no bill is for it. The fallback
+    /// never gives it, so a message sent with an API key does not land on
+    /// it.
+    #[must_use]
+    pub fn is_signed_in_contract(&self, key: &TagValue) -> bool {
+        self.signed_in.contains(key)
+    }
+
     /// The rules in force for a tag name on a message: a rule recorded by
     /// the time the message arrived, or one that runs back over it. Rules
     /// run back since the cutoff; a rule on `contract` runs back before it
@@ -632,6 +644,7 @@ impl State {
                 (key.clone(), rule.contract.clone())
             } else {
                 let (key, terms) = crate::rules::signed_in_contract(&message.value)?;
+                self.signed_in.insert(key.clone());
                 (key, Some(terms))
             }
         };
@@ -668,10 +681,13 @@ impl State {
             return Some((key, ContractBy::ProjectDefault));
         }
         let provider = message.value.model.provider.as_deref()?;
+        // A contract only the shipped sign-in rule created is that sign-in's
+        // own: a message signed in some other way, such as with an API key,
+        // never falls back onto it.
         let mut own = self
             .contracts
             .iter()
-            .filter(|(_, terms)| terms.provider == provider);
+            .filter(|(key, terms)| terms.provider == provider && !self.signed_in.contains(*key));
         match (own.next(), own.next()) {
             (Some((only, _)), None) => Some((only.clone(), ContractBy::Fallback)),
             _ => None,
@@ -690,6 +706,13 @@ impl State {
         let mut first: Vec<Option<(TagValue, ContractBy)>> = Vec::with_capacity(counting.len());
         for message in &counting {
             first.push(self.contract_before_defaults(message));
+        }
+        // A sign-in's contract that a bill is for is a contract like any
+        // other, and the fallback may give it.
+        for bill in &self.bills {
+            if let Some(contract) = &bill.value.contract {
+                self.signed_in.remove(contract);
+            }
         }
         let currency = self.prices.currency();
         let mut lines = Vec::new();
@@ -3216,18 +3239,87 @@ mod tests {
             by_session.get("s2"),
             Some(&(Some(&created), Some(ContractBy::Rule)))
         );
-        // An API key names no organization: the fallback finds the one
-        // anthropic contract the rule created.
-        assert_eq!(
-            by_session.get("s3"),
-            Some(&(Some(&created), Some(ContractBy::Fallback)))
-        );
+        // An API key names no organization, and the fallback never gives
+        // the contract only the sign-in rule created.
+        assert_eq!(by_session.get("s3"), Some(&(None, None)));
+        assert!(state.is_signed_in_contract(&created));
         assert_eq!(
             state.contracts().get(&created),
             Some(&ContractTerms::metered("anthropic"))
         );
+        own_rule_wins(&events, &created);
+    }
 
-        // The organization's own rule on contract wins over the shipped one.
+    #[test]
+    fn a_sign_ins_contract_is_never_the_fallback_until_a_bill_is_for_it() {
+        let mut signed_in = message("s1", "m1", "mara", datetime!(2026-03-02 10:00 UTC), 1);
+        signed_in.signals.resource.insert(
+            "organization.id".to_owned(),
+            "6F1E2A3B-0000-4000-8000-000000000001".to_owned(),
+        );
+        let api_key = message("s3", "m1", "mara", datetime!(2026-03-02 10:00 UTC), 1);
+        let events = vec![
+            event("p1", JANUARY, price_row(TokenKind::INPUT, "3")),
+            event("m1", APRIL, Record::Message(Box::new(signed_in))),
+            event("m3", APRIL, Record::Message(Box::new(api_key))),
+        ];
+        let created = key("anthropic-6f1e2a3b");
+        // With a contract of its own, the API key falls back onto that one.
+        let mut with_api = events.clone();
+        with_api.push(event(
+            "b1",
+            APRIL,
+            Record::Bill(Bill {
+                contract: Some(key("anthropic-api")),
+                ..Bill::of_provider("anthropic".to_owned(), march(), usd("10"))
+            }),
+        ));
+        let state = State::fold(&with_api, APRIL, Currency::USD).unwrap();
+        let fell_back = state
+            .message_costs()
+            .iter()
+            .find(|line| line.session_id.as_str() == "s3")
+            .map(|line| (line.contract.clone(), line.contract_by));
+        assert_eq!(
+            fell_back,
+            Some((Some(key("anthropic-api")), Some(ContractBy::Fallback)))
+        );
+        assert!(!state.is_signed_in_contract(&key("anthropic-api")));
+        // A bill that names the sign-in's contract makes it a contract like
+        // any other.
+        let mut billed = events.clone();
+        billed.push(event(
+            "b1",
+            APRIL,
+            Record::Bill(Bill {
+                contract: Some(created.clone()),
+                ..Bill::of_provider("anthropic".to_owned(), march(), usd("10"))
+            }),
+        ));
+        let state = State::fold(&billed, APRIL, Currency::USD).unwrap();
+        assert!(!state.is_signed_in_contract(&created));
+        // A name given to it keeps it the sign-in's own.
+        let mut named = events;
+        named.push(event(
+            "v1",
+            APRIL,
+            Record::TagValue(TagValueRecord {
+                name: TagName::contract(),
+                key: created.clone(),
+                title: Some("Our Claude login".to_owned()),
+                description: None,
+                source_id: None,
+                source_status: None,
+                defaults: Tags::new(),
+                contract: Some(ContractTerms::metered("anthropic")),
+            }),
+        ));
+        let state = State::fold(&named, APRIL, Currency::USD).unwrap();
+        assert!(state.is_signed_in_contract(&created));
+    }
+
+    /// The organization's own rule on contract wins over the shipped one.
+    fn own_rule_wins(events: &[Event], created: &TagValue) {
         let own = Rule {
             name: "plan".to_owned(),
             scope: Scope::Organization,
@@ -3245,7 +3337,7 @@ mod tests {
                 fee_shares: None,
             }),
         };
-        let mut with_rule = events;
+        let mut with_rule = events.to_vec();
         with_rule.push(event("r1", JANUARY, Record::Rule(own)));
         let state = State::fold(&with_rule, APRIL, Currency::USD).unwrap();
         let first = state
@@ -3255,7 +3347,7 @@ mod tests {
             .unwrap();
         // The organization id in the resource is upper case; the pattern
         // reads it as sent, so only the open signal of s2 matches.
-        assert_eq!(first.contract.as_ref(), Some(&created));
+        assert_eq!(first.contract.as_ref(), Some(created));
         let second = state
             .message_costs()
             .iter()

@@ -36,6 +36,7 @@ One file per decision, numbered in the order they were made. Each one says what 
 | 0036 | Telemetry names a person by a token or by a claim, and no-person messages move when an id arrives |
 | 0037 | Long prompts are a threshold in front of the model |
 | 0038 | A provisioned throughput month keeps what no message explains |
+| 0039 | A sign-in's contract is never the fallback |
 | 0041 | A token kind nothing prices is refused |
 
 The Enterprise plan features and our own billing and support tools are built in a private repo (ADR 0020). Decisions about how they plug in and how instances are run are recorded there.

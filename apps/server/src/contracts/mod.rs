@@ -7,19 +7,22 @@
 //! contract assignment per session, which wins over every rule.
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokencontroller_core::state::State as Fold;
-use tokencontroller_core::{ContractAssignment, Record, SessionId, SplitTarget, TagName};
+use tokencontroller_core::{
+    ContractAssignment, Record, Rule, Scope, SessionId, Signal, SplitTarget, TagName, TextPattern,
+    Then,
+};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::AppState;
 use crate::error::ApiError;
-use crate::events::{self, Log, json};
+use crate::events::{self, Log, access, json};
 use crate::sign_in::Member;
 use crate::tags::ContractTermsView;
 
@@ -29,6 +32,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_contracts))
         .routes(routes!(assign_contract))
+        .routes(routes!(send_sign_in))
 }
 
 /// One contract as the API shows it.
@@ -39,6 +43,11 @@ pub struct ContractView {
     pub key: String,
     /// The title of its tag value, when it has one.
     pub title: Option<String>,
+    /// A sign-in's own contract: the rule we ship on how Claude Code was
+    /// signed in gave it, and no bill is for it. A message sent with an API
+    /// key never falls back onto it. An org manager can send its messages
+    /// to another contract.
+    pub signed_in: bool,
     #[serde(flatten)]
     pub terms: ContractTermsView,
 }
@@ -62,6 +71,7 @@ pub fn views(fold: &Fold) -> Vec<ContractView> {
                 .values()
                 .tag_value(&TagName::contract(), key)
                 .and_then(|record| record.title.clone()),
+            signed_in: fold.is_signed_in_contract(key),
             terms: ContractTermsView::of(terms),
         })
         .collect()
@@ -165,5 +175,102 @@ async fn assign_contract(
             contract: contract.to_string(),
             sessions: written.len(),
         }),
+    ))
+}
+
+/// Where a sign-in's messages go instead.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SendSignIn {
+    /// The contract the sign-in's messages belong to, such as the
+    /// `claude-team` seat plan typed in under Bills. It must be a contract
+    /// of the same provider.
+    #[schema(example = "claude-team")]
+    pub to: String,
+}
+
+/// Send the messages of a sign-in's own contract, such as
+/// `anthropic-85249816`, to another contract of the same provider: "this
+/// sign-in is our Claude Team plan". It adds an organization rule on
+/// `organization.id`, which wins over the rule we ship, runs back over every
+/// message, also before the cutoff, and can be removed under Rules. The
+/// sign-in's contract then has no message and goes. Org managers only.
+#[utoipa::path(
+    post,
+    path = "/contracts/{key}/send",
+    tag = "bills",
+    params(("key" = String, Path, description = "The sign-in's contract, such as `anthropic-85249816`")),
+    request_body = SendSignIn,
+    responses(
+        (status = CREATED, body = crate::organizations::RuleView),
+        (status = BAD_REQUEST, description = "Not a sign-in's contract, or no such contract to send to", body = crate::error::ErrorBody),
+        (status = FORBIDDEN, body = crate::error::ErrorBody),
+    ),
+)]
+async fn send_sign_in(
+    State(state): State<AppState>,
+    member: Member,
+    Path(key): Path<String>,
+    Json(request): Json<SendSignIn>,
+) -> Result<(StatusCode, Json<crate::organizations::RuleView>), ApiError> {
+    member.require_session()?;
+    let log = Log::load(&state, member.organization_id).await?;
+    let fold = log.fold(OffsetDateTime::now_utc())?;
+    let person = member.person()?;
+    access::require_org_manager(&fold, &person)?;
+    let from = json::tag_value("contract", key.trim())?;
+    let to = json::tag_value("contract", request.to.trim())?;
+    let short = from
+        .as_str()
+        .strip_prefix("anthropic-")
+        .filter(|_| fold.is_signed_in_contract(&from))
+        .ok_or_else(|| {
+            ApiError::BadRequest(format!(
+                "{from} is not a sign-in's own contract; set a contract on its sessions instead"
+            ))
+        })?;
+    let provider = fold
+        .contracts()
+        .get(&from)
+        .map(|terms| terms.provider.clone());
+    match fold.contracts().get(&to) {
+        Some(terms) if Some(&terms.provider) == provider.as_ref() && to != from => {}
+        _ => {
+            return Err(ApiError::BadRequest(format!(
+                "contract: {to} is not another contract of the same provider; add it first"
+            )));
+        }
+    }
+    let pattern = TextPattern::new(&format!("(?i)^{short}"))
+        .map_err(|error| ApiError::Internal(error.into()))?;
+    let order = fold
+        .rules()
+        .filter(|rule| rule.value.scope == Scope::Organization)
+        .map(|rule| rule.value.order.saturating_add(10))
+        .max()
+        .unwrap_or(10);
+    let rule = Rule {
+        name: format!("Claude sign-in {short} is {to}"),
+        scope: Scope::Organization,
+        order,
+        signal: Signal::Named(tokencontroller_core::rules::SIGNED_IN_ORGANIZATION.to_owned()),
+        pattern,
+        then: Then::Tag {
+            name: TagName::contract(),
+            key: to,
+        },
+        contract: None,
+    };
+    let event = events::event(Record::Rule(rule.clone()))?.by(person);
+    events::write(&state, &log, std::slice::from_ref(&event)).await?;
+    crate::organizations::record_audit_event(
+        &state,
+        member.organization_id,
+        Some(member.person_id),
+        "rule.added",
+        None,
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::organizations::RuleView::of(&event, &rule)),
     ))
 }

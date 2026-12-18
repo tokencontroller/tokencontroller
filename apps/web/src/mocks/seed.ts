@@ -73,6 +73,8 @@ export interface MockContract {
   fee: number | null;
   /** Fixed shares of a flat contract's fee; left out, it follows usage. */
   fee_shares?: { by: string; percents: Record<string, number> } | null;
+  /** A sign-in's own contract, from the rule we ship on Claude sign-ins; the fallback never gives it. */
+  signed_in?: boolean;
 }
 
 /** A contract set by hand on a whole session. */
@@ -385,6 +387,8 @@ export function createDb(): Db {
       { key: "anthropic-api", title: "Anthropic API", provider: "anthropic", kind: "metered", fee: null },
       { key: "claude-team", title: "Claude Team plan", provider: "anthropic", kind: "flat", fee: 200 * 1e9 },
       { key: "openai-api", title: null, provider: "openai", kind: "metered", fee: null },
+      // A Claude Code login of another Claude organization, from the rule we ship on sign-ins.
+      { key: "anthropic-6f1e2a3b", title: null, provider: "anthropic", kind: "metered", fee: null, signed_in: true },
     ],
     // Tom puts his spike under the API contract by hand.
     contractAssignments: [{ id: "con_seed_s4", session_id: "seed-s4", contract: "anthropic-api", recorded_at: "2026-03-26T09:00:00Z", by: emails.tom }],
