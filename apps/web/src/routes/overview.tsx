@@ -116,6 +116,8 @@ export function OverviewPage(): ReactNode {
         </Section>
       ) : null}
 
+      {orgManager ? <ToInvoice range={range} /> : null}
+
       <Section title="Open deviations" flush hint="Plan minus cost where it is negative, in the same range. Positive is favourable.">
         <DataTable
           caption="Open deviations"
@@ -255,6 +257,44 @@ function FirstSteps() {
           </li>
         ))}
       </ol>
+    </Section>
+  );
+}
+
+/**
+ * Each client's line for the invoice (Docs: Reports, seat plan fees): its
+ * cost with its part of seat plan and fixed fees and of what no message
+ * explains, by the client's name. The row on no client stays internal.
+ */
+function ToInvoice({ range }: { range: { from: string; to: string } }) {
+  const report = useQuery({ queryKey: ["overview-to-invoice", range], queryFn: () => api.cost({ ...range, by: "client" }) });
+  if (report.error) return <ErrorBox error={report.error} />;
+  const data = report.data;
+  const rows = data?.rows.filter((r) => r.with_fees !== null && r.with_fees !== undefined) ?? [];
+  const clients = rows.filter((r) => r.key !== null && r.key !== undefined).toSorted((a, b) => Number(b.with_fees) - Number(a.with_fees));
+  // Nothing on a client yet: the section would only repeat the total.
+  if (!data || !clients.length) return null;
+  const internal = rows.find((r) => r.key === null || r.key === undefined);
+  const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={data.currency} />;
+  return (
+    <Section title="To invoice" flush hint={`Each client's cost for ${formatRange(range.from, range.to)} with its part of seat plan and fixed fees. Reports by client show how each fee was divided.`} actions={<Link to="/reports" className={linkClass}>Reports</Link>}>
+      <DataTable
+        caption="To invoice"
+        rows={clients}
+        rowKey={(r) => r.key ?? ""}
+        columns={[
+          { key: "client", header: "Client", cell: (r) => <span className="font-medium">{r.title ?? r.key}</span> },
+          { key: "cost", header: "Cost", align: "right", wide: true, cell: (r) => money(r.amount) },
+          { key: "fees", header: "Fees", align: "right", wide: true, cell: (r) => money(toDecimal(sum([r.seat_fees ?? "0", r.unexplained_bills ?? "0"].map((part) => fromDecimal(part, data.currency)), data.currency))) },
+          { key: "invoice", header: "To invoice", align: "right", cell: (r) => <span className="font-medium">{money(r.with_fees)}</span> },
+        ]}
+      />
+      {internal && Number(internal.with_fees) !== 0 ? (
+        <p className="flex justify-between gap-3 border-t border-line px-5 py-2.5 text-small text-muted">
+          <span>No client (internal)</span>
+          {money(internal.with_fees)}
+        </p>
+      ) : null}
     </Section>
   );
 }
