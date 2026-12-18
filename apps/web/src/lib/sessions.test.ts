@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "@/api/contract";
+import { describeFilter } from "./format";
 import { checkRows } from "./sessions";
 
 function session(id: string, agent: string, cost: string, name: string | null = null): Session {
@@ -19,5 +20,12 @@ describe("checkRows", () => {
       { kind: "session", session: session("mine", "claude-code", "3.10") },
       { kind: "agent", agent: "support bot", sessions: 100, cost: "0.50" },
     ]);
+  });
+});
+
+describe("describeFilter", () => {
+  it("names the cost report's agent filters as people read them", () => {
+    expect(describeFilter({ agent_harness: "support-bot", client: "acme" })).toBe("agent harness: support-bot and client: acme");
+    expect(describeFilter({})).toBe("Whole organization");
   });
 });

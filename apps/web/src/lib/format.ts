@@ -71,8 +71,11 @@ export function filterFromText(text: string | undefined): Tags {
   return filter;
 }
 
+/** The cost report's filters that are no tag, as people read them. */
+const LINE_FILTER_NAMES: Record<string, string> = { agent_harness: "agent harness", agent_name: "agent", model: "model", label: "label" };
+
 export function describeFilter(filter: Tags): string {
-  const parts = Object.entries(filter).map(([name, value]) => `${name}: ${value}`);
+  const parts = Object.entries(filter).map(([name, value]) => `${LINE_FILTER_NAMES[name] ?? name}: ${value}`);
   return parts.length ? parts.join(" and ") : "Whole organization";
 }
 

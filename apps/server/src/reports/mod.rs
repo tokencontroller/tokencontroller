@@ -141,6 +141,8 @@ pub struct CostReport {
     #[serde(with = "crate::dates::day")]
     #[schema(value_type = String, format = Date)]
     pub to: Date,
+    /// The filter the report answers: tags, and `agent_harness`,
+    /// `agent_name`, `model` or `label` when sent.
     pub filter: BTreeMap<String, String>,
     pub by: Option<String>,
     #[schema(example = "USD")]
@@ -492,6 +494,17 @@ impl ReportFilter {
             }
         }
         Ok(Self { tags, lines })
+    }
+
+    /// The whole filter as an answer names it: the tags, and the line
+    /// filters by their names, so a narrowed total never reads as the
+    /// whole organization.
+    fn echo(&self) -> BTreeMap<String, String> {
+        let mut named = json::tags_map(&self.tags.0);
+        for (grouping, value) in &self.lines {
+            named.insert(grouping.word(), value.clone());
+        }
+        named
     }
 
     /// Whether a line is one of the messages the line filters select: a
@@ -940,7 +953,7 @@ pub async fn cost(
         as_of: setup.as_of,
         from: setup.window.from,
         to: setup.window.to,
-        filter: json::tags_map(&setup.filter.0),
+        filter: setup.lines.echo(),
         by: setup.grouping.as_ref().map(Grouping::word),
         currency: setup.currency.code(),
         missing_rate: setup.missing_rate.clone(),

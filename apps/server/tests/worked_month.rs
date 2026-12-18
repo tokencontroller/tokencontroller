@@ -985,6 +985,13 @@ async fn a_filter_by_what_a_report_groups_by_matches_its_rows(pool: PgPool) {
                 .await?
                 .ok(StatusCode::OK)?;
             assert_eq!(text(&report, "total"), total, "{filter}");
+            // The answer names the whole filter, not only its tags.
+            let (name, value) = filter.split_once(':').ok_or("filter")?;
+            assert_eq!(
+                report["filter"][name],
+                value.replace("%20", " "),
+                "{filter}"
+            );
         }
         let model = format!("{}/{}", seed::OPENAI, seed::OPENAI_MODEL);
         for filter in [model.clone(), seed::OPENAI_MODEL.to_owned()] {
