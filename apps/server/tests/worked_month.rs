@@ -401,7 +401,8 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         );
         assert!(csv.text.contains("acme,Acme,800.00,"), "{}", csv.text);
         assert!(
-            csv.text.contains("total,,950.00,,,200.00,20.00,350.00,820.00"),
+            csv.text
+                .contains("total,,950.00,,,200.00,20.00,350.00,820.00"),
             "{}",
             csv.text
         );
