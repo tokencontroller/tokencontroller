@@ -30,7 +30,7 @@ A session adds its facts: turns, tool calls, retries and reruns, duration, subag
 | The mod and `tc`, Claude Code | None: Claude Code's session file names no provider. | The organization of a claude.ai or Console sign-in, as Claude Code recorded it at session start. Nothing for an API key. | None. Feature keys found in prompts, never the prompt. |
 | `tc`, Codex | The provider Codex reports, such as `openai`. | Nothing. | None. |
 | The GitHub Action | As `tc`, from the session files the job wrote. | As `tc`. | None. It adds the repository, the branch, and the pull request's number and title. |
-| Telemetry | What the agent reports: Claude Code names its route (Anthropic, Bedrock, Vertex or Foundry), Gemini CLI its sign-in, Copilot CLI its provider. Codex and Cursor send none. | Claude Code sends its organization the same way. | Whatever the agent sends; removed on arrival unless your organization keeps it. |
+| Telemetry | What the agent reports: Claude Code names its route (Anthropic, Bedrock, Google Cloud's Agent Platform or Foundry), Gemini CLI its sign-in, Copilot CLI its provider. Codex and Cursor send none. | Claude Code sends its organization the same way. | Whatever the agent sends; removed on arrival unless your organization keeps it. |
 | Your own script | What you send as `provider`. | What you send as a signal. | What you send; removed on arrival unless your organization keeps it. |
 
 The signed-in organization arrives as the signal `organization.id`. A sign-in rule that ships with Token Controller puts those messages under that organization's own contract, and creates the contract the first time it matches. See [which contract a message gets](/reference/data-model#contract).

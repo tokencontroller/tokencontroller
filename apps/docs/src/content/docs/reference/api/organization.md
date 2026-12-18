@@ -15,13 +15,14 @@ One organization is one event log, one cutoff and one reporting currency. These 
 | `PUT /members/{id}/filters` | The filters a people manager's role is granted on. | Org manager, in the web app |
 | `POST /members/{id}/invite` | Send the invite mail again. | Org manager, in the web app |
 | `POST /members/import` | Invite people and set their attributes and other ids from a CSV file. | Org manager, in the web app |
-| `GET /telemetry-people` | Spend on no person with the ids it carried, and the ids that named members. | Org manager |
+| `GET /telemetry-people` | Spend on no person with the ids it carried, the spend that carried none, and the ids that named members. | Org manager |
 | `GET /grants`, `POST /grants` | The grants in force; hand a capability to someone for a filter inside your own. | Anyone sees their own; grant on the filter, in the web app |
 | `GET /cutoff`, `POST /cutoff` | The cutoff; move it. | Anyone; org manager, in the web app |
 | `GET /submissions`, `POST /submissions` | Submissions you may see; submit your messages since your last submit. | Anyone, for themselves |
 | `POST /submissions/{id}/approve`, `/reject` | Approve, or reject with a reason. | Approve on a filter its messages are in, in the web app |
 | `GET /submit-requests`, `POST /submit-requests` | The open requests to submit; ask everyone to submit by a day. | Anyone; org manager, in the web app |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{id}` | Your tokens; create one; revoke one. | Anyone for their own, in the web app |
+| `POST /api-tokens/for-people` | An organization token for each of many members at once. | Org manager, signed in |
 | `POST /api-tokens/{id}/hand-over` | Move a service token to another member. | Its owner or an org manager, in the web app |
 | `GET /price-table`, `POST /price-table/rows`, `POST /price-table/same-as` | The rows in force; add a row of your own or a contract's own price; price a name a cloud gives a model as a model the table has. | Anyone; org manager, in the web app |
 | `GET /price-connections`, `POST /price-connections`, `DELETE /price-connections/{id}` | Claude Code's managed settings: the connection with its groups and clashes; connect with an Admin API key, a contract and an attribute name; disconnect. See [Price table](/account/price-table#claude-code). | Org manager, in the web app |
@@ -90,13 +91,16 @@ The person gets the link by mail; `tc connect` takes it too. `409` when the addr
   "no_person": [
     { "attribute": "user.email", "id": "mei.lin@fernhill-old.example", "messages": 9, "cost": "8.20", "hosts": ["mei-mbp"], "last_at": "2026-12-03T10:12:00Z" }
   ],
+  "no_id": [
+    { "agent": "codex-cli", "host": "build-01", "messages": 3, "sessions": 2, "cost": "3.25", "last_at": "2026-12-03T09:40:00Z" }
+  ],
   "claimed": [
     { "person": "mei@fernhill.example", "attribute": "user.email", "id": "mei@fernhill.example", "messages": 40, "hosts": ["arjun-mbp", "mei-mbp"] }
   ]
 }
 ```
 
-`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
+`no_person` lists each id the messages on _no person_ carried, most messages first; a message with several ids counts under each. `hosts` are the machines the agent named (`host.name`). Giving a member one of those ids (`PATCH /members/{id}` with `other_ids`, an invite or an import) moves the messages that carry it to them; before the cutoff only for someone with adjust. `no_id` groups the messages on _no person_ that carried no id at all by agent and machine (`host` is `null` when the agent named none); no id can claim them. `claimed` lists the ids by which telemetry named each member, which nobody checked; messages sent with an organization token for one person are not in it. See [People](/account/people#no-person).
 
 ### Import from a CSV file {#import}
 
@@ -225,6 +229,29 @@ POST /api/v1/api-tokens
 }
 ```
 
+Tokens are created only with a signed-in session (the web app's `tc_session` cookie), never with another token: a `tc_org_…` token sits on every machine and only sends telemetry, so it gets `401`.
+
+### A token for each person {#person-tokens}
+
+```http
+POST /api/v1/api-tokens/for-people
+
+{ "emails": ["mei@larchwood.example", "tomas@larchwood.example"], "name": "laptop" }
+```
+
+Makes one organization token for one person per member, as `POST /api-tokens` does with `person_id`. Without `emails`, it is for every member who has no organization token of their own yet, so running it again after new people join makes tokens only for them. `name` defaults to `telemetry`. `400` names every address that is not a member, and nothing is created; one request makes up to 1,000 tokens. Org managers only. `201`:
+
+```json
+{
+  "created": [
+    { "email": "mei@larchwood.example", "id": "7c1e…", "kind": "organization", "name": "laptop", "shown_prefix": "tc_org_51ab", "person_id": "2f9d…", "needs_owner": false, "pins_person": true, "created_at": "2026-12-17T09:00:00Z", "last_used_at": null, "token": "tc_org_51ab…" }
+  ],
+  "skipped": []
+}
+```
+
+`skipped` lists the members left out because they already had one. Under _Settings_, _Tokens for each person_ does the same and downloads the tokens as a CSV file with the columns `email,token`.
+
 `GET /api-tokens` lists your tokens without their secrets, or every token in the organization for an org manager, CLI tokens (`kind: "cli"`) included. `needs_owner` is set when the person left: the token's entries show as an error until `POST /api-tokens/{id}/hand-over` with `{"person_id": "…"}` gives it a new owner, and only future entries follow. `DELETE /api-tokens/{id}` revokes a token, `204`. See [The person of a message](/account/roles#person).
 
 ## Price table {#price-table}
@@ -272,7 +299,7 @@ POST /api/v1/price-table/same-as
 { "provider": "aws_bedrock", "model": "arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/kd7shop", "same_as": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" }
 ```
 
-`201` with the rows it added: one of your own for the name for every token kind and valid-from date of the model's rows, at the price that counts for every contract on that day. They are ordinary rows, so a later price change of the model does not move them; reverse them by their `id`. `400` when the model has no prices under the provider; `409` when the name already has them. See [Names a cloud gives a model](/account/price-table#names).
+`201` with the rows it added: one of your own for the name for every token kind and valid-from date of the model's rows, at the price that counts for every contract on that day, and the same for its long prompt rows (`above_200k/<model>` becomes `above_200k/<name>`; see [Long prompts](/reference/pricing-tables#long-prompts)). They are ordinary rows, so a later price change of the model does not move them; reverse them by their `id`. `400` when the model has no prices under the provider; `409` when the name already has them. See [Names a cloud gives a model](/account/price-table#names).
 
 ## Reversals {#reversals}
 

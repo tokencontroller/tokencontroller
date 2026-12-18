@@ -108,7 +108,7 @@ A call through a router comes back with the router's `usage` object. Send it as 
 | Router | `usage_format` | What is read |
 | --- | --- | --- |
 | LiteLLM (SDK or proxy) | `"litellm"` (`"openai"` reads it too) | OpenAI's Chat Completions shape with Anthropic's `cache_creation_input_tokens` and `cache_read_input_tokens`. `prompt_tokens` holds the cache reads and writes, so both come out of input; `cache_creation_token_details` gives the writes by length. For a Claude model, `service_tier`, `inference_geo` and an advisor step in `iterations` are read as from Anthropic. |
-| OpenRouter | `"openai"` | Its Chat Completions or Responses `usage`. Its `cost` is kept as the message's `reported_cost`, a fact shown next to the figure, never the figure. For a multi-turn run, `deferred_tools_details` holds the whole run's input and output, which is what is counted. |
+| OpenRouter | `"openai"`, or `"anthropic"` for its Anthropic Messages API | Its Chat Completions, Responses or Messages `usage`. Its `cost` is kept as the message's `reported_cost`, a fact shown next to the figure, never the figure. For a multi-turn run, `deferred_tools_details` holds the whole run's `prompt_tokens` and `completion_tokens` in every shape, and the whole run is what is counted; the last turn's cache reads and writes keep their own prices, and the earlier turns' prompt tokens count as input. |
 
 `provider` says who charges. With `"provider": "openrouter"` the message is [not priced yet](/reference/pricing-tables#unknown) until you add rows for OpenRouter's model names, such as `anthropic/claude-sonnet-5`, in your [price table](/account/price-table); its `reported_cost` is kept meanwhile. To price it at the model maker's list price instead, send that provider, such as `"provider": "anthropic"`, and the model's own name. Behind LiteLLM, send the provider LiteLLM calls, such as `anthropic` or `aws_bedrock`.
 
@@ -141,7 +141,7 @@ The endpoint stores the body it received as a received record before it reads it
 {
   "session_id": "support-desk:1182",
   "messages": 1,
-  "cost": "0.02",
+  "cost": "0.01798",
   "currency": "USD",
   "label": "project_overhead",
   "unknown_tags": [],
@@ -150,7 +150,7 @@ The endpoint stores the body it received as a received record before it reads it
 }
 ```
 
-`cost` is the session's cost from the price table as of now. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports; `not_priced_yet` counts those messages, and `cost` is `null` when none of the session's messages is priced, never `"0.00"`. `unpriced_kinds` names token kinds the table has no price for, such as a new cache write; the rest of the message is priced. Token Controller accepts every token entry and fits the pieces together afterwards:
+`cost` is the session's cost from the price table as of now, with every digit it has and at least two decimals, such as `"0.01798"` or `"3.00"`: it is not rounded to the cent, so the costs of many answers add up to what reports show. A message not priced yet, or a count error, adds nothing to it and shows on its own line in reports; `not_priced_yet` counts those messages, and `cost` is `null` when none of the session's messages is priced, never `"0.00"`. `unpriced_kinds` names token kinds the table has no price for, such as a new cache write; the rest of the message is priced. Token Controller accepts every token entry and fits the pieces together afterwards:
 
 - A tag the entry names counts under that value at once, even a new one. A value not on record yet is listed in `unknown_tags` until someone with assign records it or reverses the tag.
 - A token entry for a message Token Controller already has, by session id and message id, or by `response_id`, is the same record, counted once.
@@ -164,6 +164,7 @@ Only a request that is not a token entry at all gets an error, as JSON with a co
 | `400` | Broken JSON. | `the body is not valid JSON: EOF while parsing a value at line 1 column 10` |
 | `400` | A field is missing, has the wrong type or is not in the schema. In a list, the entry is named too. | `token entry 1: tokens.output must be a whole number of tokens, 0 or more` |
 | `400` | A provider's usage object in `tokens`, or `usage` without `usage_format`. | `usage_format is missing: say whose usage object usage is, "anthropic", "openai" or "litellm"` |
+| `400` | A token kind Token Controller does not read and your price table has no row for, such as a typo. | `tokens.outptu is not a token kind Token Controller prices: use input, output, cache_read, …, or add a row for outptu to your price table first` |
 | `400` | A tag name the organization does not have. | `purpose is not a tag or attribute name of the organization; an org manager adds names` |
 
 ## Tags {#placing}

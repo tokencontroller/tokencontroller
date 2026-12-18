@@ -2988,3 +2988,135 @@ async fn last_seen_moves_at_most_once_a_minute_and_never_waits(pool: PgPool) {
     assert_eq!(me.status, StatusCode::OK, "{}", me.text);
     holder.rollback().await.unwrap();
 }
+
+// Docs: Telemetry push, a token for one person; API > Tokens. An org
+// manager makes one organization token per member at once, for device
+// management; a telemetry token cannot.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_org_manager_makes_a_token_for_each_person_at_once(pool: PgPool) {
+    let app = app(&pool);
+    let (_, session) = organization(&pool, "Larch", "priya@larch.example")
+        .await
+        .unwrap();
+    for email in ["mei@larch.example", "tomas@larch.example"] {
+        let invited = send(
+            &app,
+            Method::POST,
+            "/api/v1/members",
+            Auth::Cookie(&session),
+            Some(json!({"email": email})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    }
+    let make = |body: Value| {
+        send(
+            &app,
+            Method::POST,
+            "/api/v1/api-tokens/for-people",
+            Auth::Cookie(&session),
+            Some(body),
+        )
+    };
+    // Two named members; an address that is no member creates nothing.
+    let refused = make(json!({"emails": ["mei@larch.example", "ken@larch.example"]}))
+        .await
+        .unwrap();
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    assert!(
+        refused.text.contains("ken@larch.example"),
+        "{}",
+        refused.text
+    );
+    let named = make(json!({"emails": ["Mei@larch.example"], "name": "laptop"}))
+        .await
+        .unwrap();
+    assert_eq!(named.status, StatusCode::CREATED, "{}", named.text);
+    assert_eq!(named.json["created"][0]["email"], "mei@larch.example");
+    assert_eq!(named.json["created"][0]["name"], "laptop");
+    assert_eq!(named.json["created"][0]["pins_person"], true);
+    assert_eq!(named.json["created"][0]["kind"], "organization");
+    let mei_token = named.json["created"][0]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(mei_token.starts_with("tc_org_"));
+    // Everyone without one: Priya and Tomas; Mei already has hers.
+    let everyone = make(json!({})).await.unwrap();
+    assert_eq!(everyone.status, StatusCode::CREATED, "{}", everyone.text);
+    let emails: Vec<&str> = everyone.json["created"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|token| token["email"].as_str().unwrap())
+        .collect();
+    assert_eq!(emails, ["priya@larch.example", "tomas@larch.example"]);
+    assert_eq!(everyone.json["skipped"], json!(["mei@larch.example"]));
+    assert_eq!(everyone.json["created"][0]["name"], "telemetry");
+    let again = make(json!({})).await.unwrap();
+    assert_eq!(again.json["created"], json!([]));
+    // A telemetry token makes no tokens.
+    let refused = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens/for-people",
+        Auth::Bearer(&mei_token),
+        Some(json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.text);
+}
+
+// Docs: People, invite a person. An organization that collects telemetry
+// for everyone invites with nothing to install.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_organization_sends_telemetry_once_it_has_an_org_token_or_telemetry(pool: PgPool) {
+    let app = app(&pool);
+    let (organization_id, session) = organization(&pool, "Larch", "priya@larch.example")
+        .await
+        .unwrap();
+    let sends = || tokencontroller_server::organizations::sends_telemetry(&pool, organization_id);
+    assert!(!sends().await.unwrap());
+    let token = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Auth::Cookie(&session),
+        Some(json!({"kind": "organization", "name": "every agent"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(token.status, StatusCode::CREATED, "{}", token.text);
+    assert!(sends().await.unwrap());
+    let id = token.json["id"].as_str().unwrap().to_owned();
+    let revoked = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/api-tokens/{id}"),
+        Auth::Cookie(&session),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(revoked.status.is_success(), "{}", revoked.text);
+    assert!(!sends().await.unwrap());
+    // Usage from a service token is not telemetry; an OTLP export is.
+    for (id, endpoint, expected) in [
+        ("rcv_a", "token-entries", false),
+        ("rcv_b", "otlp-traces", true),
+    ] {
+        sqlx::query(
+            "INSERT INTO received_records (id, organization_id, endpoint, content_type, body, bytes, delete_after)
+             VALUES ($1, $2, $3, 'application/json', '\\x7b7d', 2, now() + interval '400 days')",
+        )
+        .bind(id)
+        .bind(organization_id)
+        .bind(endpoint)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(sends().await.unwrap(), expected, "{endpoint}");
+    }
+}

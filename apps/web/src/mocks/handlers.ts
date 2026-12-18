@@ -31,6 +31,7 @@ import {
   costOf,
   days,
   dec,
+  decFull,
   feeParts,
   filterKey,
   fullTags,
@@ -411,9 +412,10 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
   const b = { ...original, amount: convert(original.amount), fee: original.fee === null ? null : convert(original.fee), extra_usage: original.extra_usage === null ? null : convert(original.extra_usage) };
   const terms = db.contracts.find((c) => c.key === b.contract);
   const provider = terms?.provider ?? b.provider;
+  const kind = terms?.kind ?? b.kind;
   // A metered bill with a fee of its own, such as a cloud's provisioned
-  // throughput, is checked as fee plus extra usage.
-  const kind = (terms?.kind ?? b.kind) === "metered" && b.fee !== null ? "flat" : (terms?.kind ?? b.kind);
+  // throughput, is fee plus on-demand usage and stays metered.
+  const provisioned = kind === "metered" && b.fee !== null;
   const ls = lines(db).filter((l) => l.day >= b.from && l.day <= b.to);
   const own = ls.filter((l) => l.contract?.key === b.contract);
   const messages = costOf(own);
@@ -434,22 +436,34 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     extra = b.extra_usage ?? (fee !== null ? b.amount - fee : null);
     unexplained = fee !== null && extra !== null ? b.amount - fee - extra : 0;
     covered = extra !== null ? messages - extra : null;
+  } else if (provisioned && b.fee !== null) {
+    fee = b.fee;
+    extra = b.extra_usage ?? b.amount - fee;
+    const beyond = messages - extra;
+    covered = Math.max(beyond, 0);
+    unexplained = b.amount - fee - extra + Math.max(-beyond, 0);
   }
+  // Shown in the reporting currency at the same rates (bills/mod.rs `reconcile`).
+  const reporting = db.organization.reporting_currency;
+  const shownRate = usdPer[reporting] ?? 1;
+  const out = (nanos: number) => dec(Math.round(nanos / shownRate));
   return {
     contract: b.contract,
     contract_kind: kind,
-    bill: dec(b.amount),
-    messages: dec(messages),
-    unexplained: dec(unexplained),
-    fee: fee === null ? null : dec(fee),
-    extra_usage: extra === null ? null : dec(extra),
-    covered: covered === null ? null : dec(covered),
-    same_provider_no_contract: dec(noContract),
-    contract_from_fallback: dec(fallback),
+    bill: out(b.amount),
+    messages: out(messages),
+    unexplained: out(unexplained),
+    fee: fee === null ? null : out(fee),
+    extra_usage: extra === null ? null : out(extra),
+    covered: covered === null ? null : out(covered),
+    same_provider_no_contract: out(noContract),
+    contract_from_fallback: out(fallback),
     a_message_is_wrong: kind === "flat" ? covered !== null && covered < 0 : unexplained < 0,
     count_errors: ids.size,
     not_priced_models: [...unknown],
-    currency: "USD",
+    currency: usdPer[reporting] === undefined ? "USD" : reporting,
+    invoiced: dec(original.amount),
+    invoiced_currency: original.currency,
   };
 }
 
@@ -772,7 +786,7 @@ export const handlers = [
   }, "people_manager")),
 
   // Tags
-  http.get(`${API}/tags`, member(({ db }) => HttpResponse.json(db.tagNames.map((n) => ({ ...n, values: db.tagValues.filter((v) => v.name === n.name).map(valueView) }))))),
+  http.get(`${API}/tags`, member(({ db }) => HttpResponse.json(withContractName(db.tagNames).map((n) => ({ ...n, values: db.tagValues.filter((v) => v.name === n.name).map(valueView) }))))),
   http.post(`${API}/tags`, member(async ({ db, request }) => {
     const { name } = (await request.json()) as { name: string };
     if (!/^[a-z][a-z0-9_-]*$/.test(name)) return error(400, "bad_request", "A tag name is lowercase letters, digits, - and _.");
@@ -1234,7 +1248,7 @@ export const handlers = [
       const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
       const open = unexplained.rows ? (unexplained.rows.get(key) ?? 0) : null;
       const unexplained_bills = open === null ? null : q.share ? (unexplained.total ? (open / unexplained.total).toFixed(6) : "0") : dec(open);
-      return { key, amount: q.share ? share : dec(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills };
+      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1245,6 +1259,7 @@ export const handlers = [
       currency: "USD",
       view: q.share ? "share" : "money",
       total: dec(total),
+      total_exact: decFull(total),
       rows,
       count_errors: new Set(ls.filter((l) => l.costLabel === "count_error").map((l) => l.message.message_id)).size,
       not_priced_models: [...new Set(ls.filter((l) => l.costLabel === "not_priced_yet").map((l) => `${l.message.provider}/${l.message.model}`))],
@@ -1337,6 +1352,29 @@ export const handlers = [
     db.tokens.push(token);
     return HttpResponse.json({ ...token, token: secret }, { status: 201 });
   })),
+  http.post(`${API}/api-tokens/for-people`, member(async ({ db, me, request }) => {
+    if (me.role !== "org_manager") return error(403, "forbidden", "Only an org manager creates organization tokens.");
+    const body = (await request.json()) as { emails?: string[]; name?: string };
+    const active = db.people.filter((p) => p.status !== "removed");
+    const has = (id: string) => db.tokens.some((t) => t.kind === "organization" && t.pins_person && t.person_id === id);
+    let chosen = active.filter((p) => !has(p.id));
+    let skipped = active.filter((p) => has(p.id)).map((p) => p.email);
+    if (body.emails) {
+      const wanted = [...new Set(body.emails.map((e) => e.trim().toLowerCase()))];
+      const unknown = wanted.filter((e) => !active.some((p) => p.email.toLowerCase() === e));
+      if (unknown.length) return error(400, "bad_request", `Not a member: ${unknown.join(", ")}. Invite them first; nothing was created.`);
+      chosen = active.filter((p) => wanted.includes(p.email.toLowerCase()));
+      skipped = [];
+    }
+    const name = body.name?.trim() || "telemetry";
+    const created = chosen.map((p) => {
+      const secret = `tc_org_${crypto.randomUUID().replace(/-/g, "")}`;
+      const token = { id: nextId(db, "tok"), name, kind: "organization" as const, person_id: p.id, shown_prefix: secret.slice(0, 11), created_at: now(), last_used_at: null, needs_owner: false, pins_person: true };
+      db.tokens.push(token);
+      return { ...token, email: p.email, token: secret };
+    });
+    return HttpResponse.json({ created, skipped }, { status: 201 });
+  })),
   http.delete(`${API}/api-tokens/:id`, member(({ db, params }) => {
     db.tokens = db.tokens.filter((t) => t.id !== params.id);
     return new HttpResponse(null, { status: 204 });
@@ -1400,4 +1438,13 @@ function notPricedYet(messages: { message_id: string; tokens: object | null }[])
   const tokens: Record<string, number> = {};
   for (const m of seen.values()) for (const [kind, count] of Object.entries(m.tokens ?? {}) as [string, number][]) if (count) tokens[kind] = (tokens[kind] ?? 0) + count;
   return { messages: seen.size, tokens };
+}
+
+// `contract` is always a tag name, last among the built-in ones, as the
+// service lists it.
+function withContractName(names: { name: string; built_in: boolean }[]): { name: string; built_in: boolean }[] {
+  if (names.some((n) => n.name === "contract")) return names;
+  const at = names.findIndex((n) => !n.built_in);
+  const cut = at < 0 ? names.length : at;
+  return [...names.slice(0, cut), { name: "contract", built_in: true }, ...names.slice(cut)];
 }

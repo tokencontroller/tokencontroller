@@ -75,6 +75,20 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
   const claims = page.getByRole("table", { name: "Ids that named someone" });
   await expect(claims.locator("tr").filter({ hasText: "tom-lindqvist" }).getByText("unverified").filter({ visible: true })).toBeVisible();
+
+});
+
+// Docs: People, spend on no person. Messages that came with no id at all
+// show by agent and machine, so the spend is never hidden.
+test("spend with no id shows by agent and machine", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await expect(page.getByText("$5.10")).toBeVisible();
+  const noId = page.getByRole("table", { name: "Messages with no id" });
+  const row = noId.locator("tr").filter({ hasText: "codex-cli" });
+  await expect(row.getByText("build-01").filter({ visible: true })).toBeVisible();
+  await expect(row.getByText("$0.90").filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("Every message names a member.")).toHaveCount(0);
 });
 
 // Docs: Telemetry push, a token for one person. Everything sent with it is
@@ -90,5 +104,28 @@ test("an org manager makes an organization token for one person", async ({ page 
   await dialog.getByLabel("Token name").fill("Mara's laptop");
   await dialog.getByRole("button", { name: "Create a token" }).click();
   const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "Mara's laptop" });
+  await expect(row.getByText("one person").filter({ visible: true })).toBeVisible();
+});
+
+// Docs: Telemetry push, a token for one person. Tokens for many people at
+// once come as a file of email and token for device management.
+test("an org manager makes a token for each person at once", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Settings");
+  await page.getByRole("button", { name: "Tokens for each person" }).click();
+  const dialog = page.getByRole("dialog", { name: "Tokens for each person" });
+  await dialog.getByRole("combobox", { name: /^For/ }).selectOption("these");
+  await dialog.getByLabel("Emails").fill("email,team\nm.ortner@kestrel.example,web\nnobody@kestrel.example,web\n");
+  await expect(dialog.getByText("2 found.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Create and download" }).click();
+  await expect(dialog.getByText(/Not a member: nobody@kestrel.example/)).toBeVisible();
+  await dialog.getByLabel("Emails").fill("m.ortner@kestrel.example");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Create and download" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("tokens-for-each-person.csv");
+  await expect(dialog.getByText(/1 tokens are in tokens-for-each-person.csv/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  const row = page.getByRole("table", { name: "API tokens" }).locator("tr").filter({ hasText: "telemetry" });
   await expect(row.getByText("one person").filter({ visible: true })).toBeVisible();
 });

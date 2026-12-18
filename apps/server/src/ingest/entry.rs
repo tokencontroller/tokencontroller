@@ -54,7 +54,9 @@ pub struct TokensInput {
     /// the agent tells them apart.
     #[serde(default)]
     pub cache_write: Option<u64>,
-    /// Any other kind, by its name: small letters, digits and `_`.
+    /// Any other kind, by its name: `cache_write_5m`, `cache_write_1h`,
+    /// `cache_write_30m`, `cache_write_12h`, `web_search`, or a kind the
+    /// organization's price table has a row for. Any other name gets `400`.
     #[serde(flatten)]
     pub other: BTreeMap<String, u64>,
 }
@@ -273,8 +275,10 @@ pub struct NewTokenEntry {
     #[serde(default)]
     #[schema(value_type = Option<super::usage::ProviderUsageSchema>)]
     pub usage: Option<serde_json::Value>,
-    /// Whose usage object `usage` is: `anthropic` (Messages API), `openai`
-    /// (Responses or Chat Completions API, and `OpenRouter`) or `litellm`.
+    /// Whose usage object `usage` is: `anthropic` (Messages API, also
+    /// through `OpenRouter`), `openai` (Responses or Chat Completions API,
+    /// also through `OpenRouter`) or `litellm`. An `OpenRouter` run's
+    /// `deferred_tools_details` counts the whole run in every shape.
     /// Required with `usage`.
     #[serde(default)]
     #[schema(value_type = Option<super::usage::UsageFormat>)]
@@ -385,6 +389,22 @@ pub struct CheckedTokenEntry {
     /// rather than its whole session, as for a CSV row of one message's
     /// parts. The token entries endpoint splits the session.
     pub fractions_per_message: bool,
+}
+
+impl CheckedTokenEntry {
+    /// The token kinds the entry's messages count that are not among
+    /// [`TokenKind::KNOWN`](tokencontroller_core::TokenKind::KNOWN).
+    #[must_use]
+    pub fn other_kinds(&self) -> BTreeSet<tokencontroller_core::TokenKind> {
+        self.messages
+            .iter()
+            .filter_map(|message| message.tokens.as_ref())
+            .flat_map(TokenCounts::iter)
+            .map(|(kind, _)| kind)
+            .filter(|kind| !tokencontroller_core::TokenKind::KNOWN.contains(kind))
+            .cloned()
+            .collect()
+    }
 }
 
 /// One model call that passed the checks.

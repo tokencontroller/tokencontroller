@@ -113,6 +113,11 @@ function CostTab({ query }: { query: ReportQuery }) {
   // with no usage sent: beside the cost too, on its contract's row.
   const open = Number(data.unexplained_bills) !== 0;
   const openColumn = open && data.rows.some((r) => r.unexplained_bills !== null && r.unexplained_bills !== undefined);
+  // Each row is rounded to the cent on its own; the total adds up the
+  // unrounded costs. Say so when the rounded rows miss the total.
+  const cents = (value: string) => Math.round(Number(value) * 100);
+  const rowsMissTotal =
+    data.view === "money" && data.rows.length > 1 && data.rows.reduce((sum, r) => sum + cents(r.amount), 0) !== cents(data.total);
   return (
     <Section title={describeFilter(data.filter)} flush>
       <div className="flex flex-wrap items-baseline gap-x-3 px-5 pb-4">
@@ -153,7 +158,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         totals={{
           label: "Total",
           values: { amount: <Amount value={data.total} currency={data.currency} />, ...(feeColumn ? { seat_fees: <Amount value={data.seat_fees} currency={data.currency} /> } : {}), ...(openColumn ? { unexplained_bills: <Amount value={data.unexplained_bills} currency={data.currency} /> } : {}) },
-          csv: { amount: data.total, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}) },
+          csv: { amount: data.view === "share" ? data.total : data.total_exact, ...(feeColumn ? { seat_fees: data.seat_fees } : {}), ...(openColumn ? { unexplained_bills: data.unexplained_bills } : {}) },
         }}
         csvAfter={[
           { label: "On a plan", values: { amount: data.on_a_plan } },
@@ -165,7 +170,7 @@ function CostTab({ query }: { query: ReportQuery }) {
           { key: "key", header: groupLabel(query.by), cell: (r) => keyText(r.key), csv: (r) => r.key ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },
-          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => r.amount },
+          { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => (data.view === "share" ? r.amount : r.amount_exact) },
           ...(feeColumn
             ? [{ key: "seat_fees", header: "Seat plan fees", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
             : []),
@@ -174,6 +179,11 @@ function CostTab({ query }: { query: ReportQuery }) {
             : []),
         ]}
       />
+      {rowsMissTotal ? (
+        <p className="px-5 pb-4 text-small text-muted">
+          Each row is rounded to the cent, so the rows can differ from the total by a few cents. The total adds up the exact costs; the CSV has every digit.
+        </p>
+      ) : null}
     </Section>
   );
 }

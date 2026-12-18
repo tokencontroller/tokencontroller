@@ -44,6 +44,20 @@ pub fn money_exact(amount: Money) -> String {
     Decimal::new(amount.nanos(), 9).normalize().to_string()
 }
 
+/// An amount with every digit it has, but at least the currency's minor
+/// units: `0.0051`, `3.00`, `0.000031`. For figures a sender adds up
+/// itself, such as the cost in the token entries answer: amounts rounded
+/// to the cent do not add up to their rounded sum.
+#[must_use]
+pub fn money_full(amount: Money) -> String {
+    let mut exact = Decimal::new(amount.nanos(), 9).normalize();
+    let minor = amount.currency().minor_unit_digits();
+    if exact.scale() < minor {
+        exact.rescale(minor);
+    }
+    exact.to_string()
+}
+
 /// Reads a decimal string, or a JSON number, as money in `currency`.
 ///
 /// # Errors
@@ -232,6 +246,13 @@ mod tests {
         assert_eq!(money(usd("0.0049999")), "0.005");
         assert_eq!(money_exact(usd("0.000031")), "0.000031");
         assert_eq!(money_exact(usd("12.50")), "12.5");
+        assert_eq!(money_full(usd("0.0051")), "0.0051");
+        assert_eq!(money_full(usd("3")), "3.00");
+        assert_eq!(money_full(usd("12.5")), "12.50");
+        assert_eq!(money_full(usd("0.000000001")), "0.000000001");
+        assert_eq!(money_full(usd("-0.105")), "-0.105");
+        let yen = Money::parse("120", Currency::new("JPY").unwrap()).unwrap();
+        assert_eq!(money_full(yen), "120");
         assert_eq!(parse_money(" 7.25 ", Currency::USD).unwrap(), usd("7.25"));
         assert!(parse_money("seven", Currency::USD).is_err());
     }

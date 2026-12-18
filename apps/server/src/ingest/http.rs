@@ -13,7 +13,7 @@ use tokencontroller_core::extension::{TelemetryBatch, TelemetrySignal};
 use utoipa::ToSchema;
 
 use super::csv_import::{self, RowProblem};
-use super::entry::NewTokenEntry;
+use super::entry::{CheckedTokenEntry, NewTokenEntry};
 use super::entry_body;
 use super::otlp::{self, DecodeError, Encoding, Signal};
 use super::received::{self, Arrival, Endpoint};
@@ -103,6 +103,7 @@ pub(super) async fn create_token_entries(
             })
         })?);
     }
+    refuse_unknown_kinds(&state, caller.organization_id, &checked, one).await?;
     let mut bodies = store::store_received_entries(
         &state,
         caller.organization_id,
@@ -119,6 +120,63 @@ pub(super) async fn create_token_entries(
         }
     };
     Ok((StatusCode::CREATED, Json(answer)).into_response())
+}
+
+/// Refuses a token kind that Token Controller does not read and that no
+/// row of the organization's price table has, such as a typo like
+/// `outptu`: counted under a name nothing prices, it would leave the cost
+/// short without a word (ADR 0041). The log is read only when an entry
+/// names a kind outside [`TokenKind::KNOWN`](tokencontroller_core::TokenKind::KNOWN).
+async fn refuse_unknown_kinds(
+    state: &AppState,
+    organization_id: uuid::Uuid,
+    entries: &[CheckedTokenEntry],
+    one: bool,
+) -> Result<(), ApiError> {
+    let named: Vec<(
+        usize,
+        std::collections::BTreeSet<tokencontroller_core::TokenKind>,
+    )> = entries
+        .iter()
+        .map(CheckedTokenEntry::other_kinds)
+        .enumerate()
+        .filter(|(_, kinds)| !kinds.is_empty())
+        .collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    let log = crate::events::Log::load(state, organization_id).await?;
+    let priced: std::collections::BTreeSet<&tokencontroller_core::TokenKind> = log
+        .events
+        .iter()
+        .filter_map(|event| match &event.record {
+            tokencontroller_core::Record::PriceRow(row) => Some(&row.kind),
+            _ => None,
+        })
+        .collect();
+    for (index, kinds) in named {
+        if let Some(kind) = kinds.iter().find(|kind| !priced.contains(kind)) {
+            let message = unknown_kind(kind);
+            return Err(ApiError::BadRequest(if one {
+                message
+            } else {
+                format!("token entry {index}: {message}")
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// What to tell a sender who counted tokens under a kind nothing prices.
+fn unknown_kind(kind: &tokencontroller_core::TokenKind) -> String {
+    let known: Vec<String> = tokencontroller_core::TokenKind::KNOWN
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    format!(
+        "tokens.{kind} is not a token kind Token Controller prices: use {}, or add a row for {kind} to your price table first",
+        known.join(", ")
+    )
 }
 
 /// Whether a `Content-Type` header names JSON, such as `application/json`
@@ -290,6 +348,9 @@ pub(super) async fn import_csv(
             first.line, first.problem
         )));
     }
+    let checked: Vec<CheckedTokenEntry> =
+        rows.into_iter().filter_map(|row| row.result.ok()).collect();
+    refuse_unknown_kinds(&state, member.organization_id, &checked, true).await?;
     let person = member.person()?;
     received::check_bytes(&state, member.organization_id, body.len()).await?;
     // A `signals.<name>` column may hold content text: it is left out of
@@ -317,7 +378,6 @@ pub(super) async fn import_csv(
         },
     )
     .await?;
-    let checked = rows.into_iter().filter_map(|row| row.result.ok()).collect();
     let token_entries =
         store::store_received_entries(&state, member.organization_id, &person, checked, Some(&id))
             .await?;
