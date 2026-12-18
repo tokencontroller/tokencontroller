@@ -38,7 +38,7 @@ The web app shows this line under the total when some cost is on a plan or has n
 
 ## Seat plan fees {#seat-fees}
 
-A cost report also shows the fees of seat plans whose bill starts in its range, divided over its rows: by each row's share of the cost of the plan's own messages that month, or by fixed shares set on the contract (see [Seat plans and clients](/account/bills#seat-fees)). In the worked month, by client:
+A cost report also shows the fees of seat plans whose bill starts in its range, divided over its rows: by each row's share of the cost of the plan's own messages that month, or as set on the contract: by fixed shares, or by all usage for a chat-only plan (see [Seat plans and clients](/account/bills#seat-fees)). In the worked month, by client:
 
 | Client | Cost | Seat plan fees | No message explains |
 | --- | ---: | ---: | ---: |
@@ -51,6 +51,17 @@ The fees stand in a column of their own and are never in the cost. They add up t
 ## What bills have that no message explains {#unexplained}
 
 A pay-as-you-go bill can hold more than its messages explain: usage sent by no agent, such as the provider's own chat app or a job without telemetry. The report shows that part of each bill whose range starts in it beside the cost, like the seat plan fees: the 20 of the `anthropic-api` bill above. It carries only its contract, so it is on that contract's row when you group by contract, and on the row with no client, project or person otherwise; a filter on a client leaves it out. With the seat plan fees, a month whose only data is its bills still shows them: the money paid that no message accounts for. Each bill's own check is under [Bills](/account/bills#reconciliation). The CSV has the column `unexplained_bills`.
+
+Under the total of the fees, each plan has a line that says what its fee was spread over, so you can tell a split by usage from a fixed one:
+
+| Split | The line reads |
+| --- | --- |
+| By the plan's own messages | `claude-team` 200.00 · spread over 400.00 of its own messages, sent by 1 person |
+| By all usage (a chat-only plan) | spread over 950.00 of all usage, as set for a chat-only plan, sent by 2 people |
+| Fixed shares | fixed shares by client, whatever the usage |
+| No messages of its own | unassigned, on no client |
+
+The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
 
 ## Not priced yet {#not-priced}
 

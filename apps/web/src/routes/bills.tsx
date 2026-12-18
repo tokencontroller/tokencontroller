@@ -87,11 +87,12 @@ function feeOf(c: Contract, bills: Bill[]): ReactNode {
   return latest ? <Amount value={latest.fee} currency={latest.currency} /> : <span className="text-muted">not known</span>;
 }
 
-/** How a seat plan's fee is divided over clients: by their use, or by fixed shares. */
+/** How a seat plan's fee is divided over clients: by its own messages, by all usage, or by fixed shares. */
 function feeSplitText(c: Contract): ReactNode {
   if (c.kind !== "flat") return null;
   const shares = c.fee_shares;
-  if (!shares) return <span className="text-muted">by use</span>;
+  if (c.fee_follows_all_usage && !shares) return <span className="text-muted">by all usage</span>;
+  if (!shares) return <span className="text-muted">by its own messages</span>;
   return Object.entries(shares.percents).map(([key, percent]) => `${key} ${String(percent)} %`).join(", ");
 }
 
@@ -126,11 +127,12 @@ function Contracts({ contracts, bills, error }: { contracts: Contract[] | undefi
 }
 
 // Docs: Bills, "Seat plans and clients". A seat plan's fee goes to each
-// client by its share of the month's use, unless the contract sets fixed
-// shares that add up to 100.
+// client by its share of the cost of the plan's own messages that month,
+// unless the contract sets fixed shares that add up to 100, or follows all
+// usage (a chat-only plan's choice).
 function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose: () => void }) {
   const tags = useTags();
-  const [mode, setMode] = useState<"use" | "fixed">(c.fee_shares ? "fixed" : "use");
+  const [mode, setMode] = useState<"use" | "all" | "fixed">(c.fee_shares ? "fixed" : c.fee_follows_all_usage ? "all" : "use");
   const [by, setBy] = useState(c.fee_shares?.by ?? "client");
   const [percents, setPercents] = useState<Record<string, string>>(Object.fromEntries(Object.entries(c.fee_shares?.percents ?? {}).map(([k, p]) => [k, String(p)])));
   const values = tags.data?.find((n) => n.name === by)?.values ?? [];
@@ -146,6 +148,7 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
           kind: c.kind,
           ...(c.fee ? { fee: c.fee } : {}),
           ...(mode === "fixed" ? { fee_shares: { by, percents: Object.fromEntries(chosen.map(([key, p]) => [key, Number(p)])) } } : {}),
+          ...(mode === "all" ? { fee_follows_all_usage: true } : {}),
         },
       }),
     onSuccess: async () => {
@@ -157,7 +160,7 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={`Fee of ${c.title ?? c.key}`} description="How each month's fee goes to clients in reports.">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-        <Segmented label="Divide the fee" value={mode} onValueChange={setMode} options={[{ value: "use", label: "By each one's use" }, { value: "fixed", label: "Fixed shares" }]} />
+        <Segmented label="Divide the fee" value={mode} onValueChange={setMode} options={[{ value: "use", label: "Its own messages" }, { value: "all", label: "All usage" }, { value: "fixed", label: "Fixed shares" }]} />
         {mode === "fixed" ? (
           <>
             <Field label="Shares of">
@@ -182,8 +185,10 @@ function FeeSplitDialog({ contract: c, onClose }: { contract: Contract; onClose:
               <Empty title={`No values of ${by} yet.`} />
             )}
           </>
+        ) : mode === "all" ? (
+          <p className="text-small text-muted">For a chat-only plan, whose seats send no messages the service sees. Each month, each client gets the part of the fee that matches its part of the cost of all messages, under any contract.</p>
         ) : (
-          <p className="text-small text-muted">Each month, each client gets the part of the fee that matches its part of the agents' cost.</p>
+          <p className="text-small text-muted">Each month, each client gets the part of the fee that matches its part of the cost of this plan's own messages. A month with none leaves the fee on no client, as unassigned overhead.</p>
         )}
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">

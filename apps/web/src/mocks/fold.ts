@@ -316,6 +316,12 @@ export interface FeePart {
   nanos: number;
   /** The first day of the bill's range: a report counts it when its range holds this day. */
   on: string;
+  /** The flat contract whose fee this is a part of. */
+  contract: string;
+  /** usage, all_usage, fixed or unsplit (core: FeeSplitBy). */
+  split: "usage" | "all_usage" | "fixed" | "unsplit";
+  /** When spread by usage: the cost of the usage on its tag set. */
+  base: number | null;
 }
 
 function isFullMonth(from: string, to: string): boolean {
@@ -326,9 +332,9 @@ function isFullMonth(from: string, to: string): boolean {
 
 /**
  * Every flat contract's fee spread over the tag sets of its own messages in
- * its bill's range by their cost (none: on the contract alone), or by the
- * contract's fixed shares; a range with no usage leaves it on the contract
- * alone. The parts add up to the fee.
+ * its bill's range by their cost, over all messages in it when the contract
+ * says so, or by the contract's fixed shares; with no usage it stays on the
+ * contract alone. The parts add up to the fee.
  */
 export function feeParts(db: Db): FeePart[] {
   const out: FeePart[] = [];
@@ -339,14 +345,16 @@ export function feeParts(db: Db): FeePart[] {
     const fee = b.fee ?? (contract?.fee !== null && contract?.fee !== undefined && isFullMonth(b.from, b.to) ? contract.fee : null);
     if (!fee) continue;
     const weighted = new Map<string, { tags: Tags; weight: number }>();
+    const split = contract?.fee_shares ? "fixed" : contract?.fee_follows_all_usage ? "all_usage" : "usage";
     if (contract?.fee_shares) {
       for (const [key, percent] of Object.entries(contract.fee_shares.percents)) {
         const tags = { ...closeTags(db, { [contract.fee_shares.by]: key }), contract: b.contract };
         weighted.set(JSON.stringify(tags), { tags, weight: percent });
       }
     } else {
-      // Only the plan's own messages; with none the fee stays on the contract.
-      const own = all.filter((l) => l.day >= b.from && l.day <= b.to && l.nanos && l.contract?.key === b.contract);
+      // Only the plan's own messages, unless it follows all usage; with none
+      // the fee stays on the contract.
+      const own = all.filter((l) => l.day >= b.from && l.day <= b.to && l.nanos && (split === "all_usage" || l.contract?.key === b.contract));
       for (const l of own) {
         const tags = { ...l.tags, contract: b.contract };
         const id = JSON.stringify(Object.entries(tags).sort());
@@ -356,14 +364,14 @@ export function feeParts(db: Db): FeePart[] {
     const parts = [...weighted.values()];
     const total = parts.reduce((sum, p) => sum + p.weight, 0);
     if (!total) {
-      out.push({ tags: { contract: b.contract }, nanos: fee, on: b.from });
+      out.push({ tags: { contract: b.contract }, nanos: fee, on: b.from, contract: b.contract, split: "unsplit", base: null });
       continue;
     }
     let left = fee;
     parts.forEach((p, i) => {
       const nanos = i === parts.length - 1 ? left : Math.round((fee * p.weight) / total);
       left -= nanos;
-      if (nanos) out.push({ tags: p.tags, nanos, on: b.from });
+      if (nanos) out.push({ tags: p.tags, nanos, on: b.from, contract: b.contract, split, base: split === "fixed" ? null : p.weight });
     });
   }
   return out;

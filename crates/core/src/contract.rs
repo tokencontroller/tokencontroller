@@ -54,6 +54,12 @@ pub struct ContractTerms {
     /// (ADR 0033).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fee_shares: Option<FeeShares>,
+    /// Whether the fee follows all priced usage in the bill's range, of
+    /// any contract, instead of the plan's own messages: the choice for a
+    /// chat-only plan, whose seats send no messages the service sees
+    /// (ADR 0040). Fixed shares win over it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fee_follows_all_usage: bool,
 }
 
 /// Fixed shares of a flat contract's fee over the values of one tag name,
@@ -89,6 +95,7 @@ impl ContractTerms {
             kind: ContractKind::Metered,
             fee: None,
             fee_shares: None,
+            fee_follows_all_usage: false,
         }
     }
 }
@@ -175,10 +182,20 @@ mod tests {
             kind: ContractKind::Flat,
             fee: Some(Money::parse("150", Currency::USD).unwrap()),
             fee_shares: None,
+            fee_follows_all_usage: false,
         };
-        let again: ContractTerms =
-            serde_json::from_str(&serde_json::to_string(&flat).unwrap()).unwrap();
+        let written = serde_json::to_string(&flat).unwrap();
+        assert!(!written.contains("fee_follows_all_usage"));
+        let again: ContractTerms = serde_json::from_str(&written).unwrap();
         assert_eq!(again, flat);
+        let chat = ContractTerms {
+            fee_follows_all_usage: true,
+            ..flat
+        };
+        let written = serde_json::to_string(&chat).unwrap();
+        assert!(written.contains(r#""fee_follows_all_usage":true"#));
+        let again: ContractTerms = serde_json::from_str(&written).unwrap();
+        assert_eq!(again, chat);
         let assignment = ContractAssignment {
             target: SplitTarget::Session(SessionId::new("s1").unwrap()),
             contract: TagValue::new("claude-team").unwrap(),

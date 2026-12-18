@@ -95,7 +95,7 @@ function withContracts(values: TagValue[], contracts: Contract[] | undefined): T
   const known = new Set(values.map((v) => v.key));
   const brought = (contracts ?? [])
     .filter((c) => !known.has(c.key))
-    .map((c): TagValue => ({ id: `${FROM_BILLS}${c.key}`, name: "contract", key: c.key, title: c.title ?? null, description: null, source_id: null, source_status: null, defaults: {}, contract: { provider: c.provider, kind: c.kind, fee: c.fee ?? null, fee_shares: c.fee_shares ?? null }, recorded_at: "" }));
+    .map((c): TagValue => ({ id: `${FROM_BILLS}${c.key}`, name: "contract", key: c.key, title: c.title ?? null, description: null, source_id: null, source_status: null, defaults: {}, contract: { provider: c.provider, kind: c.kind, fee: c.fee ?? null, fee_shares: c.fee_shares ?? null, fee_follows_all_usage: c.fee_follows_all_usage ?? false }, recorded_at: "" }));
   return [...values, ...brought];
 }
 

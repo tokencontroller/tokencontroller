@@ -84,13 +84,15 @@ Each client gets the part of the fee that matches its part of the cost of the pl
 
 A client's share of a seat fee moves from month to month with the other clients' usage under the same plan: a quiet month for one client puts more of the fee on the others.
 
-A plan with no messages of its own that month keeps its whole fee on one line with no client: unassigned overhead, which also shows that the seats sat idle. That is also where the fee of a plan used only for chat, such as ChatGPT Business, stays until you give it fixed shares. If a seat plan's check shows nothing covered although its seats were used by agents, its messages have not reached its contract: see [which contract a message gets](/reference/data-model#contract).
+A plan with no messages of its own that month keeps its whole fee on one line with no client: unassigned overhead, which also shows that the seats sat idle. That is also where the fee of a plan used only for chat, such as ChatGPT Business, stays until you choose how to split it: fixed shares, or all usage (below). If a seat plan's check shows nothing covered although its seats were used by agents, its messages have not reached its contract: see [which contract a message gets](/reference/data-model#contract).
 
 A plan used both for chat and by an agent, such as Claude Team (chat on claude.ai plus Claude Code), is measured only by the agent's messages, since chat never becomes a message. Fixed shares usually describe such a plan better.
 
-If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Tags API](/reference/api/tags)).
+If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Bills API](/reference/api/bills#contracts)).
 
-The fee is shown beside the cost in [reports](/report/reports#seat-fees), never added into it, so the check of each bill stays as it is.
+For a plan used only for chat, whose seats send no messages Token Controller sees, choose _Change_ and _All usage_ instead: each month's fee then follows the cost of all messages that month, under any contract, as if the chat seats served all the work. It is a choice you make for the plan, never a fallback, so an idle agent plan still shows as unassigned overhead. With the API, send `"fee_follows_all_usage": true` with the terms; it cannot go with fixed shares.
+
+The fee is shown beside the cost in [reports](/report/reports#seat-fees), never added into it, so the check of each bill stays as it is. Each plan's line there says what its fee was spread over, or that its shares are fixed.
 
 ### A Claude sign-in's contract {#sign-in}
 

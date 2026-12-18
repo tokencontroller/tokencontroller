@@ -294,6 +294,7 @@ fn records(world: &World, with_echoes: bool) -> Outcome<Vec<Record>> {
                 kind: ContractKind::Flat,
                 fee: Some(usd("20")?),
                 fee_shares: None,
+                fee_follows_all_usage: false,
             }),
         }));
     }

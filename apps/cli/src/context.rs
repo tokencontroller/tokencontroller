@@ -513,6 +513,7 @@ fn contract_terms(terms: &ServiceContractTerms) -> Result<ContractTerms> {
             .transpose()?,
         // Fee shares only divide a fee; a message's cost never needs them.
         fee_shares: None,
+        fee_follows_all_usage: false,
     })
 }
 

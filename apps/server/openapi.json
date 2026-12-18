@@ -6081,11 +6081,15 @@
             "description": "The fee per calendar month of a flat contract, in US dollars, when\nknown.",
             "example": "200.00"
           },
+          "fee_follows_all_usage": {
+            "type": "boolean",
+            "description": "Whether the fee follows all usage that month, of any contract, in\nplace of the plan's own: the choice for a chat-only plan. Fixed\nshares win over it."
+          },
           "fee_shares": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FeeSharesView",
-                "description": "Fixed shares of a flat contract's fee, set by hand. `null`: the fee\nfollows each value's share of the month's usage."
+                "description": "Fixed shares of a flat contract's fee, set by hand. `null`: the fee\nfollows each value's share of the plan's own usage that month."
               },
               {
                 "type": "null"
@@ -6158,7 +6162,8 @@
           "metered",
           "no_contract",
           "seat_fees",
-          "unexplained_bills"
+          "unexplained_bills",
+          "seat_fee_plans"
         ],
         "properties": {
           "as_of": {
@@ -6228,6 +6233,13 @@
             "items": {
               "$ref": "#/components/schemas/CostRow"
             }
+          },
+          "seat_fee_plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeatFeePlan"
+            },
+            "description": "Each seat plan's fee in `seat_fees` and what it was spread over, so\na reader can tell a fee that follows usage from fixed shares."
           },
           "seat_fees": {
             "type": "string",
@@ -7675,11 +7687,15 @@
               }
             ]
           },
+          "fee_follows_all_usage": {
+            "type": "boolean",
+            "description": "Whether a flat contract's fee follows all usage that month, of any\ncontract: the choice for a chat-only plan. Not with fixed shares."
+          },
           "fee_shares": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FeeSharesView",
-                "description": "Fixed shares of a flat contract's fee. Left out, the fee follows\neach value's share of the month's usage."
+                "description": "Fixed shares of a flat contract's fee. Left out, the fee follows\neach value's share of the plan's own usage that month."
               },
               {
                 "type": "null"
@@ -9791,6 +9807,56 @@
               "null"
             ],
             "format": "date"
+          }
+        }
+      },
+      "SeatFeePlan": {
+        "type": "object",
+        "description": "One flat contract's fee in a cost report and how it was split.",
+        "required": [
+          "contract",
+          "split",
+          "fee"
+        ],
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When spread by usage: the cost of the usage it was spread over.\n`null` for fixed shares or an unsplit fee, in the share view, or\nwhen part of that usage is not the caller's to see.",
+            "example": "300.00"
+          },
+          "contract": {
+            "type": "string",
+            "description": "The flat contract, such as `claude-team`.",
+            "example": "claude-team"
+          },
+          "fee": {
+            "type": "string",
+            "description": "The fee in the report, or in the share view its share of\n`seat_fees`.",
+            "example": "200.00"
+          },
+          "fixed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag or attribute name fixed shares are on, such as `client`."
+          },
+          "people": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "When spread by usage: how many people sent that usage. `null` as\n`base` is.",
+            "example": 1,
+            "minimum": 0
+          },
+          "split": {
+            "type": "string",
+            "description": "`usage`: by the cost of the plan's own messages; `all_usage`: by the\ncost of all messages, a chat-only plan's choice; `fixed`: by fixed\nshares; `unsplit`: no messages of its own, unassigned overhead.",
+            "example": "usage"
           }
         }
       },
