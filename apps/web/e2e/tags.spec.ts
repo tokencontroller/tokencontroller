@@ -16,8 +16,19 @@ test("an org manager adds a feature with its project and maps Jira", async ({ pa
   await dialog.getByLabel("Key").fill("KD-3");
   await dialog.getByLabel("Title").fill("Gift cards");
   await dialog.getByLabel("Default tags").fill("project:shop");
+  // Enter in the tags finishes the tags, not the dialog.
+  await dialog.getByLabel("Default tags").press("Enter");
+  await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(features.getByText("Gift cards").filter({ visible: true })).toBeVisible();
+
+  // A client's dialog speaks of clients, not of features or the log.
+  await page.getByRole("button", { name: "Add a client value" }).click();
+  const client = page.getByRole("dialog", { name: "Add a client value" });
+  await expect(client.getByText("Short, without spaces, such as acme")).toBeVisible();
+  await expect(client.getByText("The name reports show, such as Acme GmbH")).toBeVisible();
+  await expect(client.getByText(/KD-214|estimator|supersedes/)).toHaveCount(0);
+  await client.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByRole("button", { name: "Connect Jira" }).click();
   await page.getByLabel("Jira site").fill("https://kestrel.atlassian.net");

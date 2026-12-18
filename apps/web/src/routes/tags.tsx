@@ -99,6 +99,13 @@ function withContracts(values: TagValue[], contracts: Contract[] | undefined): T
   return [...values, ...brought];
 }
 
+/** What a key looks like for each built-in tag name. */
+const keyHint: Record<string, string> = {
+  client: "Short, without spaces, such as acme",
+  project: "Short, without spaces, such as website-relaunch",
+  feature: "Such as a ticket key",
+};
+
 function ValueDialog({ name, onClose, value }: { name: string; onClose: () => void; value?: TagValue }) {
   const [key, setKey] = useState(value?.key ?? "");
   const [title, setTitle] = useState(value?.title ?? "");
@@ -117,12 +124,15 @@ function ValueDialog({ name, onClose, value }: { name: string; onClose: () => vo
     },
   });
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title={`Add a ${name} value`} description="The same key again supersedes the earlier record.">
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title={`Add a ${name} value`} description="Saving a key that exists changes that value.">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-        <Field label="Key" hint="Such as KD-214 or shop"><Input value={key} onChange={(e) => setKey(e.target.value)} /></Field>
-        <Field label="Title"><Input value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-        <Field label="Description" hint="The estimator reads it"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
-        <Field label="Default tags" hint="Such as project:shop"><Input value={defaults} onChange={(e) => setDefaults(e.target.value)} /></Field>
+        <Field label="Key" hint={keyHint[name] ?? "Short, without spaces"}><Input value={key} onChange={(e) => setKey(e.target.value)} /></Field>
+        <Field label="Title" hint={name === "client" ? "The name reports show, such as Acme GmbH" : "The name reports show"}><Input value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
+        <Field label="Description" hint={name === "feature" ? "What the work is; estimates use it" : "Optional"}><Textarea value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <Field label="Default tags" hint={name === "project" ? "The client it is for, such as client:acme" : name === "feature" ? "The project it is part of, such as project:shop" : "Tags that come with it, such as team:web"}>
+          {/* Enter here finishes the tags, not the dialog: Save saves. */}
+          <Input value={defaults} onChange={(e) => setDefaults(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+        </Field>
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

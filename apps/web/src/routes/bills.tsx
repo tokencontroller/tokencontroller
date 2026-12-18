@@ -6,13 +6,13 @@ import { Amount } from "@/components/controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Empty, ErrorBox, Figure, Loading, Note, PageHeader, Section } from "@/components/ui/display";
+import { Empty, ErrorBox, Figure, Hint, Loading, Note, PageHeader, Section } from "@/components/ui/display";
 import { Field, FormError, Input, Select } from "@/components/ui/form";
 import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { formatDate, formatDateTime, formatRange, lastMonth } from "@/lib/format";
 import { parseAmount, sum, toDecimal } from "@/lib/money";
-import { refreshAll, useTags } from "@/lib/queries";
+import { refreshAll, useMe, useTags } from "@/lib/queries";
 import { Segmented } from "@/components/ui/tabs";
 import { today } from "@/lib/today";
 import { currencies } from "./sign-in";
@@ -217,6 +217,25 @@ function KindBadge({ kind, fee }: { kind: string; fee: boolean }) {
   return <Badge tone={flat ? "accent" : "neutral"}>{flat ? "flat" : fee ? "metered + fixed fee" : "metered"}</Badge>;
 }
 
+/** Short help for the words of a check, behind a Hint, so the card reads without the docs. */
+const termHelp = {
+  covered: "What this plan's messages would have cost at the price table, less the extra usage: what the fee bought you.",
+  unexplained: "The part of the bill no message accounts for, such as use of the provider's own chat app or a job that sends no usage. Below zero, a message is wrong.",
+  extra: "What the provider billed on top of the fee.",
+  noContract: "Messages of this provider in these days that have no contract yet. Give them one with a rule or on the review list, or this check leaves them out.",
+  fallback: "Messages that got this contract only because the provider has no other. Right while you have one account there; with a second account or plan, add a rule.",
+};
+
+/** A word of a check with its short help beside it. */
+function Term({ text, help }: { text: string; help: string }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      {text}
+      <Hint label={`About ${text}`}>{help}</Hint>
+    </span>
+  );
+}
+
 /** One bill's check under its contract: three to five figures, then what stands beside it. */
 function Check({ row: r, title }: { row: Reconciliation; title: string }) {
   const flat = r.contract_kind === "flat";
@@ -246,14 +265,14 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
           {flat || provisioned ? (
             <>
               <Figure label={provisioned ? "Fixed fee" : "Fee"} value={money(r.fee)} />
-              <Figure label={provisioned ? "On-demand usage" : "Extra usage"} value={money(r.extra_usage)} />
-              <Figure label="Covered" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.covered)} />
-              {provisioned ? <Figure label="No message explains" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.unexplained)} /> : null}
+              <Figure label={<Term text={provisioned ? "On-demand usage" : "Extra usage"} help={termHelp.extra} />} value={money(r.extra_usage)} />
+              <Figure label={<Term text="Covered" help={termHelp.covered} />} tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.covered)} />
+              {provisioned ? <Figure label={<Term text="No message explains" help={termHelp.unexplained} />} tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.unexplained)} /> : null}
             </>
           ) : (
             <>
               <Figure label="Cost of messages" value={money(r.messages)} />
-              <Figure label="No message explains" tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.unexplained)} />
+              <Figure label={<Term text="No message explains" help={termHelp.unexplained} />} tone={r.a_message_is_wrong ? "exception" : undefined} value={money(r.unexplained)} />
             </>
           )}
         </div>
@@ -266,11 +285,11 @@ function Check({ row: r, title }: { row: Reconciliation; title: string }) {
             </li>
           ) : null}
           <li className={`flex justify-between gap-3 ${Number(r.same_provider_no_contract) === 0 ? "text-muted" : "text-exception"}`}>
-            <span>Same provider, no contract</span>
+            <Term text="Same provider, no contract" help={termHelp.noContract} />
             {money(r.same_provider_no_contract)}
           </li>
           <li className="flex justify-between gap-3 text-muted">
-            <span>Contract only from the provider</span>
+            <Term text="Contract only from the provider" help={termHelp.fallback} />
             {money(r.contract_from_fallback)}
           </li>
           {r.count_errors ? (
@@ -450,7 +469,9 @@ function flatAmount(fee: string, extra: string, currency: string): string | null
 // a provider from a list, and a contract named in plain words; the key, the
 // kind and the bill's amount follow from them.
 function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpenChange: (open: boolean) => void; contracts: Contract[] }) {
-  const organization = useQuery({ queryKey: ["organization"], queryFn: api.organization });
+  // The organization comes with the signed-in account, so the reporting
+  // currency is there before the dialog opens, never a USD placeholder.
+  const { organization } = useMe();
   const month = lastMonth(today());
   const [kind, setKind] = useState<ContractKind>("flat");
   const [providerChoice, setProviderChoice] = useState("anthropic");
@@ -464,7 +485,7 @@ function AddBillDialog({ open, onOpenChange, contracts }: { open: boolean; onOpe
   const [fee, setFee] = useState("");
   const [extra, setExtra] = useState("");
   const provider = providerChoice === OTHER ? providerKey(otherProvider) : providerChoice;
-  const shownCurrency = currency || organization.data?.reporting_currency || "USD";
+  const shownCurrency = currency || organization.reporting_currency;
   const ofProvider = contracts.filter((c) => c.provider === provider && c.kind === kind);
   // The provider's only contract of this kind is the default; else a new one.
   // A Claude sign-in's own contract can be picked, but is never the default.

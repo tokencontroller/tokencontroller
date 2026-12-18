@@ -10,7 +10,7 @@ import { DataTable } from "@/components/ui/table";
 import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
 import { describeFilter, formatRange, lastMonth, thisMonth } from "@/lib/format";
-import { fromDecimal, sum, toDecimal } from "@/lib/money";
+import { fromDecimal, nanosOf, sum, toDecimal } from "@/lib/money";
 import { useMe, usePeople } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 import { today } from "@/lib/today";
@@ -40,6 +40,10 @@ export function OverviewPage(): ReactNode {
   // What the bills of these days came to, beside the cost of the messages:
   // only when every check is in the report's currency, never € and $ added up.
   const billed = cost.data && checks.length && checks.every((r) => r.currency === cost.data.currency) ? toDecimal(sum(checks.map((r) => fromDecimal(r.bill, r.currency)), cost.data.currency)) : null;
+  // When the messages explain under 1 % of what was billed, such as a month
+  // of seat plans with little agent use, the bills lead: a big "Cost 0.00"
+  // over hundreds billed reads as if nothing was spent.
+  const billedFirst = cost.data && billed !== null && nanosOf(fromDecimal(cost.data.total, cost.data.currency)) * 100n < nanosOf(fromDecimal(billed, cost.data.currency));
   return (
     <>
       <PageHeader
@@ -56,14 +60,25 @@ export function OverviewPage(): ReactNode {
       ) : (
         <>
           <KpiRow>
-            <Kpi hero label="Cost" value={<Amount value={cost.data.total} currency={cost.data.currency} />} note={
-                <>
-                  {onAPlan ? <>On a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : "Messages at the price table"}
-                  {billed ? <span className="block">Billed <Amount value={billed} currency={cost.data.currency} /> in {checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`}</span> : null}
-                </>
-              }
-              hint="What the messages you may view cost at the price table. What the providers billed for these days is under it, and each bill's check under Checks."
-            />
+            {billedFirst ? (
+              <Kpi hero label="Billed" value={<Amount value={billed} currency={cost.data.currency} />} note={
+                  <>
+                    In {checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`}, such as seat plans
+                    <span className="block">Cost of messages <Amount value={cost.data.total} currency={cost.data.currency} /></span>
+                  </>
+                }
+                hint="What the providers billed for these days. Almost none of it is explained by messages yet: seat plan fees, or usage no agent sent. Reports show the fees beside the cost of each client; each bill's check is under Checks."
+              />
+            ) : (
+              <Kpi hero label="Cost" value={<Amount value={cost.data.total} currency={cost.data.currency} />} note={
+                  <>
+                    {onAPlan ? <>On a plan <Amount value={onAPlan} currency={cost.data.currency} /></> : "Messages at the price table"}
+                    {billed ? <span className="block">Billed <Amount value={billed} currency={cost.data.currency} /> in {checks.length === 1 ? "1 bill" : `${String(checks.length)} bills`}</span> : null}
+                  </>
+                }
+                hint="What the messages you may view cost at the price table. What the providers billed for these days is under it, and each bill's check under Checks."
+              />
+            )}
             <Kpi label="Direct" value={<Amount value={lineOf("direct")} currency={cost.data.currency} />} note="On a feature" />
             <Kpi label="Project overhead" value={<Amount value={lineOf("project overhead")} currency={cost.data.currency} />} note="On a project, no feature" />
             <Kpi label="Organization overhead" value={<Amount value={lineOf("organization overhead")} currency={cost.data.currency} />} note="On no project" tone={Number(lineOf("organization overhead")) > 0 ? "exception" : undefined} />
@@ -148,10 +163,20 @@ interface Step {
   action: ReactNode;
 }
 
+/** Where the overview remembers that the first steps were put away, per organization. */
+const stepsHiddenKey = (organization: string) => `tc-first-steps-hidden-${organization}`;
+/** Where it remembers that this browser saw them unfinished. */
+const stepsSeenKey = (organization: string) => `tc-first-steps-seen-${organization}`;
+
 // Docs: Overview, quick start. Until each step is done from real data, a new
 // organization sees what leads to its first number. Usage, a bill, tags and
-// the people whose work it is; the panel goes once all four are done.
+// the people whose work it is. Once all four are done, someone who saw the
+// steps unfinished gets a done panel that points to the first report and
+// stays until hidden: it never vanishes on its own when the first message
+// arrives. An organization that was never unfinished here sees none.
 function FirstSteps() {
+  const me = useMe();
+  const [hidden, setHidden] = useState(() => localStorage.getItem(stepsHiddenKey(me.organization.id)) === "1");
   const sessions = useQuery({ queryKey: ["first-steps", "sessions"], queryFn: () => api.sessions() });
   const bills = useQuery({ queryKey: ["bills"], queryFn: api.bills });
   const tags = useQuery({ queryKey: ["tags"], queryFn: api.tags });
@@ -184,7 +209,22 @@ function FirstSteps() {
     },
   ];
   const done = steps.filter((s) => s.done).length;
-  if (done === steps.length) return null;
+  if (hidden) return null;
+  if (done < steps.length) localStorage.setItem(stepsSeenKey(me.organization.id), "1");
+  else if (localStorage.getItem(stepsSeenKey(me.organization.id)) !== "1") return null;
+  const hide = () => {
+    localStorage.setItem(stepsHiddenKey(me.organization.id), "1");
+    setHidden(true);
+  };
+  if (done === steps.length) {
+    return (
+      <Section title="First steps" badge={<Badge tone="posted">{`${String(done)} of ${String(steps.length)} done`}</Badge>} actions={<button type="button" className={linkClass} onClick={hide}>Hide</button>}>
+        <p className="text-body">
+          Usage, a bill, tags and your team are in. For your first number, open <Link to="/reports" className={linkClass}>Reports</Link> and group by client: the cost and the seat plan fees of each client. Messages sent from now on add to it as they come.
+        </p>
+      </Section>
+    );
+  }
   return (
     <Section title="First steps" badge={<Badge>{`${String(done)} of ${String(steps.length)} done`}</Badge>}>
       <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="First steps">

@@ -34,7 +34,7 @@ A message without a provider is priced when every provider in the price table ch
 
 ## Claude Code {#claude-code}
 
-An administrator adds this to Claude Code's managed settings. On a Claude Team or Enterprise plan, an owner can paste it under claude.ai _Organization settings_ > _Claude Code_ > _Managed settings_, with no file on anyone's machine. One person can try it first in their own `~/.claude/settings.json`.
+An administrator adds this to Claude Code's managed settings. When you create an organization token under _Settings_ > _API tokens_, the web app shows this block with your token and address filled in, ready to copy. On a Claude Team or Enterprise plan, an owner can paste it under claude.ai _Organization settings_ > _Claude Code_ > _Managed settings_, with no file on anyone's machine. One person can try it first in their own `~/.claude/settings.json`.
 
 ```json
 {

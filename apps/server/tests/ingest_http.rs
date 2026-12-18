@@ -1184,6 +1184,35 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
     );
     assert!(people["no_id"][0]["cost"].is_string());
     assert!(people["no_id"][0]["last_at"].is_string());
+    assert_eq!(people["currency"], "USD");
+    // In a euro organization the costs are in euros at today's rate, as
+    // reports are, never dollars under a euro heading.
+    sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
+        .bind(kestrel.organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES (CURRENT_DATE, 'USD', 1250000000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, euros) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(euros["currency"], "EUR", "{euros}");
+    assert_eq!(euros["no_person_messages"], 2);
+    let dollars: f64 = people["no_person_cost"].as_str().unwrap().parse().unwrap();
+    let converted: f64 = euros["no_person_cost"].as_str().unwrap().parse().unwrap();
+    assert!(
+        (dollars / 1.25 - converted).abs() < 0.01,
+        "{dollars} {converted}"
+    );
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
