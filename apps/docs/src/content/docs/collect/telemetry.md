@@ -105,7 +105,7 @@ OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer tc_org_…"
 
 Setting the endpoint switches telemetry on. Copilot CLI reports each model call as a trace span, which Token Controller reads. Leave `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` (older versions: `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`) off to send less data; the calls count either way. Session files are not read.
 
-Copilot CLI names nobody by default. To have it send the GitHub login as `user.name`, switch on `telemetry.capture.identity` in Copilot's `telemetry` settings; an enterprise administrator sets it once in the managed settings, which win over each machine's own ([GitHub changelog, 12 October 2026](https://github.blog/changelog/2026-10-12-client-telemetry-user-attribution-and-configurable-capture)). It also adds the local account and machine name, and captures no prompts or responses. Then add each GitHub login as an other id once; see [Who a message belongs to](#person).
+Copilot CLI names nobody by default. To have it send the GitHub login as `user.name`, switch on `telemetry.capture.identity` in Copilot's `telemetry` settings; an administrator sets it once in the managed settings, which win over each machine's own (on Copilot Business without GitHub Enterprise, through device management or a file; see [Copilot with a token for each person](#copilot-per-person)) ([GitHub changelog, 12 October 2026](https://github.blog/changelog/2026-10-12-client-telemetry-user-attribution-and-configurable-capture)). It also adds the local account and machine name, and captures no prompts or responses. Then add each GitHub login as an other id once; see [Who a message belongs to](#person).
 
 ## Cursor Enterprise {#cursor}
 
@@ -141,34 +141,38 @@ Anyone who holds the organization token can send any `user.email`, including a c
 
 Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends. A token for one person on a shared machine puts everyone's use on that person.
 
-For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste (a list, or the text of a CSV file with an `email` column), and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then sets one variable per person, such as `TC_TOKEN`, the same way it sets one email per person, and one shared settings file reads it:
+For many people at once, _Settings_ > _Tokens for each person_ makes a token for everyone who has none yet, or for the emails you paste (a list, or the text of a CSV file with an `email` column), and downloads a CSV file of `email,token` (or [`POST /api-tokens/for-people`](/reference/api/organization#person-tokens) while signed in). Your device management tool then writes each person's token to a file in their home folder, `~/.config/tokencontroller/token`, readable only by them, and puts one helper script on every machine, the same for everyone ([below](#token-helper)). The shared, enforced settings of each agent run that helper:
 
 | Agent | How the shared settings read the person's token |
 | --- | --- |
-| Claude Code | Leave `OTEL_EXPORTER_OTLP_HEADERS` out of the shared managed settings and set it in the person's environment, or set `otelHeadersHelper` to a script that prints `{"Authorization": "Bearer …"}` |
-| Codex CLI | `headers_helper` in the person's own `~/.codex/config.toml`, a command that prints `{"Authorization": "Bearer …"}`: see [the sample below](#codex-per-person). Codex sends `headers` as written, so `${TC_TOKEN}` there would arrive literally and the usage would be refused |
-| Gemini CLI | `GEMINI_TELEMETRY_OTLP_HEADERS="Authorization=Bearer …"` in the person's environment |
-| Copilot CLI | `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer …"` in the person's environment, or `telemetry.headersProvider` in the user settings or the enterprise-managed telemetry policy: a command, with no shell, that prints `{"Authorization": "Bearer …"}` (see `copilot help monitoring`) |
+| Claude Code | `otelHeadersHelper` set to `/usr/local/bin/tc-otel-headers` in the managed settings, with `OTEL_EXPORTER_OTLP_HEADERS` left out |
+| Codex CLI | `headers_helper` and the exporter together in `/etc/codex/requirements.toml`, or in the macOS MDM profile: see [Codex with a token for each person](#codex-per-person) |
+| Copilot CLI | `telemetry.headersProvider` in the enterprise-managed telemetry policy or the user settings: see [Copilot with a token for each person](#copilot-per-person). Copilot runs the helper with only `HOME`, `PATH`, `PWD` and the temp folder variables, so a token in any other variable never reaches it |
+| Gemini CLI | No helper: `GEMINI_TELEMETRY_OTLP_HEADERS="Authorization=Bearer …"` in the person's environment |
 | Cursor Enterprise | Not per person: Cursor sends from its own servers with one header |
 
 Running it again after new people join makes tokens only for them. Only an org manager revokes a token for one person: the member sees it under _Settings_ but cannot revoke it, so their usage keeps arriving.
 
 The downloaded file ends its lines in LF alone, so `cut -d, -f2` or `while IFS=, read -r email token` gives the token without a stray carriage return.
 
-#### Codex with a token for each person {#codex-per-person}
+#### The helper script {#token-helper}
 
-Codex takes `headers` in `[otel]` as static text ([Codex configuration reference](https://developers.openai.com/codex/config-reference): "Static headers included with OTEL exporter requests"); Codex 0.179 sends `Bearer ${TC_TOKEN}` as written, prints no error, and the usage never arrives. Use its `headers_helper` instead: a command Codex runs at start and every 29 minutes, which prints the headers as a JSON object. Put a script like this on each machine, for example as `/usr/local/bin/tc-otel-headers`:
+Put this script on each macOS or Linux machine as `/usr/local/bin/tc-otel-headers`, owned by an administrator and executable by everyone:
 
 ```sh
 #!/bin/sh
-# Prints the person's Token Controller token as an OTLP header for Codex.
-# TC_TOKEN comes from the device management tool, one per person.
-token=$(printf '%s' "$TC_TOKEN" | tr -d '\r\n ')
+# Prints this person's Token Controller token as an OTLP header.
+# The device management tool writes it to ~/.config/tokencontroller/token.
+token=$(tr -d '\r\n ' < "$HOME/.config/tokencontroller/token" 2>/dev/null)
 [ -n "$token" ] || exit 1
 printf '{"Authorization": "Bearer %s"}\n' "$token"
 ```
 
-and point the person's `~/.codex/config.toml` at it, with no `headers` line:
+The agents run it at start and again about every 29 minutes, as the person, so `$HOME` is theirs. It reads a file, not a variable, because Copilot CLI gives the helper almost no environment. Test it once as the person with `sh /usr/local/bin/tc-otel-headers`: it prints `{"Authorization": "Bearer tc_org_…"}`. When it prints anything else, the agent exports nothing; Codex says `OTel headers helper failed`, Copilot logs `OpenTelemetry headers provider is unavailable` and shows nothing on screen.
+
+#### Codex with a token for each person {#codex-per-person}
+
+Codex takes `headers` in `[otel]` as static text, so `Bearer ${TC_TOKEN}` arrives as written and the usage is refused. Use `headers_helper` instead. An administrator enforces it, with the exporter, in `/etc/codex/requirements.toml`, where nobody can change it:
 
 ```toml
 [otel]
@@ -180,7 +184,26 @@ exporter = { otlp-http = {
 }}
 ```
 
-`headers_helper` is a user setting: Codex ignores it in a project's `config.toml` and for an exporter enforced in `requirements.toml`. So a per-person token goes in the user's own `config.toml`; `requirements.toml` suits the shared organization token. When the helper prints anything but a JSON object of strings, Codex says `OTel headers helper failed` and exports nothing, so test it once with `sh /usr/local/bin/tc-otel-headers`.
+On macOS the same TOML can go into the MDM profile instead, base64-encoded as `requirements_toml_base64` in the domain `com.openai.codex`. The helper and the exporters that use it must be in the same requirements layer, the system file or the MDM profile; leave `headers` out. See OpenAI's [managed configuration](https://developers.openai.com/codex/enterprise/managed-configuration), "Managed collector credentials".
+
+A single user without device management can put the same `[otel]` block in their own `~/.codex/config.toml`. They can also remove it there.
+
+#### Copilot with a token for each person {#copilot-per-person}
+
+Set `telemetry.headersProvider` in the enterprise-managed telemetry policy, or in a person's user settings to try it:
+
+```json
+{
+  "telemetry": {
+    "headersProvider": {
+      "path": "/bin/sh",
+      "args": ["/usr/local/bin/tc-otel-headers"]
+    }
+  }
+}
+```
+
+`path` is run directly, not through a shell, and a repository's settings never set it (see GitHub's [OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) and `copilot help monitoring`). Leave `OTEL_EXPORTER_OTLP_HEADERS` out; the helper's headers win over it anyway. On Copilot Business without a GitHub Enterprise account, server-managed settings are not available: deploy the same settings with your device management tool or as a file ([GitHub: managed settings for Copilot Business](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/copilot-business-only)).
 
 ### Sending the person's email {#send-email}
 
@@ -197,7 +220,7 @@ Each person's machine needs its own value. Set it in that person's environment, 
 
 The value takes no spaces, quotes, commas or semicolons. Several attributes go in one variable, separated by commas.
 
-<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Agent Platform and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. Codex lets an administrator enforce its telemetry settings in <code>requirements.toml</code>, with the shared token: a token for each person needs <code>headers_helper</code>, which only the user's own <code>config.toml</code> may set (see <a href="#codex-per-person">Codex with a token for each person</a>); Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy. Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment.</div>
+<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Agent Platform and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. Codex lets an administrator enforce its telemetry settings in <code>/etc/codex/requirements.toml</code> or the macOS MDM profile, with the shared token or, through <code>headers_helper</code>, a token for each person (see <a href="#codex-per-person">Codex with a token for each person</a>); Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy, which on Copilot Business without GitHub Enterprise comes from your device management tool or a file. Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment.</div>
 
 ## Resource attributes are signals {#tags}
 
