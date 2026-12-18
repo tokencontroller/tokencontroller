@@ -62,6 +62,12 @@ pub struct LinkSent {
     /// For a local tool: pass it to `POST /sign-in/poll`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poll_token: Option<String>,
+    /// `true` when this instance has no mail server (`TC_SMTP_URL` is not
+    /// set), so no mail was sent to anyone: the same for every address.
+    /// The first sign-up's link is then in the service's log, and
+    /// `tokencontroller sign-in-link` prints one for anyone else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_mail_server: bool,
 }
 
 /// Send a sign-in link to a member.
@@ -132,7 +138,10 @@ pub(super) async fn request_link(
             "sign-in mail to a new address not sent: {NEW_ADDRESS_MAILS_PER_HOUR} an hour were sent already"
         );
         if !local_tool {
-            return Ok(LinkSent { poll_token: None });
+            return Ok(LinkSent {
+                poll_token: None,
+                no_mail_server: state.config.smtp_url.is_none(),
+            });
         }
     }
     // A sign-up from an address that is already a member is a sign-in.
@@ -167,10 +176,42 @@ pub(super) async fn request_link(
     } else {
         None
     };
+    if let Some(sign_up) = sign_up.as_ref().filter(|_| !capped) {
+        log_first_sign_up(state, email, sign_up, &url).await?;
+    }
     if let Some(mail) = mail.filter(|_| !capped) {
         send_quietly(&state.db, &state.config, mail).await;
     }
-    Ok(LinkSent { poll_token })
+    Ok(LinkSent {
+        poll_token,
+        no_mail_server: state.config.smtp_url.is_none(),
+    })
+}
+
+/// On an instance with no mail server and no organization yet, the first
+/// sign-up's link goes to the service's log, so whoever runs the instance
+/// can create the first organization. Only the log shows it, never an
+/// answer, and it is off once mail is configured or an organization
+/// exists, as on the hosted service.
+async fn log_first_sign_up(
+    state: &AppState,
+    email: &str,
+    sign_up: &SignUp,
+    url: &str,
+) -> Result<(), ApiError> {
+    if state.config.smtp_url.is_some() {
+        return Ok(());
+    }
+    let any = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM organizations) AS "any!""#)
+        .fetch_one(&state.db)
+        .await?;
+    if !any {
+        tracing::warn!(
+            "no mail server (TC_SMTP_URL) and no organization yet: to create {:?} as {email}, open {url} within {LINK_MINUTES} minutes",
+            sign_up.organization_name
+        );
+    }
+    Ok(())
 }
 
 /// How many links were asked for in the last hour for addresses that
@@ -230,11 +271,15 @@ async fn new_link(
 }
 
 /// A sign-in link for a member, as `tokencontroller sign-in-link` prints it:
-/// for instances without a mail server, and for screenshots on staging.
+/// for instances without a working mail server, and for screenshots on
+/// staging. For an address that is no member but signed up on this
+/// instance in the last day, a fresh sign-up link with the same answers:
+/// the first person on an instance whose mail does not work gets in.
 ///
 /// # Errors
 ///
-/// Fails if the address belongs to no member or a query fails.
+/// Fails if the address belongs to no member and has no recent sign-up,
+/// or a query fails.
 pub async fn link_for_member(db: &PgPool, config: &Config, email: &str) -> anyhow::Result<String> {
     let email = normalize_email(email).map_err(|error| anyhow::anyhow!("{error}"))?;
     let member = sqlx::query_scalar!(
@@ -243,13 +288,43 @@ pub async fn link_for_member(db: &PgPool, config: &Config, email: &str) -> anyho
     )
     .fetch_optional(db)
     .await?;
-    if member.is_none() {
-        anyhow::bail!("{email} is not a member of any organization on this instance");
-    }
-    let link = new_link(db, config, &email, None, false)
+    let sign_up = if member.is_some() {
+        None
+    } else {
+        let Some(sign_up) = pending_sign_up(db, &email).await? else {
+            anyhow::bail!(
+                "{email} is not a member of any organization on this instance and has not signed up in the last day: sign up at {}/signup first",
+                config.public_url
+            );
+        };
+        Some(sign_up)
+    };
+    let link = new_link(db, config, &email, sign_up.as_ref(), false)
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     Ok(link_url(config, &link.secret.token))
+}
+
+/// The answers of the newest sign-up from an address in the last day.
+async fn pending_sign_up(db: &PgPool, email: &str) -> anyhow::Result<Option<SignUp>> {
+    let row = sqlx::query!(
+        r#"SELECT sign_up_organization_name AS "organization_name!", sign_up_person_name,
+                  sign_up_reporting_currency, sign_up_manages
+           FROM sign_in_links
+           WHERE email = $1 AND sign_up_organization_name IS NOT NULL
+             AND created_at > now() - interval '1 day'
+           ORDER BY created_at DESC
+           LIMIT 1"#,
+        email
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|row| SignUp {
+        organization_name: row.organization_name,
+        person_name: row.sign_up_person_name,
+        reporting_currency: row.sign_up_reporting_currency,
+        manages: row.sign_up_manages.as_deref().and_then(Manages::from_db),
+    }))
 }
 
 fn link_url(config: &Config, token: &str) -> String {

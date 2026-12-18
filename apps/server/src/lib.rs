@@ -188,13 +188,15 @@ pub async fn seed() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A sign-in link for a member, for instances without a mail server and for
-/// screenshots on staging. Needs the same settings as the service.
+/// A sign-in link for a member, or a link that creates the organization of
+/// an address that signed up in the last day, for instances whose mail does
+/// not work and for screenshots on staging. Needs the same settings as the
+/// service.
 ///
 /// # Errors
 ///
 /// Fails if the configuration is incomplete, Postgres cannot be reached, or
-/// the address belongs to no member.
+/// the address belongs to no member and has no recent sign-up.
 pub async fn sign_in_link(email: &str) -> anyhow::Result<String> {
     // No log output: the link is the only thing on stdout, so scripts can
     // read it.
