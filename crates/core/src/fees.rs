@@ -140,6 +140,60 @@ pub(crate) fn provisioned_models(
     })
 }
 
+/// What one bill's fee pays of its messages' cost (ADR 0043): the part of
+/// a message's price-table cost that a report counts once, inside the fee,
+/// and leaves out of the cost beside it. A message of a provisioned model
+/// the bill names ran on the capacity, so the fee paid all of it. Of the
+/// other messages under the bill's contract in its range, the bill charged
+/// some as usage (a seat plan's extra usage, a cloud's on-demand usage)
+/// and the fee paid the rest; each carries its part of both by its cost.
+/// What it pays of all the messages together is the check's `covered`, so
+/// a contract's cost less this, plus its fee and what no message explains,
+/// is its bill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeePays {
+    /// The bill's contract.
+    pub contract: TagValue,
+    /// The bill's range.
+    pub range: DateRange,
+    /// The provisioned models the bill names, compared without case.
+    models: Vec<String>,
+    /// The cost of the bill's messages of no named model.
+    others: Money,
+    /// The part of `others` the bill charged as usage, not paid by the fee.
+    charged: Money,
+}
+
+impl FeePays {
+    /// What the fee pays of one line's cost: all of it for a named
+    /// provisioned model, else the line's cost less its part of what the
+    /// bill charged as usage. `None` for a line under another contract or
+    /// outside the bill's range.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a product does not fit.
+    pub fn of(&self, line: &Line) -> Result<Option<Money>, MoneyError> {
+        if line.contract() != Some(&self.contract) || !self.range.contains_moment(line.at) {
+            return Ok(None);
+        }
+        if self.models.contains(&line.model.model.to_lowercase()) {
+            return Ok(Some(line.amount));
+        }
+        let (Ok(charged), Ok(others)) = (
+            u64::try_from(self.charged.nanos()),
+            u64::try_from(self.others.nanos()),
+        ) else {
+            return Ok(Some(line.amount));
+        };
+        if others == 0 {
+            return Ok(Some(line.amount));
+        }
+        let charged = line.amount.checked_mul_ratio(charged, others)?;
+        line.amount.checked_sub(charged).map(Some)
+    }
+}
+
 /// The usage one fee is spread over.
 struct Base<'a> {
     contract: &'a TagValue,
@@ -317,6 +371,42 @@ impl State {
             .filter(|line| base.holds(line))
             .map(|line| line.amount);
         Money::sum(amounts, self.currency()).map(Some)
+    }
+
+    /// What a bill's fee pays of its messages (ADR 0043), for a bill whose
+    /// check knows what the fee covered: a flat contract's bill with a
+    /// known fee, or a metered bill with a fee of its own such as
+    /// provisioned throughput. `None` for any other bill. The bill must be
+    /// in the currency of the prices.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::CurrencyMismatch`] for a bill in another currency, or
+    /// [`MoneyError::Overflow`].
+    pub fn fee_pays(&self, bill: &Bill) -> Result<Option<FeePays>, MoneyError> {
+        let check = self.reconcile(bill)?;
+        let Some(covered) = check.covered else {
+            return Ok(None);
+        };
+        let terms = self.contracts().get(&check.contract);
+        let models = provisioned_models(bill, terms).unwrap_or_default();
+        let lines = self.lines();
+        let named = lines
+            .iter()
+            .filter(|line| {
+                line.contract() == Some(&check.contract)
+                    && bill.range.contains_moment(line.at)
+                    && models.contains(&line.model.model.to_lowercase())
+            })
+            .map(|line| line.amount);
+        let named = Money::sum(named, self.currency())?;
+        Ok(Some(FeePays {
+            others: check.messages.checked_sub(named)?,
+            charged: check.messages.checked_sub(covered)?,
+            contract: check.contract,
+            range: bill.range,
+            models,
+        }))
     }
 
     /// The fixed shares' values closed under their defaults, with the
@@ -1117,6 +1207,153 @@ mod tests {
             by(&fold(&events), "person", march()),
             vec![(some("tom"), usd("20"))]
         );
+    }
+
+    /// A March message on the api contract of another model, priced at
+    /// 10 a million when `priced`.
+    fn of_model(id: &str, model: &str, at: OffsetDateTime, millions: u64, sent: &[&str]) -> Event {
+        let mut event = message(id, "mara", at, millions, sent);
+        if let Record::Message(message) = &mut event.record {
+            message.model = ModelRef::new("anthropic", model);
+        }
+        event
+    }
+
+    fn price_of(model: &str) -> Event {
+        Event::new(
+            &format!("p-{model}"),
+            JANUARY,
+            Record::PriceRow(PriceRow {
+                provider: "anthropic".to_owned(),
+                model: model.to_owned(),
+                kind: TokenKind::INPUT,
+                per_million: usd("10"),
+                valid_from: date!(2026 - 01 - 01),
+                source: PriceSource::Managed,
+                contract: None,
+                attribute: None,
+            }),
+        )
+        .unwrap()
+    }
+
+    /// What `bill` pays of each line, by session, with `-` for none.
+    fn paid_by(state: &State, bill: &Bill) -> Vec<(String, String)> {
+        let pays = state.fee_pays(bill).unwrap().unwrap();
+        state
+            .lines()
+            .iter()
+            .map(|line| {
+                let paid = pays.of(line).unwrap();
+                (
+                    line.session_id.as_str().to_owned(),
+                    paid.map_or_else(
+                        || "-".to_owned(),
+                        |paid| paid.to_string().replace(" USD", ""),
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    fn last_bill(events: &[Event]) -> Bill {
+        let Some(Record::Bill(bill)) = events.last().map(|event| &event.record) else {
+            panic!("no bill");
+        };
+        bill.clone()
+    }
+
+    #[test]
+    fn a_fee_pays_its_provisioned_models_messages_whole() {
+        // On the api contract in March: Mara's 30 and Tom's 10 on demand,
+        // and 20 on the provisioned model the bill names. 150 billed, 100
+        // of it the fee: 50 on demand, 10 more than the on-demand messages.
+        let mut events = world(Some(flat(Some("100"), None)));
+        events.push(price_of("pt-arn"));
+        let at = datetime!(2026-03-20 10:00 UTC);
+        events.push(of_model("m5", "pt-arn", at, 2, &["contract=api"]));
+        // Out of the range, or under another contract: not the bill's.
+        let april = datetime!(2026-04-02 10:00 UTC);
+        events.push(of_model("m6", "pt-arn", april, 1, &["contract=api"]));
+        events.push(of_model("m7", "pt-arn", at, 1, &["contract=team"]));
+        events.push(provisioned("b1", march(), "100", &["PT-ARN"]));
+        let state = fold(&events);
+        let bill = last_bill(&events);
+        let check = state.reconcile(&bill).unwrap();
+        assert_eq!(check.covered, Some(usd("20")));
+        assert_eq!(check.unexplained, usd("10"));
+        let paid = paid_by(&state, &bill);
+        let of = |session: &str| {
+            paid.iter()
+                .find(|(id, _)| id == session)
+                .map(|(_, paid)| paid.clone())
+                .unwrap()
+        };
+        assert_eq!(of("m5"), "20.00");
+        assert_eq!(of("m1"), "0.00");
+        assert_eq!(of("m3"), "0.00");
+        for outside in ["m2", "m4", "m6", "m7"] {
+            assert_eq!(of(outside), "-", "{outside}");
+        }
+        // Cost less what the fee paid, with the fee and what no message
+        // explains, is the bill: 60 - 20 + 100 + 10.
+
+        // With 25 on demand, 15 of the 40 on-demand messages ran on the
+        // capacity too: each carries its part of it by its cost.
+        let mut events = events;
+        events.pop();
+        let mut short = provisioned("b2", march(), "100", &["pt-arn"]);
+        if let Record::Bill(bill) = &mut short.record {
+            bill.amount = usd("125");
+        }
+        events.push(short);
+        let state = fold(&events);
+        let bill = last_bill(&events);
+        assert_eq!(state.reconcile(&bill).unwrap().covered, Some(usd("35")));
+        let paid = paid_by(&state, &bill);
+        let of = |session: &str| {
+            paid.iter()
+                .find(|(id, _)| id == session)
+                .map(|(_, paid)| paid.clone())
+                .unwrap()
+        };
+        assert_eq!(of("m1"), "11.25");
+        assert_eq!(of("m3"), "3.75");
+        assert_eq!(of("m5"), "20.00");
+    }
+
+    #[test]
+    fn a_fee_pays_what_its_bill_did_not_charge_as_usage() {
+        // The seat plan's 105: 100 of fee, 5 of extra usage of Tom's 10.
+        let mut events = world(Some(flat(Some("100"), None)));
+        let mut seats = bill("b1", "team", march(), None);
+        if let Record::Bill(bill) = &mut seats.record {
+            bill.amount = usd("105");
+        }
+        events.push(seats);
+        let state = fold(&events);
+        let paid = paid_by(&state, &last_bill(&events));
+        assert!(paid.contains(&(some("m2"), some("5.00"))), "{paid:?}");
+        assert!(paid.contains(&(some("m1"), some("-"))), "{paid:?}");
+        // All the priced messages named, an unpriced one of another model
+        // pays nothing and divides nothing.
+        let mut events = world(Some(flat(None, None)));
+        let at = datetime!(2026-03-20 10:00 UTC);
+        events.push(of_model("m5", "unpriced", at, 1, &["contract=api"]));
+        events.push(provisioned("b2", march(), "100", &["claude-sonnet-4-5"]));
+        let state = fold(&events);
+        let paid = paid_by(&state, &last_bill(&events));
+        assert!(paid.contains(&(some("m5"), some("0.00"))), "{paid:?}");
+        assert!(paid.contains(&(some("m1"), some("30.00"))), "{paid:?}");
+        // A bill whose fee is not known pays nothing.
+        let mut events = world(Some(flat(None, None)));
+        events.push(bill("b3", "team", march(), None));
+        let state = fold(&events);
+        assert_eq!(state.fee_pays(&last_bill(&events)).unwrap(), None);
+        let mut events = world(Some(flat(None, None)));
+        events.push(bill("b4", "api", march(), None));
+        let state = fold(&events);
+        assert_eq!(state.fee_pays(&last_bill(&events)).unwrap(), None);
     }
 
     #[test]

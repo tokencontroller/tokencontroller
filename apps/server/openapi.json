@@ -5631,7 +5631,7 @@
           },
           "lines": {
             "type": "integer",
-            "description": "How many lines a cloud's export was summed from.",
+            "description": "How many usage lines a cloud's export was summed from, rows of the\nsame day, account and item added together. Credits and discounts\ncome off beside them and are not lines.",
             "minimum": 0
           },
           "provider": {
@@ -6369,7 +6369,7 @@
           },
           "paid_by_fees": {
             "type": "string",
-            "description": "The part of `total` the plans' fees already pay, the total of the\nrows' `paid_by_fees`.",
+            "description": "The part of `total` the fixed fees (seat plans, provisioned\nthroughput) already pay, the total of the rows' `paid_by_fees`.",
             "example": "400.00"
           },
           "rows": {
@@ -6461,7 +6461,7 @@
               "string",
               "null"
             ],
-            "description": "The part of `amount` a plan's fee in this report already pays: the\nprice-table cost of messages on a seat plan, less their part of the\nplan's extra usage. Left out of `with_fees`, so plan usage counts\nonce, inside the fee. `null` as `with_fees` is.",
+            "description": "The part of `amount` a fixed fee in this report already pays: the\nprice-table cost of messages on a seat plan, less their part of the\nplan's extra usage, and of messages of the provisioned models a\ncloud bill names. Left out of `with_fees`, so that usage counts\nonce, inside the fee. `null` as `with_fees` is.",
             "example": "400.00"
           },
           "seat_fees": {
@@ -7601,12 +7601,18 @@
         "description": "A message list with its as-of moment.",
         "required": [
           "as_of",
+          "currency",
           "messages"
         ],
         "properties": {
           "as_of": {
             "type": "string",
             "format": "date-time"
+          },
+          "currency": {
+            "type": "string",
+            "description": "The currency of every `cost`: the price table's, US dollars. Reports\nshow the same figures in the reporting currency.",
+            "example": "USD"
           },
           "messages": {
             "type": "array",
@@ -10199,12 +10205,18 @@
         "description": "A session list with its as-of moment.",
         "required": [
           "as_of",
+          "currency",
           "sessions"
         ],
         "properties": {
           "as_of": {
             "type": "string",
             "format": "date-time"
+          },
+          "currency": {
+            "type": "string",
+            "description": "The currency of every `cost`: the price table's, US dollars. Reports\nshow the same figures in the reporting currency.",
+            "example": "USD"
           },
           "sessions": {
             "type": "array",
@@ -10926,7 +10938,8 @@
           "no_person_cost",
           "no_person",
           "no_id",
-          "claimed"
+          "claimed",
+          "token_mismatches"
         ],
         "properties": {
           "claimed": {
@@ -10963,6 +10976,13 @@
             "format": "int64",
             "description": "Messages on _no person_.",
             "minimum": 0
+          },
+          "token_mismatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenMismatch"
+            },
+            "description": "Messages sent with an organization token for one person whose agent\nnamed another member, by person, attribute and id. They stay on the\ntoken's person."
           }
         }
       },
@@ -10989,6 +11009,47 @@
           "organization",
           "cli"
         ]
+      },
+      "TokenMismatch": {
+        "type": "object",
+        "description": "An id that named another member than the one an organization token for\none person was made for. The token decides: the messages stay on its\nperson. The id is worth a look: a shared token, a copied settings file,\nor a colleague's address typed by mistake.",
+        "required": [
+          "person",
+          "attribute",
+          "id",
+          "names",
+          "messages",
+          "hosts"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "Where the agent sent the id, such as `user.email`."
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The machines they came from, where the agent named one."
+          },
+          "id": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "names": {
+            "type": "string",
+            "description": "The email of the member the id names."
+          },
+          "person": {
+            "type": "string",
+            "description": "The email of the member the token was made for, who has the\nmessages."
+          }
+        }
       },
       "TokensInput": {
         "type": "object",

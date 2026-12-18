@@ -80,6 +80,9 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
   const claims = page.getByRole("table", { name: "Ids that named someone" });
   await expect(claims.locator("tr").filter({ hasText: "tom-lindqvist" }).getByText("unverified").filter({ visible: true })).toBeVisible();
+  // A token made for Tom whose agent sent Mara's address: the messages stay on Tom, and the id stands out.
+  const mismatches = page.getByRole("table", { name: "Tokens for one person that named someone else" });
+  await expect(mismatches.locator("tr").filter({ hasText: "Tom Lindqvist" }).getByText("m.ortner@kestrel.example").filter({ visible: true })).toBeVisible();
 
 });
 

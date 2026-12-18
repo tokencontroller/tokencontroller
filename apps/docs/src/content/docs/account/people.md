@@ -58,3 +58,5 @@ Some agents send no id at all: Codex or Gemini CLI on an API key, or Copilot CLI
 ## Ids that named someone {#claims}
 
 The ids an agent sends are not checked: anyone with the organization token can send a colleague's address. _Ids that named someone_ lists, per member, the ids by which telemetry named them and from how many machines, marked unverified. Telemetry sent with an [organization token for one person](/collect/telemetry#claims) is theirs by the token, and is not listed.
+
+When telemetry sent with a token for one person carries another member's id, such as Anna's token with `user.email` set to Markus's address, the messages stay on Anna: the token decides. _Tokens for one person that named someone else_ lists each such id with the token's person, the member the id names, the messages and the machines, so a token or settings file copied to someone else's machine stands out. Each message's `signals.resource.person_by` says how it found its person ([Messages](/reference/api/messages#person-by)).

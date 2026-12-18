@@ -52,6 +52,32 @@ An administrator adds this to Claude Code's managed settings. When you create an
 
 The exporter adds `/v1/metrics` and `/v1/logs` to the endpoint itself. Each model call is one message, from its log event. Of the metrics, counters such as commits and pull requests are kept as activities; the token and cost counters are left out, because the log events already count every call. `OTEL_METRICS_INCLUDE_REPOSITORY` adds the repository, a signal a rule can turn into the project.
 
+### Through a Claude apps gateway {#claude-apps-gateway}
+
+On Bedrock, Agent Platform or Foundry, Claude Code skips the managed settings an owner sets in claude.ai, and sends no email of its own. If your developers sign in to Claude Code through a self-hosted [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway) (`/login` with your company's single sign-on), the gateway solves both:
+
+- **The person.** In a session signed in through the gateway, Claude Code puts the signed-in email from your identity provider in `user.email`, the IdP subject in `user.id` and `identity.source: gateway-oidc` on every export, and ignores any `user.*` set through `OTEL_RESOURCE_ATTRIBUTES` ([Anthropic: standard attributes](https://code.claude.com/docs/en/monitoring-usage#standard-attributes)). Token Controller finds the member by that `user.email`, so nothing per person goes on any machine, and no person can type someone else's address.
+- **The settings.** The gateway delivers managed settings to its signed-in clients by IdP group, in place of claude.ai's ([Anthropic: server-managed settings](https://code.claude.com/docs/en/server-managed-settings#platform-availability)).
+
+Send the telemetry to Token Controller in one of two ways, in the gateway's `gateway.yaml` ([Anthropic: gateway telemetry](https://code.claude.com/docs/en/claude-apps-gateway-config#telemetry)):
+
+- **Relayed by the gateway.** Add Token Controller as a destination with logs on: each model call is a log event, and the gateway relays only metrics unless a destination opts into logs. The gateway adds `/v1/logs` and `/v1/metrics` to the URL.
+
+  ```yaml
+  telemetry:
+    forward_to:
+      - url: https://app.tokencontroller.com/api/v1/ingest/otlp
+        headers:
+          Authorization: Bearer ${TC_ORG_TOKEN}
+        metrics: true
+        logs: true
+  ```
+
+  Set `listen.public_url` too: with both, the gateway switches telemetry on in every signed-in client by itself.
+- **Straight from each session.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` from the block above in the `env` of a managed policy in `gateway.yaml`, with `OTEL_LOGS_EXPORTER` set to `otlp` ([Anthropic: export directly to your collector](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector)). This needs Claude Code 2.1.265 or later on each machine; older clients keep using the relay.
+
+One shared organization token is enough either way: the gateway's sign-in, not the token, names the person. Token Controller still treats `user.email` as an id the agent sent ([below](#claims)), because anyone who holds the token could send any address; keep the token in the gateway's configuration, not on developers' machines. To price regional calls, add `cloud.region` under the gateway's `telemetry.resource_attributes` when all its traffic goes to one region ([Regions](#regions)). Events Claude Code logs before a developer signs in carry no gateway identity and land on _no person_; model calls come after sign-in.
+
 ### Web searches {#web-search}
 
 Claude Code's web search tool runs each search in a side call to a small model, and the provider charges every search on top of that call's tokens: 0.01 US dollars on Anthropic. Both parts land on the session:
@@ -140,6 +166,8 @@ A message that names no member is on the person **no person**: never on whoever 
 ### An id is a claim; a token for one person is proof {#claims}
 
 Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out.
+
+Each message says how it found its person in the signal `person_by`: `token`, or the attribute that named the member, such as `user.email` ([Messages](/reference/api/messages#person-by)). When a token for one person arrives with another member's id, the messages stay on the token's person and _People_ lists the id under _Tokens for one person that named someone else_.
 
 Where that matters, create an **organization token for one person** under _Settings_ > _Create a token_, and put that token, instead of the shared one, on the person's machine. Everything sent with it is theirs, whatever ids the agent sends, and from then on the shared token cannot name them ([below](#token-helper)). A token for one person on a shared machine puts everyone's use on that person.
 
@@ -245,6 +273,7 @@ Each person's machine needs its own value. Set it in that person's environment, 
 | Agent | Without a setting it sends | Set this per person |
 | --- | --- | --- |
 | Claude Code, claude.ai or Console sign-in | The email it is signed in with | Nothing, when that is the member's email. Otherwise add the login as an other id, or set `enduser.id` |
+| Claude Code signed in through a [Claude apps gateway](#claude-apps-gateway) | The email from your identity provider | Nothing, when that is the member's email. Otherwise add it as an other id |
 | Claude Code with an API key, Bedrock, Agent Platform or Foundry | No email | `OTEL_RESOURCE_ATTRIBUTES=enduser.id=m.ortner@kestrel.example` in the `env` of its managed settings file |
 | Codex CLI with an API key | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
 | Gemini CLI with an API key or Vertex AI | No email | `OTEL_RESOURCE_ATTRIBUTES=user.email=m.ortner@kestrel.example` in the environment |
@@ -253,7 +282,7 @@ Each person's machine needs its own value. Set it in that person's environment, 
 
 The value takes no spaces, quotes, commas or semicolons. Several attributes go in one variable, separated by commas.
 
-<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Agent Platform and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. Codex lets an administrator enforce its telemetry settings in <code>/etc/codex/requirements.toml</code> or the macOS MDM profile, with the shared token or, through <code>headers_helper</code>, a token for each person (see <a href="#codex-per-person">Codex with a token for each person</a>); Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy, which on Copilot Business without GitHub Enterprise comes from your device management tool or a file (<code>/etc/github-copilot/managed-settings.json</code> on Linux, <code>/Library/Application Support/GitHubCopilot/managed-settings.json</code> on macOS, <code>%ProgramFiles%\GitHubCopilot\managed-settings.json</code> on Windows; owned by root and writable by nobody else, see <a href="#copilot-per-person">Copilot with a token for each person</a>). Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment. Codex, Claude Code and Copilot CLI hold to their managed settings; Gemini CLI's can be switched off by the person (<a href="#gemini-cli">not enforced</a>).</div>
+<div class="note"><b>For administrators.</b> Claude Code reads a managed settings file deployed to each machine (see Anthropic's <a href="https://code.claude.com/docs/en/managed-settings">managed settings</a>); put the person's <code>enduser.id</code> in its <code>env</code>. Settings an owner sets in claude.ai reach every member alike. That is enough for people signed in to Claude Code with a Claude account: Claude Code then sends each person's own <code>user.email</code> by itself, so nothing per person is needed when that is their member email (add it as an other id when it is not). Claude Code skips claude.ai settings on Bedrock, Agent Platform and Foundry, and an API key sends no email; there, put the person's <code>enduser.id</code> in a managed settings file on their machine. A self-hosted <a href="#claude-apps-gateway">Claude apps gateway</a> replaces both: it delivers the managed settings and signs each person in with your identity provider. Codex lets an administrator enforce its telemetry settings in <code>/etc/codex/requirements.toml</code> or the macOS MDM profile, with the shared token or, through <code>headers_helper</code>, a token for each person (see <a href="#codex-per-person">Codex with a token for each person</a>); Gemini CLI reads a system settings file (<code>/etc/gemini-cli/settings.json</code> on Linux, <code>/Library/Application Support/GeminiCli/settings.json</code> on macOS, <code>C:\ProgramData\gemini-cli\settings.json</code> on Windows); Copilot CLI takes an enterprise-managed telemetry policy, which on Copilot Business without GitHub Enterprise comes from your device management tool or a file (<code>/etc/github-copilot/managed-settings.json</code> on Linux, <code>/Library/Application Support/GitHubCopilot/managed-settings.json</code> on macOS, <code>%ProgramFiles%\GitHubCopilot\managed-settings.json</code> on Windows; owned by root and writable by nobody else, see <a href="#copilot-per-person">Copilot with a token for each person</a>). Those files hold the ingest URL and token for everyone; the person's address still comes from their own environment. Codex, Claude Code and Copilot CLI hold to their managed settings; Gemini CLI's can be switched off by the person (<a href="#gemini-cli">not enforced</a>).</div>
 
 ## Resource attributes are signals {#tags}
 
@@ -273,7 +302,7 @@ On Agent Platform and Azure a model costs more in a region than on the global en
 "OTEL_RESOURCE_ATTRIBUTES": "cloud.region=europe-west1"
 ```
 
-Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
+Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Claude Code can send one model to another region than `CLOUD_ML_REGION` with that model's `VERTEX_REGION_CLAUDE_*` variable, such as `VERTEX_REGION_CLAUDE_HAIKU_4_5=us-east5` beside `CLOUD_ML_REGION=global` ([Anthropic: region configuration](https://code.claude.com/docs/en/google-vertex-ai#region-configuration)). That machine then calls two regions while `cloud.region` holds one, so that model's messages are priced at the region in `cloud.region`: global against regional differs by 10 percent, which the check shows as what no message explains. Keep every model of a machine on one region where the price matters. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
 
 ## What telemetry sees, and what it does not {#sees}
 
