@@ -424,12 +424,7 @@ pub async fn kind_of(
 ///
 /// [`ApiError::BadRequest`] naming the first unknown name.
 pub async fn check_names(db: &PgPool, organization_id: Uuid, tags: &Tags) -> Result<(), ApiError> {
-    let known = sqlx::query_scalar!(
-        "SELECT name FROM tag_names WHERE organization_id = $1",
-        organization_id
-    )
-    .fetch_all(db)
-    .await?;
+    let known = known_names(db, organization_id).await?;
     for (name, _) in tags.iter() {
         let built_in =
             name.as_str() == "person" || *name == tokencontroller_core::TagName::contract();
@@ -440,6 +435,21 @@ pub async fn check_names(db: &PgPool, organization_id: Uuid, tags: &Tags) -> Res
         }
     }
     Ok(())
+}
+
+/// The tag and attribute names on record for an organization, without
+/// the built-in `person` and `contract`.
+///
+/// # Errors
+///
+/// [`ApiError`] when the database cannot be read.
+pub async fn known_names(db: &PgPool, organization_id: Uuid) -> Result<Vec<String>, ApiError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT name FROM tag_names WHERE organization_id = $1",
+        organization_id
+    )
+    .fetch_all(db)
+    .await?)
 }
 
 /// The tags among `tags` whose value is not on record, as `name: key`

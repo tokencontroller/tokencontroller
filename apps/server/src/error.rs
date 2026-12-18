@@ -14,6 +14,10 @@ pub enum ApiError {
     BadRequest(String),
     #[error("sign in first")]
     Unauthorized,
+    /// A bearer token that is no token of the service: mistyped, revoked
+    /// or of another instance.
+    #[error("this token is not valid or was revoked; create one under Settings > API tokens")]
+    InvalidToken,
     #[error("your role cannot do this")]
     Forbidden,
     /// A capability the caller's grants do not cover; the message names it.
@@ -47,7 +51,7 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::InvalidToken => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::NoCapability(_) => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
@@ -62,7 +66,7 @@ impl ApiError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
-            Self::Unauthorized => "unauthorized",
+            Self::Unauthorized | Self::InvalidToken => "unauthorized",
             Self::Forbidden | Self::NoCapability(_) => "forbidden",
             Self::NotFound => "not_found",
             Self::Conflict(_) => "conflict",

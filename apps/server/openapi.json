@@ -1099,7 +1099,7 @@
         "tags": [
           "plans"
         ],
-        "summary": "Ask any estimator for an estimate: the classifier from `work` and the\nhistory of every tag value, or yourself by sending `median` and, if you\nlike, `distribution`. Any token can ask. Needs plan on the tag set\nwhen one is given.",
+        "summary": "Ask any estimator for an estimate: the classifier from `work` and the\nhistory of every tag value, or yourself by sending `median` and, if you\nlike, `distribution`. A signed-in person (also through `tc connect`) or\na service token asks, as for `POST /token-entries`; the service token's\ncreator is the estimator. Needs plan on the tag set when one is given.",
         "operationId": "add_estimate",
         "requestBody": {
           "content": {
@@ -1130,7 +1130,18 @@
               }
             }
           },
+          "401": {
+            "description": "No token, or a token that is not valid or was revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "403": {
+            "description": "A read or organization token, or no plan on the tag set; the message names what is needed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3097,7 +3108,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "A filter, such as `client:acme,team:web`.",
+            "description": "A filter, such as `client:acme,team:web`: tag or attribute names,\n`person` and `contract`. The cost report also takes\n`agent_harness`, `agent_name`, `model` and `label`. Any other name\nis refused with the names there are.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3223,7 +3234,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "A filter, such as `client:acme,team:web`.",
+            "description": "A filter, such as `client:acme,team:web`: tag or attribute names,\n`person` and `contract`. The cost report also takes\n`agent_harness`, `agent_name`, `model` and `label`. Any other name\nis refused with the names there are.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3349,7 +3360,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "A filter, such as `client:acme,team:web`.",
+            "description": "A filter, such as `client:acme,team:web`: tag or attribute names,\n`person` and `contract`. The cost report also takes\n`agent_harness`, `agent_name`, `model` and `label`. Any other name\nis refused with the names there are.",
             "required": false,
             "schema": {
               "type": "string"

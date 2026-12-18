@@ -57,6 +57,19 @@ pub enum CredentialKind {
     Organization,
 }
 
+impl CredentialKind {
+    /// The credential as an error message names it.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Session => "a signed-in person (the web app, or tc connect's tc_cli_ token)",
+            Self::Service => "a service token (tc_svc_)",
+            Self::Read => "a read token (tc_read_)",
+            Self::Organization => "the organization token (tc_org_)",
+        }
+    }
+}
+
 impl Credential {
     #[must_use]
     pub const fn kind(self) -> CredentialKind {
@@ -111,16 +124,22 @@ impl Caller {
         }
     }
 
-    /// Refuses callers whose credential is not one of `kinds`.
+    /// Refuses callers whose credential is not one of `kinds`, naming the
+    /// credentials the call takes.
     ///
     /// # Errors
     ///
-    /// [`ApiError::Forbidden`] for any other credential.
+    /// [`ApiError::NoCapability`] for any other credential.
     pub fn require_credential(&self, kinds: &[CredentialKind]) -> Result<(), ApiError> {
         if kinds.contains(&self.credential.kind()) {
             Ok(())
         } else {
-            Err(ApiError::Forbidden)
+            let takes: Vec<&str> = kinds.iter().map(|kind| kind.words()).collect();
+            Err(ApiError::NoCapability(format!(
+                "{} cannot make this call; it takes {}",
+                self.credential.kind().words(),
+                takes.join(" or ")
+            )))
         }
     }
 
@@ -223,7 +242,7 @@ pub async fn signed_in(state: &AppState, headers: &HeaderMap) -> Result<Option<C
     }
     match authenticate(headers, state).await {
         Ok(caller) if caller.credential.kind() == CredentialKind::Session => Ok(Some(caller)),
-        Ok(_) | Err(ApiError::Unauthorized) => Ok(None),
+        Ok(_) | Err(ApiError::Unauthorized | ApiError::InvalidToken) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -276,10 +295,19 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<Caller, A
         ]
         .into_iter()
         .find(|(prefix, _)| token.starts_with(prefix));
+        // A bearer token the service does not know asks for no sign-in: it
+        // is mistyped, revoked, expired or of another instance.
         return match kind {
             Some((_, kind)) => api_token(state, token, kind).await,
-            None if token.starts_with(secret::CLI) => session(state, token, false).await,
-            None => Err(ApiError::Unauthorized),
+            None if token.starts_with(secret::CLI) => {
+                session(state, token, false)
+                    .await
+                    .map_err(|error| match error {
+                        ApiError::Unauthorized => ApiError::InvalidToken,
+                        other => other,
+                    })
+            }
+            None => Err(ApiError::InvalidToken),
         };
     }
     match session_cookie(headers) {
@@ -358,7 +386,7 @@ async fn api_token(state: &AppState, token: &str, kind: &str) -> Result<Caller, 
     )
     .fetch_optional(&state.db)
     .await?
-    .ok_or(ApiError::Unauthorized)?;
+    .ok_or(ApiError::InvalidToken)?;
     let credential = match kind {
         "service" => Credential::Service { token_id: row.id },
         "read" => Credential::Read { token_id: row.id },
