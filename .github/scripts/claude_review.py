@@ -67,14 +67,25 @@ def comments() -> list[dict]:
     return [c for page in pages for c in page]
 
 
-def earlier_verdict() -> str | None:
-    prefix = MARKER.format(sha=SHA, verdict="")
+def earlier_review() -> tuple[str | None, str]:
+    """The verdict this commit was reviewed with already, and when it was posted."""
+    prefix = MARKER.split("{verdict}")[0].format(sha=SHA)
     for comment in comments():
         body = comment.get("body") or ""
         start = body.find(prefix)
         if start >= 0:
-            return body[start + len(prefix):].split(" -->", 1)[0].strip()
-    return None
+            verdict = body[start + len(prefix):].split(" -->", 1)[0].strip()
+            return verdict, comment.get("created_at") or ""
+    return None, ""
+
+
+def auto_merge_since() -> str | None:
+    """When auto merge was switched on, or None when it is off."""
+    view = json.loads(gh("pr", "view", PR, "--repo", REPO, "--json", "autoMergeRequest"))
+    request = view.get("autoMergeRequest")
+    if not request:
+        return None
+    return request.get("enabledAt") or ""
 
 
 def auto_merge_on() -> bool:
@@ -132,18 +143,22 @@ def before() -> int:
     if "review-waived" in labels:
         print("Label review-waived: the review does not block this pull request")
         return arm("waived")
-    verdict = earlier_verdict()
+    verdict, reviewed_at = earlier_review()
     if verdict == "bug":
         print("This commit was reviewed already: bug")
         output(mode="none", verdict=verdict)
         return 1
     if verdict == "needs-jan":
-        # Auto merge on for a commit already reviewed needs-jan means the
-        # owning thread switched it on with Jan's words; leave it alone. The
-        # fresh verdict in after() is what switches off an earlier commit's.
-        print("This commit was reviewed already: needs Jan; auto merge left as it is")
         output(mode="none", verdict=verdict)
-        return 0
+        # Auto merge switched on after the needs-jan summary was posted is the
+        # owning thread acting on Jan's words: leave it alone. Auto merge from
+        # before it (an earlier commit's) must not merge this commit.
+        since = auto_merge_since()
+        if since and reviewed_at and since > reviewed_at:
+            print("This commit was reviewed already: needs Jan; auto merge was switched on"
+                  " after the review, so it stays on")
+            return 0
+        return keep_off("This commit was reviewed already: needs Jan")
     if verdict in {"clean", "skipped", "unfinished"}:
         print(f"This commit was reviewed already: {verdict}")
         return arm(verdict)
