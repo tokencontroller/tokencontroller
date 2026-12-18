@@ -110,6 +110,43 @@ impl From<StoredModelRef> for ModelRef {
     }
 }
 
+/// `LiteLLM`'s route prefixes, which it puts in front of a model to say
+/// which provider it calls (`bedrock/anthropic.claude-sonnet-5`), and our
+/// name of that provider, as `scripts/prices/update.py` maps them.
+pub const LITELLM_ROUTES: [(&str, &str); 9] = [
+    ("anthropic", "anthropic"),
+    ("openai", "openai"),
+    ("gemini", "google"),
+    ("vertex_ai", "gcp_vertex"),
+    ("bedrock", "aws_bedrock"),
+    ("bedrock_converse", "aws_bedrock"),
+    ("azure", "azure_foundry"),
+    ("azure_ai", "azure_foundry"),
+    ("github_copilot", "github"),
+];
+
+/// `LiteLLM`'s Bedrock routes name the API after the provider prefix too:
+/// `bedrock/converse/<model>`, `bedrock/invoke/<model>`.
+const BEDROCK_APIS: [&str; 2] = ["converse/", "invoke/"];
+
+/// The provider a `LiteLLM` route prefix names and the model behind it,
+/// such as `aws_bedrock` and `us.anthropic.claude-sonnet-5` for
+/// `bedrock/us.anthropic.claude-sonnet-5`. `None` for a name without one.
+#[must_use]
+pub fn litellm_route(model: &str) -> Option<(&'static str, &str)> {
+    let (route, rest) = model.split_once('/')?;
+    let (_, provider) = LITELLM_ROUTES.iter().find(|(name, _)| *name == route)?;
+    let rest = if *provider == "aws_bedrock" {
+        BEDROCK_APIS
+            .iter()
+            .find_map(|api| rest.strip_prefix(api))
+            .unwrap_or(rest)
+    } else {
+        rest
+    };
+    Some((*provider, rest)).filter(|(_, rest)| !rest.is_empty())
+}
+
 impl ModelRef {
     /// A model with the provider that charges for it.
     #[must_use]
@@ -122,6 +159,25 @@ impl ModelRef {
         Self {
             provider: Some(provider.to_owned()),
             model: model.to_owned(),
+        }
+    }
+
+    /// A model as `LiteLLM` reports it: a known route in front of the name
+    /// (`bedrock/us.anthropic.claude-sonnet-5`) is the model behind it,
+    /// under the provider the route names, when the sender reported that
+    /// provider or none. The route is `LiteLLM`'s own word for who served
+    /// the call, not a guess from the model's name (ADR 0028), so only a
+    /// `LiteLLM` sender's names are read this way: an `OpenRouter` name
+    /// such as `anthropic/claude-sonnet-5` is a model of its own.
+    #[must_use]
+    pub fn from_litellm(provider: Option<&str>, model: &str) -> Self {
+        match (provider, litellm_route(model)) {
+            (None, Some((routed, rest))) => Self::new(routed, rest),
+            (Some(provider), Some((routed, rest))) if provider == routed => {
+                Self::new(provider, rest)
+            }
+            (Some(provider), _) => Self::new(provider, model),
+            (None, None) => Self::unreported(model),
         }
     }
 
@@ -252,6 +308,12 @@ pub const REGION_SIGNAL: &str = "cloud.region";
 /// tier is priced only at that tier's rows ([`crate::price::priced_names`]).
 pub const SERVICE_TIER_SIGNAL: &str = "service_tier";
 
+/// The signal that names `OpenAI`'s background completion window, as the
+/// request's `background_options.completion_window` gives it: `2h` or `8h`
+/// is a discounted window, priced at that window's rows like a service
+/// tier; `soonest` is the standard price.
+pub const COMPLETION_WINDOW_SIGNAL: &str = "completion_window";
+
 impl Message {
     /// The key a message is counted under: its session and message ids.
     #[must_use]
@@ -287,20 +349,28 @@ impl Message {
     }
 
     /// The service tier that served the call, when the sender said: the
-    /// signal [`SERVICE_TIER_SIGNAL`], as sent. Prices of that tier are
-    /// the only ones that count for it.
+    /// signal [`SERVICE_TIER_SIGNAL`], as sent. On a standard tier, or with
+    /// none, a discounted completion window ([`COMPLETION_WINDOW_SIGNAL`],
+    /// `2h` or `8h`) is the tier, as `OpenAI` bills it. Prices of that tier
+    /// are the only ones that count for it.
     #[must_use]
     pub fn service_tier(&self) -> Option<&str> {
+        let tier = self.signal(SERVICE_TIER_SIGNAL);
+        if crate::price::tier_name(tier).is_some() {
+            return tier;
+        }
+        self.signal(COMPLETION_WINDOW_SIGNAL)
+            .filter(|window| crate::price::tier_name(Some(window)).is_some())
+            .or(tier)
+    }
+
+    /// A signal by name: its text as sent, or the resource attribute.
+    fn signal(&self, name: &str) -> Option<&str> {
         self.signals
             .other
-            .get(SERVICE_TIER_SIGNAL)
+            .get(name)
             .and_then(serde_json::Value::as_str)
-            .or_else(|| {
-                self.signals
-                    .resource
-                    .get(SERVICE_TIER_SIGNAL)
-                    .map(String::as_str)
-            })
+            .or_else(|| self.signals.resource.get(name).map(String::as_str))
     }
 }
 
@@ -345,6 +415,113 @@ mod tests {
             .other
             .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!(2));
         assert_eq!(sent.service_tier(), Some("flex"));
+    }
+
+    #[test]
+    fn a_litellm_route_in_front_of_the_model_names_its_provider() {
+        let routed = |provider: Option<&str>, model: &str| {
+            let model = ModelRef::from_litellm(provider, model);
+            (model.provider, model.model)
+        };
+        let some = |provider: &str, model: &str| (Some(provider.to_owned()), model.to_owned());
+        assert_eq!(
+            routed(Some("aws_bedrock"), "bedrock/us.anthropic.claude-sonnet-5"),
+            some("aws_bedrock", "us.anthropic.claude-sonnet-5")
+        );
+        assert_eq!(
+            routed(None, "bedrock/converse/anthropic.claude-sonnet-5"),
+            some("aws_bedrock", "anthropic.claude-sonnet-5")
+        );
+        assert_eq!(
+            routed(None, "bedrock/invoke/anthropic.claude-sonnet-5"),
+            some("aws_bedrock", "anthropic.claude-sonnet-5")
+        );
+        assert_eq!(
+            routed(Some("gcp_vertex"), "vertex_ai/claude-sonnet-5"),
+            some("gcp_vertex", "claude-sonnet-5")
+        );
+        assert_eq!(
+            routed(None, "azure/gpt-6.2-sol"),
+            some("azure_foundry", "gpt-6.2-sol")
+        );
+        assert_eq!(
+            routed(None, "anthropic/claude-sonnet-5"),
+            some("anthropic", "claude-sonnet-5")
+        );
+        // The provider the sender reported wins: another provider's route
+        // stays part of the name, never a second provider.
+        assert_eq!(
+            routed(Some("anthropic"), "vertex_ai/claude-sonnet-5"),
+            some("anthropic", "vertex_ai/claude-sonnet-5")
+        );
+        // A name without a known route, or with nothing behind it, is the
+        // name as sent.
+        assert_eq!(
+            routed(None, "acme/mystery-1"),
+            (None, "acme/mystery-1".to_owned())
+        );
+        assert_eq!(routed(None, "bedrock/"), (None, "bedrock/".to_owned()));
+        assert_eq!(
+            routed(None, "claude-sonnet-5"),
+            (None, "claude-sonnet-5".to_owned())
+        );
+        assert_eq!(litellm_route("bedrock/invoke/"), None);
+        assert_eq!(
+            litellm_route("vertex_ai/converse/x"),
+            Some(("gcp_vertex", "converse/x"))
+        );
+    }
+
+    #[test]
+    fn only_a_litellm_name_has_its_route_read() {
+        // Any other sender's name keeps what is in front of it.
+        assert_eq!(
+            ModelRef::new("openrouter", "anthropic/claude-sonnet-5").model,
+            "anthropic/claude-sonnet-5"
+        );
+        assert_eq!(
+            ModelRef::new("aws_bedrock", "bedrock/anthropic.claude-sonnet-5").model,
+            "bedrock/anthropic.claude-sonnet-5"
+        );
+        assert_eq!(
+            ModelRef::new("anthropic", "anthropic/claude-sonnet-5").model,
+            "claude-sonnet-5"
+        );
+    }
+
+    #[test]
+    fn a_discounted_completion_window_is_the_tier_of_a_standard_call() {
+        let mut sent = message("m1");
+        sent.signals
+            .other
+            .insert(COMPLETION_WINDOW_SIGNAL.to_owned(), serde_json::json!("8h"));
+        assert_eq!(sent.service_tier(), Some("8h"));
+        // OpenAI's standard tier names leave the window in charge.
+        sent.signals
+            .other
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!("default"));
+        assert_eq!(sent.service_tier(), Some("8h"));
+        // The undiscounted window is the standard price: the tier as sent.
+        sent.signals.other.insert(
+            COMPLETION_WINDOW_SIGNAL.to_owned(),
+            serde_json::json!("soonest"),
+        );
+        assert_eq!(sent.service_tier(), Some("default"));
+        // A tier of its own wins over the window.
+        sent.signals
+            .other
+            .insert(COMPLETION_WINDOW_SIGNAL.to_owned(), serde_json::json!("2h"));
+        sent.signals
+            .other
+            .insert(SERVICE_TIER_SIGNAL.to_owned(), serde_json::json!("batch"));
+        assert_eq!(sent.service_tier(), Some("batch"));
+        // A window sent as a resource attribute counts too.
+        let mut resource = message("m2");
+        resource
+            .signals
+            .resource
+            .insert(COMPLETION_WINDOW_SIGNAL.to_owned(), "2h".to_owned());
+        assert_eq!(resource.service_tier(), Some("2h"));
     }
 
     #[test]

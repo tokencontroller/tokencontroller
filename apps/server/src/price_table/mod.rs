@@ -781,7 +781,7 @@ mod tests {
         // Names with anything else in front are still left out. A service
         // tier may stand in front of the region (ADR 0035).
         // A long prompt's threshold stands in front of both (ADR 0037).
-        let tiers = ["batch", "flex", "fast", "ultrafast"];
+        let tiers = ["batch", "flex", "fast", "ultrafast", "2h", "8h"];
         for row in &rows {
             let name = tokencontroller_core::long_prompt_name(&row.model)
                 .map_or(row.model.as_str(), |(_, rest)| rest);
@@ -987,6 +987,51 @@ mod tests {
                 "{provider} {model}"
             );
         }
+    }
+
+    #[test]
+    fn openais_completion_windows_are_priced_below_standard() {
+        let mut table = tokencontroller_core::PriceTable::new(Currency::USD);
+        for row in built_in().unwrap() {
+            if row.provider == "openai" {
+                table.insert(row).unwrap();
+            }
+        }
+        let at = time::macros::datetime!(2026-12-17 10:00 UTC);
+        let cost = |model: &str, tier: Option<&str>, tokens: &[(TokenKind, u64)]| {
+            let counts: tokencontroller_core::TokenCounts = tokens.iter().cloned().collect();
+            table
+                .cost_for(
+                    Some(&counts),
+                    tokencontroller_core::Priced::model(Some("openai"), model).in_tier(tier),
+                    at,
+                    None,
+                    &tokencontroller_core::Tags::new(),
+                )
+                .unwrap()
+                .amount
+                .map(json::money_exact)
+        };
+        // OpenAI's pricing page: gpt-6.2-sol is 2.00 and 10.00 per million
+        // at Standard; the 2-hour window is 30 percent below, the 8-hour 40.
+        let call = [(TokenKind::INPUT, 100_000), (TokenKind::OUTPUT, 10_000)];
+        assert_eq!(cost("gpt-6.2-sol", None, &call).as_deref(), Some("0.3"));
+        assert_eq!(
+            cost("gpt-6.2-sol", Some("2h"), &call).as_deref(),
+            Some("0.21")
+        );
+        assert_eq!(
+            cost("gpt-6.2-sol", Some("8h"), &call).as_deref(),
+            Some("0.18")
+        );
+        // Over 272,000 prompt tokens the window takes off the long rates.
+        let long = [(TokenKind::INPUT, 300_000), (TokenKind::OUTPUT, 10_000)];
+        assert_eq!(
+            cost("gpt-6.2-sol", Some("8h"), &long).as_deref(),
+            Some("0.81")
+        );
+        // A model OpenAI names no window for stays not priced yet.
+        assert_eq!(cost("gpt-5.4", Some("8h"), &call), None);
     }
 
     #[test]

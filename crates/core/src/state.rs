@@ -35,7 +35,9 @@ use crate::event::{DateRange, Event, EventId, Record};
 use crate::message::{Message, MessageId, ModelRef, SessionId};
 use crate::money::{Currency, Money, MoneyError};
 use crate::plan::{Share, ShareSum, share_sums};
-use crate::price::{CostLabel, MessageCost, PriceTable, Priced, date_of};
+use crate::price::{
+    CostLabel, MessageCost, PriceTable, Priced, date_of, not_priced_name, tier_name,
+};
 use crate::rules::{Rule, per_tag_name};
 use crate::split::{AssignedBy, Label, Split, SplitError, SplitPart, SplitTarget};
 use crate::submit::{Decision, Submission, SubmissionStatus};
@@ -220,6 +222,10 @@ pub struct MessageCostLine {
     pub contract_by: Option<ContractBy>,
     /// The agent's own figure, kept as a fact.
     pub reported_cost: Option<Money>,
+    /// The service tier it was priced at, when not the standard one, such
+    /// as `batch` or `8h` ([`crate::price::tier_name`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
 }
 
 /// The log folded as of a moment.
@@ -804,6 +810,7 @@ impl State {
                 contract,
                 contract_by,
                 reported_cost: message.value.reported_cost,
+                tier: tier_name(message.value.service_tier()),
             },
             terms.map(|terms| terms.kind),
         ))
@@ -980,24 +987,26 @@ impl State {
             if !seen.insert(line.key()) {
                 continue;
             }
-            match line.cost_label {
-                CostLabel::Priced => {}
-                CostLabel::CountError => {
-                    cost.count_errors.insert(line.key());
-                }
-                CostLabel::NotPricedYet => {
-                    cost.not_priced_models.insert(line.model.clone());
-                }
-            }
-            if let Some(message) = self
+            let message = self
                 .costs
                 .binary_search_by(|cost_line| {
                     (&cost_line.session_id, &cost_line.message_id)
                         .cmp(&(&line.session_id, &line.message_id))
                 })
                 .ok()
-                .and_then(|index| self.costs.get(index))
-            {
+                .and_then(|index| self.costs.get(index));
+            match line.cost_label {
+                CostLabel::Priced => {}
+                CostLabel::CountError => {
+                    cost.count_errors.insert(line.key());
+                }
+                CostLabel::NotPricedYet => {
+                    let tier = message.and_then(|message| message.tier.as_deref());
+                    cost.not_priced_models
+                        .insert(not_priced_name(&line.model, tier));
+                }
+            }
+            if let Some(message) = message {
                 cost.unpriced_kinds
                     .extend(message.cost.unpriced_kinds.iter().cloned());
                 if line.cost_label == CostLabel::NotPricedYet {
@@ -2321,6 +2330,39 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_message_of_a_tier_with_no_rows_names_the_tier_it_misses() {
+        let mut events = worked_month();
+        let mut windowed = message("S7", "1", "tom", datetime!(2026-03-14 10:00 UTC), 1);
+        windowed.signals.other.insert(
+            crate::message::COMPLETION_WINDOW_SIGNAL.to_owned(),
+            serde_json::json!("8h"),
+        );
+        events.push(event(
+            "m7",
+            datetime!(2026-03-14 11:00 UTC),
+            Record::Message(Box::new(windowed)),
+        ));
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let cost = state.cost(&Filter::default(), march()).unwrap();
+        let named: Vec<String> = cost
+            .not_priced_models
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            named,
+            vec!["anthropic/claude-sonnet-4-5 (service tier 8h)".to_owned()]
+        );
+        let line = state
+            .message_costs()
+            .iter()
+            .find(|line| line.session_id.as_str() == "S7")
+            .unwrap();
+        assert_eq!(line.tier.as_deref(), Some("8h"));
+        assert_eq!(line.cost.label, CostLabel::NotPricedYet);
     }
 
     #[test]

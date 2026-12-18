@@ -1816,6 +1816,25 @@ async fn openai_cache_writes_and_service_tiers_have_prices(pool: PgPool) {
     assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
     assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
     assert_eq!(answer.json["not_priced_yet"], 1, "{}", answer.json);
+
+    // A background call in the 8-hour completion window, as the request's
+    // `background_options.completion_window` names it: 40 percent below
+    // Standard. `service_tier: "8h"` reads the same.
+    let mut windowed = openai_cache_write_call("resp_kestrel8h", Some("default"));
+    windowed["signals"]["completion_window"] = json!("8h");
+    let answer = post_json(&kestrel, &windowed).await.unwrap();
+    assert_eq!(answer.json["cost"], "0.1368", "{}", answer.json);
+    let answer = post_json(
+        &kestrel,
+        &openai_cache_write_call("resp_kestrel8htier", Some("8h")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.json["cost"], "0.1368", "{}", answer.json);
+    let mut windowed = openai_cache_write_call("resp_kestrel2h", None);
+    windowed["signals"]["completion_window"] = json!("2h");
+    let answer = post_json(&kestrel, &windowed).await.unwrap();
+    assert_eq!(answer.json["cost"], "0.1596", "{}", answer.json);
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
@@ -1848,6 +1867,75 @@ async fn a_litellm_usage_object_is_taken_as_it_came(pool: PgPool) {
         // 200,000 5-minute writes × 2.5 + 400,000 output × 10.
         assert_eq!(answer.json["cost"], "5.06", "{format}: {}", answer.json);
     }
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_litellm_route_in_front_of_the_model_is_priced_at_its_provider(pool: PgPool) {
+    let kestrel = priced(&pool).await.unwrap();
+    // 1,000,000 input × 2 + 100,000 output × 10 at Sonnet 5's list price;
+    // Bedrock's US cross-region profile is 10 percent more.
+    for (index, (provider, model, cost)) in [
+        (
+            Some("aws_bedrock"),
+            "bedrock/us.anthropic.claude-sonnet-5",
+            "3.30",
+        ),
+        (
+            Some("aws_bedrock"),
+            "bedrock/anthropic.claude-sonnet-5",
+            "3.00",
+        ),
+        (None, "bedrock/converse/anthropic.claude-sonnet-5", "3.00"),
+        (Some("gcp_vertex"), "vertex_ai/claude-sonnet-5", "3.00"),
+        (None, "vertex_ai/claude-sonnet-5", "3.00"),
+        (None, "azure/claude-sonnet-5", "3.00"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut call = json!({
+            "agent_harness": "litellm-proxy",
+            "model": model,
+            "started_at": "2026-12-17T10:00:00Z",
+            "ended_at": "2026-12-17T10:00:05Z",
+            "response_id": format!("chatcmpl-route{index}"),
+            "usage_format": "litellm",
+            "usage": { "prompt_tokens": 1_000_000, "completion_tokens": 100_000 }
+        });
+        if let Some(provider) = provider {
+            call["provider"] = json!(provider);
+        }
+        let answer = post_json(&kestrel, &call).await.unwrap();
+        assert_eq!(
+            answer.status,
+            StatusCode::CREATED,
+            "{model}: {}",
+            answer.json
+        );
+        assert_eq!(answer.json["cost"], cost, "{model}: {}", answer.json);
+    }
+    // An OpenRouter name in another usage object is a model of its own:
+    // with no provider it is not read as Anthropic's.
+    let call = json!({
+        "agent_harness": "support-desk",
+        "model": "anthropic/claude-sonnet-5",
+        "started_at": "2026-12-17T10:00:00Z",
+        "ended_at": "2026-12-17T10:00:05Z",
+        "response_id": "gen-openrouter-route",
+        "usage_format": "openai",
+        "usage": { "prompt_tokens": 1_000_000, "completion_tokens": 100_000 }
+    });
+    let answer = post_json(&kestrel, &call).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    let model: Value = sqlx::query_scalar(
+        "SELECT payload->'message'->'model' FROM events WHERE organization_id = $1 AND kind = 'message' AND payload->'message'->>'session_id' = 'gen-openrouter-route'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(model, json!({ "model": "anthropic/claude-sonnet-5" }));
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
