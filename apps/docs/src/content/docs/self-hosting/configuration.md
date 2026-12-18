@@ -39,6 +39,8 @@ WARN no mail server (TC_SMTP_URL) and no organization yet: to create "Alpenwerk"
 
 The log shows a link only while `TC_SMTP_URL` is unset and the instance has no organization yet. With a mail server, or once the first organization exists, links go by email only.
 
+Without a mail server, _Invite a person_ under People says that no email was sent and shows the invite link to pass on yourself.
+
 For anyone else, or when the mail server does not deliver, someone with access to the container prints a link that works once and for 15 minutes. For a member it signs in; for an address that signed up in the last day and is no member yet, it creates the organization with the answers from the sign-up form:
 
 ```sh

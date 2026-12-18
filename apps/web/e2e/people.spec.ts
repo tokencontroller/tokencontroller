@@ -69,6 +69,8 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "People");
   const ids = page.getByRole("table", { name: "Ids on no person" });
+  // A message counts once, under its first id; the others it sent stand beside it.
+  await expect(ids.locator("tr").filter({ hasText: "mara@home.example" }).getByText("also sent user.id=mara-k").filter({ visible: true })).toBeVisible();
   const row = ids.locator("tr").filter({ hasText: "tom-lindqvist" });
   await row.getByLabel("Whose is tom-lindqvist").filter({ visible: true }).selectOption({ label: "Tom Lindqvist" });
   await row.getByRole("button", { name: "This is Tom Lindqvist" }).filter({ visible: true }).click();

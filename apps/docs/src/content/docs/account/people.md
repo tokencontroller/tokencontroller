@@ -17,7 +17,7 @@ When your organization collects [telemetry](/collect/telemetry) for everyone, wh
 | 2 | `tc connect` with the invite link, which signs the CLI in. |
 | 3 | In Claude Code, add the mod with `/plugin marketplace add` and `/plugin install`. |
 
-So if you roll out telemetry, create the organization token before you invite or import people. An invite that was not used yet can be sent again from the list.
+So if you roll out telemetry, create the organization token before you invite or import people. An invite that was not used yet can be sent again from the list. A self-hosted service without a [mail server](/self-hosting/configuration#sign-in-without-mail) sends no email: the web app says so and shows the link to pass on yourself.
 
 ## Import from a CSV file {#import}
 
@@ -49,7 +49,7 @@ An agent may report a person by another address or id than the one they sign in 
 
 ## Spend on no person {#no-person}
 
-Telemetry whose agent names no member waits on _no person_, for example during a rollout before everyone's address is known. An org manager sees it under _Spend on no person_: its cost, and each id it carried, such as `user.email` or Copilot's `user.name`, with the machines it came from. Pick the member under _Whose is it?_ and choose _This is_: the id joins their other ids, and the messages that carry it move to them at once. Inviting or importing someone whose address waited there moves their messages too. See [who a message belongs to](/collect/telemetry#person).
+Telemetry whose agent names no member waits on _no person_, for example during a rollout before everyone's address is known. An org manager sees it under _Spend on no person_: its cost, and each id it carried, such as `user.email` or Copilot's `user.name`, with the machines it came from. A message that carried several ids counts once, under the first, and the others are shown beside it; giving a member any of them claims it. Pick the member under _Whose is it?_ and choose _This is_: the id joins their other ids, and the messages that carry it move to them at once. Inviting or importing someone whose address waited there moves their messages too. See [who a message belongs to](/collect/telemetry#person).
 
 Some agents send no id at all: Codex or Gemini CLI on an API key, or Copilot CLI with `telemetry.capture.identity` off. Their messages are listed as _Messages with no id_, by agent and by machine where the agent names one. No id can claim them, so they stay on no person. To name the person from then on, give that machine an [organization token for one person](/collect/telemetry#claims), or set the person's email for the agent.
 

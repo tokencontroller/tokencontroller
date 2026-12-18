@@ -20,6 +20,7 @@ import type {
   SignUpWithLink,
   Tags,
   TicketMapping,
+  UnmatchedId,
 } from "@/api/contract";
 import { filterFromText } from "@/lib/format";
 import { enterpriseHandlers, mockEdition } from "./enterprise";
@@ -97,6 +98,12 @@ function nextId(db: Db, prefix: string): string {
 }
 
 const now = () => `${TODAY}T12:00:00Z`;
+
+// Whether an id row on no person carries one of these ids (lower case),
+// as its own id or one of the others its messages sent.
+function carries(u: UnmatchedId, ids: string[]): boolean {
+  return [u.id, ...u.also.map((a) => a.slice(a.indexOf("=") + 1))].some((id) => ids.includes(id.toLowerCase()));
+}
 
 type Ctx = { db: Db; me: Member; url: URL; params: Record<string, string>; request: Request };
 
@@ -672,7 +679,7 @@ export const handlers = [
       db.people.push(person);
       const code = `${db.organization.slug}-${String(db.nextId++).slice(-4)}`;
       db.invites.push({ code, person: person.id });
-      return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}` }, { status: 201 });
+      return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: false }, { status: 201 });
     }, "people_manager"),
   ),
   http.get(`${API}/telemetry-people`, member(({ db }) => HttpResponse.json(db.telemetryPeople), "org_manager")),
@@ -716,7 +723,7 @@ export const handlers = [
         outcome: problem ? "error" : !found ? "invite" : changes ? "update" : "unchanged",
         error: problem,
         // Messages on no person that carry the email or an other id move to them.
-        moves: problem ? 0 : db.telemetryPeople.no_person.filter((u) => [email, ...otherIds].includes(u.id.toLowerCase())).reduce((sum, u) => sum + u.messages, 0),
+        moves: problem ? 0 : db.telemetryPeople.no_person.filter((u) => carries(u, [email, ...otherIds])).reduce((sum, u) => sum + u.messages, 0),
       } satisfies ImportRow;
     });
     if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
@@ -760,12 +767,12 @@ export const handlers = [
         person.other_ids = others;
         // Telemetry that waited on no person under one of these ids moves to them.
         const t = db.telemetryPeople;
-        for (const moved of t.no_person.filter((u) => others.includes(u.id.toLowerCase()))) {
+        for (const moved of t.no_person.filter((u) => carries(u, others))) {
           t.no_person_messages -= moved.messages;
           t.no_person_cost = (Number(t.no_person_cost) - Number(moved.cost)).toFixed(2);
           t.claimed.push({ person: person.email, attribute: moved.attribute, id: moved.id, messages: moved.messages, hosts: moved.hosts });
         }
-        t.no_person = t.no_person.filter((u) => !others.includes(u.id.toLowerCase()));
+        t.no_person = t.no_person.filter((u) => !carries(u, others));
       }
       if (person.role !== "people_manager") person.filters = [];
       return HttpResponse.json(person);
@@ -775,7 +782,7 @@ export const handlers = [
     const person = db.people.find((p) => p.id === params.id);
     if (!person) return error(404, "not_found", "No such member.");
     const code = db.invites.find((i) => i.person === person.id)?.code ?? "kestrel-0000";
-    return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}` });
+    return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: false });
   }, "people_manager")),
   http.delete(`${API}/members/:id`, member(({ db, params, me }) => {
     const person = db.people.find((p) => p.id === params.id);

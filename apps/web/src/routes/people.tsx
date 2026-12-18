@@ -27,7 +27,7 @@ export function PeoplePage(): ReactNode {
   const [inviting, setInviting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [naming, setNaming] = useState<Member | null>(null);
-  const resend = useMutation({ mutationFn: (p: Member) => api.resendInvite(p.id), onSuccess: (answer) => notify(`Invite sent again to ${answer.member.email}`) });
+  const resend = useMutation({ mutationFn: (p: Member) => api.resendInvite(p.id), onSuccess: (answer) => notify(answer.no_mail_server ? `No email sent: no mail server. The link for ${answer.member.email} is ${answer.invite_url}` : `Invite sent again to ${answer.member.email}`) });
   return (
     <>
       <PageHeader
@@ -111,18 +111,20 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [link, setLink] = useState<string | null>(null);
+  const [noMail, setNoMail] = useState(false);
   const invite = useMutation({
     mutationFn: () => api.addMember({ email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}) }),
     onSuccess: async (answer) => {
       await refreshAll();
       setLink(answer.invite_url);
+      setNoMail(answer.no_mail_server);
     },
   });
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They get record and view on themselves, and an email that says how to install and connect.">
       {link ? (
         <div className="flex flex-col gap-3 text-body">
-          <p>Invited. They got an email; this is the same link:</p>
+          <p>{noMail ? "Invited. No email sent: this service has no mail server. Send them this link yourself:" : "Invited. They got an email; this is the same link:"}</p>
           <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
           <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
         </div>
@@ -255,7 +257,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
           rows={data.no_person}
           rowKey={(u) => `${u.attribute}=${u.id}`}
           columns={[
-            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span></span> },
+            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}</span> },
             { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
             { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
             { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },

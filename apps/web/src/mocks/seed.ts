@@ -468,8 +468,8 @@ export function createDb(): Db {
       no_person_messages: 5,
       no_person_cost: "5.10",
       no_person: [
-        { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", hosts: ["tom-mbp"], last_at: "2026-04-08T15:10:00Z" },
-        { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", hosts: ["mara-mbp"], last_at: "2026-04-07T09:30:00Z" },
+        { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", hosts: ["tom-mbp"], also: [], last_at: "2026-04-08T15:10:00Z" },
+        { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", hosts: ["mara-mbp"], also: ["user.id=mara-k"], last_at: "2026-04-07T09:30:00Z" },
       ],
       no_id: [
         { agent: "codex-cli", host: "build-01", messages: 2, sessions: 1, cost: "0.90", last_at: "2026-04-09T11:20:00Z" },

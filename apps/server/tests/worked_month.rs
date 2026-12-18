@@ -5483,6 +5483,8 @@ async fn a_new_member_gets_view_on_themselves(pool: PgPool) {
             "email": "e.novak@kestrel.example", "name": "Eva Novak", "role": "agent_manager", "attributes": {"team": "web"}
         })).await?.ok(StatusCode::CREATED)?;
         assert!(text(&invited, "invite_url").contains("/i/"));
+        // No TC_SMTP_URL here: the answer says no mail went out.
+        assert_eq!(invited["no_mail_server"], true);
         assert_eq!(invited["member"]["status"], "invited");
         let grants = k
             .get(&k.nadia, "/grants?person=e.novak@kestrel.example")

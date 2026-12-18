@@ -100,6 +100,9 @@ pub struct Invited {
     pub member: MemberView,
     /// Opens sign-in with the email filled in; `tc connect` takes it too.
     pub invite_url: String,
+    /// Whether this service has no mail server (`TC_SMTP_URL`), so no
+    /// mail was sent and the link has to be passed on by hand.
+    pub no_mail_server: bool,
 }
 
 /// A change to a member. Fields left out stay as they are.
@@ -455,6 +458,7 @@ pub(super) async fn invite_member(
         Json(Invited {
             member: invited,
             invite_url,
+            no_mail_server: state.config.smtp_url.is_none(),
         }),
     ))
 }
@@ -498,6 +502,7 @@ pub(super) async fn resend_invite(
     Ok(Json(Invited {
         member: invited,
         invite_url,
+        no_mail_server: state.config.smtp_url.is_none(),
     }))
 }
 
