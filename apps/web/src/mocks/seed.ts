@@ -72,7 +72,7 @@ export interface MockContract {
   /** Nanos of US dollars, flat contracts only. */
   fee: number | null;
   /** Fixed shares of a flat contract's fee; left out, it follows usage. */
-  fee_shares?: { by: string; percents: Record<string, number> } | null;
+  fee_shares?: { by: string; percents: Record<string, number>; unassigned?: number } | null;
   /** The fee follows all usage that month, of any contract: a chat-only plan's choice. */
   fee_follows_all_usage?: boolean;
   /** A sign-in's own contract, from the rule we ship on Claude sign-ins; the fallback never gives it. */

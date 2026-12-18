@@ -48,6 +48,12 @@ A cost report also shows the fees of seat plans whose bill starts in its range, 
 
 The fees stand in a column of their own and are never in the cost. They add up to the fees on the bills, so cost plus seat plan fees is the money a row stands for. Grouped by model, day, label or agent, a fee belongs to no row, and the report shows only its total. The CSV has the column `seat_fees`. A fee invoiced in another currency, such as a Claude Team plan in euros, is converted at the rate of its bill's last day; until that rate is known it is left out.
 
+A cloud bill's [provisioned throughput](/account/bills#provisioned) is a fixed fee too, and goes into the same column, which then reads _Fixed fees_. It is divided the same way, by each row's share of the cost of the messages under that bill's contract in its range, and stays on no client in a month with none. Grouped by contract, it is on the contract's row beside its cost and what no message explains, so the three add up to the bill. A Bedrock bill of 1,079.75 with 872.41 of provisioned throughput, 30.29 of messages and 177.05 that no message explains reads:
+
+| Contract | Cost | Fixed fees | No message explains |
+| --- | ---: | ---: | ---: |
+| aws_bedrock | 30.29 | 872.41 | 177.05 |
+
 ## What bills have that no message explains {#unexplained}
 
 A pay-as-you-go bill can hold more than its messages explain: usage sent by no agent, such as the provider's own chat app or a job without telemetry. The report shows that part of each bill whose range starts in it beside the cost, like the seat plan fees: the 20 of the `anthropic-api` bill above. It carries only its contract, so it is on that contract's row when you group by contract, and on the row with no client, project or person otherwise; a filter on a client leaves it out. With the seat plan fees, a month whose only data is its bills still shows them: the money paid that no message accounts for. Each bill's own check is under [Bills](/account/bills#reconciliation). The CSV has the column `unexplained_bills`.
@@ -61,7 +67,7 @@ Under the total of the fees, each plan has a line that says what its fee was spr
 | Fixed shares | fixed shares by client, whatever the usage |
 | No messages of its own | unassigned, on no client |
 
-The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
+When the base is under 5 % of the fee, the line adds _Thin base_: a few small runs decide which client pays the fee, and you may prefer all usage or fixed shares ([Seat plans and clients](/account/bills#seat-fees)). A fixed share kept on no client, such as internal work, is on the row with no client. The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
 
 ## Not priced yet {#not-priced}
 

@@ -316,8 +316,10 @@ export interface FeePart {
   nanos: number;
   /** The first day of the bill's range: a report counts it when its range holds this day. */
   on: string;
-  /** The flat contract whose fee this is a part of. */
+  /** The contract whose fee this is a part of. */
   contract: string;
+  /** flat for a seat plan; metered for a metered bill's own fee, such as provisioned throughput. */
+  kind: "flat" | "metered";
   /** usage, all_usage, fixed or unsplit (core: FeeSplitBy). */
   split: "usage" | "all_usage" | "fixed" | "unsplit";
   /** When spread by usage: the cost of the usage on its tag set. */
@@ -331,7 +333,8 @@ function isFullMonth(from: string, to: string): boolean {
 }
 
 /**
- * Every flat contract's fee spread over the tag sets of its own messages in
+ * Every fixed fee (a flat contract's, or a metered bill's own such as
+ * provisioned throughput) spread over the tag sets of its own messages in
  * its bill's range by their cost, over all messages in it when the contract
  * says so, or by the contract's fixed shares; with no usage it stays on the
  * contract alone. The parts add up to the fee.
@@ -341,8 +344,10 @@ export function feeParts(db: Db): FeePart[] {
   const all = lines(db);
   for (const b of db.bills) {
     const contract = db.contracts.find((c) => c.key === b.contract);
-    if ((contract?.kind ?? b.kind) !== "flat" || b.currency !== "USD") continue;
-    const fee = b.fee ?? (contract?.fee !== null && contract?.fee !== undefined && isFullMonth(b.from, b.to) ? contract.fee : null);
+    const kind = (contract?.kind ?? b.kind) === "flat" ? "flat" : "metered";
+    if (b.currency !== "USD") continue;
+    // A metered bill's own fee, such as provisioned throughput, is spread the same way (ADR 0043).
+    const fee = kind === "metered" ? (b.fee ?? null) : (b.fee ?? (contract?.fee !== null && contract?.fee !== undefined && isFullMonth(b.from, b.to) ? contract.fee : null));
     if (!fee) continue;
     const weighted = new Map<string, { tags: Tags; weight: number }>();
     const split = contract?.fee_shares ? "fixed" : contract?.fee_follows_all_usage ? "all_usage" : "usage";
@@ -351,6 +356,9 @@ export function feeParts(db: Db): FeePart[] {
         const tags = { ...closeTags(db, { [contract.fee_shares.by]: key }), contract: b.contract };
         weighted.set(JSON.stringify(tags), { tags, weight: percent });
       }
+      // The share on no value: only the contract, on no client.
+      const unassigned = contract.fee_shares.unassigned ?? 0;
+      if (unassigned) weighted.set(JSON.stringify({ contract: b.contract }), { tags: { contract: b.contract }, weight: unassigned });
     } else {
       // Only the plan's own messages, unless it follows all usage; with none
       // the fee stays on the contract.
@@ -364,14 +372,14 @@ export function feeParts(db: Db): FeePart[] {
     const parts = [...weighted.values()];
     const total = parts.reduce((sum, p) => sum + p.weight, 0);
     if (!total) {
-      out.push({ tags: { contract: b.contract }, nanos: fee, on: b.from, contract: b.contract, split: "unsplit", base: null });
+      out.push({ tags: { contract: b.contract }, nanos: fee, on: b.from, contract: b.contract, kind, split: "unsplit", base: null });
       continue;
     }
     let left = fee;
     parts.forEach((p, i) => {
       const nanos = i === parts.length - 1 ? left : Math.round((fee * p.weight) / total);
       left -= nanos;
-      if (nanos) out.push({ tags: p.tags, nanos, on: b.from, contract: b.contract, split, base: split === "fixed" ? null : p.weight });
+      if (nanos) out.push({ tags: p.tags, nanos, on: b.from, contract: b.contract, kind, split, base: split === "fixed" ? null : p.weight });
     });
   }
   return out;

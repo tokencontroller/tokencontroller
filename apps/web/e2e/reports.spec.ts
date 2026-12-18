@@ -95,3 +95,59 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await expect(plans.getByText(/spread over \$950\.00 of all usage, as set for a chat-only plan, sent by 2 people/)).toBeVisible();
   await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$0.00").filter({ visible: true })).toHaveCount(0);
 });
+
+// Docs: Bills, seat plans and clients. A plan's fee that rests on a thin
+// base, usage under 5 % of it, is flagged on its check, in Contracts, in the
+// Change dialog and on the report's fee line, pointing to All usage or Fixed
+// shares. Here Claude Team's March bill is restated at 9000 on 400 of its
+// own messages.
+test("a seat fee on a thin base says so where it is set and read", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.getByRole("button", { name: "Add a bill" }).click();
+  const add = page.getByRole("dialog", { name: "Add a bill" });
+  await expect(add.getByRole("combobox", { name: /^Contract/ })).toHaveValue("claude-team");
+  await add.getByLabel("First day").fill("2026-03-01");
+  await add.getByLabel("Last day").fill("2026-03-31");
+  await add.getByLabel("Plan fee").fill("9000");
+  await add.getByRole("combobox", { name: /^Currency/ }).selectOption("USD");
+  await add.getByRole("button", { name: "Add the bill" }).click();
+  const check = page.getByRole("group", { name: /^Claude Team plan/ }).first();
+  await expect(check.getByText(/goes to clients by only \$400\.00 of this plan's own messages, under 5 % of the fee/)).toBeVisible();
+  const contracts = page.getByRole("table", { name: "Contracts" });
+  const team = contracts.locator("tr").filter({ hasText: "Claude Team plan" });
+  await expect(team.getByText("thin base").filter({ visible: true })).toBeVisible();
+  await team.getByRole("button", { name: "Change" }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Fee of Claude Team plan/ });
+  await expect(dialog.getByText(/choose All usage or Fixed shares above/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await openFromMenu(page, "Reports");
+  await showMarch(page);
+  await page.getByLabel("Group by").selectOption("client");
+  await expect(page.getByLabel("Fee per plan").getByText(/Thin base: the usage is under 5 % of the fee/)).toBeVisible();
+});
+
+// Docs: Bills, seat plans and clients. Fixed shares need not all go to
+// clients: 30 % of Claude Team's 200 stays on no client, as internal work.
+test("a fixed share can stay internal, on no client", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  const team = page.getByRole("table", { name: "Contracts" }).locator("tr").filter({ hasText: "Claude Team plan" });
+  await team.getByRole("button", { name: "Change" }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Fee of Claude Team plan/ });
+  await dialog.getByRole("button", { name: "Fixed shares" }).click();
+  await dialog.getByLabel("Percent for acme").fill("70");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await dialog.getByLabel("Percent for no client").fill("30");
+  await expect(dialog.getByText("100 %")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(team.getByText("acme 70 %, no client 30 %").filter({ visible: true })).toBeVisible();
+
+  await openFromMenu(page, "Reports");
+  await showMarch(page);
+  await page.getByLabel("Group by").selectOption("client");
+  const cost = page.getByRole("table", { name: "Cost report" });
+  await expect(cost.locator("tr").filter({ hasText: "acme" }).getByText("$140.00").filter({ visible: true })).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$60.00").filter({ visible: true })).toBeVisible();
+});

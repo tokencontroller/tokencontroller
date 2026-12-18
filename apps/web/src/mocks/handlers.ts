@@ -299,16 +299,21 @@ function contractView(c: Db["contracts"][number]) {
   return { key: c.key, title: c.title, provider: c.provider, kind: c.kind, fee: c.fee === null ? null : dec(c.fee), fee_shares: c.fee_shares ?? null, fee_follows_all_usage: c.fee_follows_all_usage ?? false, signed_in: c.signed_in ?? false };
 }
 
+/** Whether a fee rests on a thin base: usage above zero but under 5 % of the fee (core: fees.rs `thin_base`). */
+function thinBase(fee: number, base: number): boolean {
+  return base > 0 && base * 100 < fee * 5;
+}
+
 /** Seat fees per row of a cost report and their total (core: fees_by_tag), or no rows when the grouping holds none. */
 function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: string }, by: string | null) {
   const selected = feeParts(db).filter((p) => p.on >= w.from && p.on <= w.to && contains(p.tags, filter));
   const beside = besideCost(me, db, selected, filter, w, by);
   const total = beside.total;
   // Each plan's fee and what it was spread over; no base when part of it is hidden.
-  const plans = new Map<string, { contract: string; split: FeePart["split"]; fee: number; base: number; people: Set<string>; hidden: boolean }>();
+  const plans = new Map<string, { contract: string; kind: FeePart["kind"]; split: FeePart["split"]; fee: number; base: number; people: Set<string>; hidden: boolean }>();
   for (const p of selected) {
     const id = `${p.contract} ${p.split}`;
-    const plan = plans.get(id) ?? { contract: p.contract, split: p.split, fee: 0, base: 0, people: new Set<string>(), hidden: false };
+    const plan = plans.get(id) ?? { contract: p.contract, kind: p.kind, split: p.split, fee: 0, base: 0, people: new Set<string>(), hidden: false };
     plans.set(id, plan);
     if (!canSee(db, me, p.tags)) {
       plan.hidden = true;
@@ -325,7 +330,7 @@ function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: strin
       .map((p) => {
         const open = (p.split === "usage" || p.split === "all_usage") && !p.hidden && !share;
         const fixed = db.contracts.find((c) => c.key === p.contract)?.fee_shares;
-        return { contract: p.contract, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null };
+        return { contract: p.contract, contract_kind: p.kind, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null, thin_base: open && p.kind === "flat" && thinBase(p.fee, p.base) };
       });
   return { ...beside, seatPlans };
 }
@@ -365,7 +370,7 @@ function contractParts(db: Db, ls: ReturnType<typeof lines>, total: number, shar
 }
 
 /** A value of `contract`: its terms are required the first time, kept after. */
-function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number> } | null; fee_follows_all_usage?: boolean } | null }) {
+function addContract(db: Db, body: { key: string; title?: string | null; contract?: { provider: string; kind: string; fee?: string | null; fee_shares?: { by: string; percents: Record<string, number>; unassigned?: number } | null; fee_follows_all_usage?: boolean } | null }) {
   const key = body.key.trim();
   if (!key || /\s/.test(key)) return error(400, "bad_request", "Give the contract a key without spaces, such as anthropic-api.");
   const earlier = db.contracts.find((c) => c.key === key);
@@ -375,14 +380,14 @@ function addContract(db: Db, body: { key: string; title?: string | null; contrac
   if (terms?.kind === "metered" && terms.fee) return error(400, "bad_request", "contract: only a flat contract has a fee");
   if (terms?.fee && !/^\d+(\.\d+)?$/.test(terms.fee)) return error(400, "bad_request", "contract: the fee is a decimal number, such as 200.00");
   if (terms && !terms.provider.trim()) return error(400, "bad_request", "contract: give its provider");
-  const shares = terms?.fee_shares ?? null;
+  const shares = terms?.fee_shares ? { ...terms.fee_shares, unassigned: terms.fee_shares.unassigned ?? 0 } : null;
   if (shares) {
     if (terms?.kind !== "flat") return error(400, "bad_request", "only a flat contract's fee has shares");
     for (const [key, percent] of Object.entries(shares.percents)) {
       if (!db.tagValues.some((t) => t.name === shares.by && t.key === key) && !db.attributeValues.some((a) => a.name === shares.by && a.key === key)) return error(400, "bad_request", `${shares.by}: ${key} is not a value on record; add it first`);
       if (!percent) return error(400, "bad_request", `${shares.by}: ${key} has no share; leave it out`);
     }
-    if (Object.values(shares.percents).reduce((sum, p) => sum + p, 0) !== 100) return error(400, "bad_request", "fixed shares of a fee add up to 100");
+    if (Object.values(shares.percents).reduce((sum, p) => sum + p, shares.unassigned) !== 100) return error(400, "bad_request", "fixed shares of a fee add up to 100");
   }
   if (terms?.fee_follows_all_usage) {
     if (terms.kind !== "flat") return error(400, "bad_request", "only a flat contract's fee follows all usage");
@@ -477,6 +482,8 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     covered = Math.max(beyond, 0);
     unexplained = b.amount - fee - extra + Math.max(-beyond, 0);
   }
+  // What reports spread a flat fee over when it follows usage (bills/mod.rs `fee_base`).
+  const feeBase = kind !== "flat" || terms?.fee_shares ? null : terms?.fee_follows_all_usage ? costOf(ls) : messages;
   // Shown in the reporting currency at the same rates (bills/mod.rs `reconcile`).
   const reporting = db.organization.reporting_currency;
   const shownRate = usdPer[reporting] ?? 1;
@@ -495,6 +502,8 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     a_message_is_wrong: kind === "flat" ? covered !== null && covered < 0 : unexplained < 0,
     count_errors: ids.size,
     not_priced_models: [...unknown],
+    fee_base: feeBase === null ? null : out(feeBase),
+    thin_base: fee !== null && feeBase !== null && thinBase(fee, feeBase),
     currency: usdPer[reporting] === undefined ? "USD" : reporting,
     invoiced: dec(original.amount),
     invoiced_currency: original.currency,

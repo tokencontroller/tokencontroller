@@ -63,15 +63,25 @@ pub struct ContractTerms {
 }
 
 /// Fixed shares of a flat contract's fee over the values of one tag name,
-/// such as client `acme` 60 and `globex` 40. The percents add up to 100;
-/// the fee is divided in proportion to them, so parts always add up to the
-/// fee.
+/// such as client `acme` 60 and `globex` 40, and a share on no value, such
+/// as 30 for internal work on no client. The percents add up to 100; the
+/// fee is divided in proportion to them, so parts always add up to the fee.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeeShares {
     /// The tag name the shares are on, such as `client`.
     pub by: TagName,
     /// Each value's percent of the fee.
     pub percents: BTreeMap<TagValue, u8>,
+    /// The percent of the fee on no value of `by`, such as internal work
+    /// on no client: reports show it on the row without a value.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unassigned: u8,
+}
+
+/// Whether a percent is zero, so a share on no value is left out when
+/// written.
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl FeeShares {
@@ -80,6 +90,7 @@ impl FeeShares {
     pub fn add_up(&self) -> bool {
         self.percents
             .values()
+            .chain(std::iter::once(&self.unassigned))
             .map(|percent| u32::from(*percent))
             .sum::<u32>()
             == 100
@@ -214,6 +225,7 @@ mod tests {
                 .iter()
                 .map(|(key, percent)| (TagValue::new(key).unwrap(), *percent))
                 .collect(),
+            unassigned: 0,
         };
         assert!(shares(&[("acme", 60), ("globex", 40)]).add_up());
         assert!(shares(&[("acme", 100)]).add_up());
@@ -234,5 +246,35 @@ mod tests {
                 .unwrap()
                 .contains("fee_shares")
         );
+    }
+
+    #[test]
+    fn a_share_on_no_value_counts_toward_the_hundred() {
+        let internal = |unassigned: u8| FeeShares {
+            by: TagName::client(),
+            percents: [(TagValue::new("acme").unwrap(), 70)].into_iter().collect(),
+            unassigned,
+        };
+        assert!(internal(30).add_up());
+        assert!(!internal(29).add_up());
+        assert!(!internal(31).add_up());
+        let only = FeeShares {
+            percents: BTreeMap::new(),
+            ..internal(100)
+        };
+        assert!(only.add_up());
+        let text = serde_json::to_string(&internal(30)).unwrap();
+        assert_eq!(
+            text,
+            r#"{"by":"client","percents":{"acme":70},"unassigned":30}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<FeeShares>(&text).unwrap(),
+            internal(30)
+        );
+        // Written before the share on no value existed: none.
+        let old: FeeShares =
+            serde_json::from_str(r#"{"by":"client","percents":{"acme":100}}"#).unwrap();
+        assert_eq!(old.unassigned, 0);
     }
 }
