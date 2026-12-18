@@ -13,7 +13,7 @@ import { refreshAll, useMe, useTags } from "@/lib/queries";
 import { hasRole } from "@/lib/roles";
 
 /** Signals every agent may send; any other name a collector sends works too. */
-const signals = ["branch", "repository", "pull_request_title", "prompt_keys", "working_directory", "subagent_type", "agent_name", "agent_harness", "organization.id"];
+const signals = ["branch", "repository", "pull_request_title", "prompt_keys", "working_directory", "subagent_type", "agent_name", "agent_harness", "model", "organization.id"];
 
 const asNew = (r: Rule): NewRule => ({ name: r.name, signal: r.signal, pattern: r.pattern, tag_name: r.tag_name, key: r.key ?? null });
 

@@ -809,6 +809,96 @@ async fn a_provisioned_models_messages_count_once_in_cost_and_fees(pool: PgPool)
     result.unwrap();
 }
 
+/// Names the Azure PTU deployment on a bill and answers the bill as it
+/// then stands.
+async fn name_ptu(k: &Kestrel, id: &str) -> TestResult<Value> {
+    k.send(
+        &k.nadia,
+        Method::PUT,
+        &format!("/bills/{id}/fee-models"),
+        Some(json!({"models": ["GPT51-PTU"]})),
+    )
+    .await?
+    .ok(StatusCode::OK)
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_provisioned_deployments_messages_without_a_contract_are_named_until_a_rule(
+    pool: PgPool,
+) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // Onboarding round 8 (EU enterprise on Azure): Codex on the PTU
+        // deployment gpt51-ptu names no provider, so its message gets no
+        // contract, and the Azure bill's fixed fee cannot reach it. The
+        // name is priced under azure_foundry; the provider is not guessed.
+        k.post(
+            &k.nadia,
+            "/price-table/rows",
+            json!({
+                "provider": "azure_foundry", "model": "gpt51-ptu", "kind": "input",
+                "price_per_million": "1.26", "valid_from": "2026-01-01"
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        k.post(
+            &k.mara,
+            "/token-entries",
+            json!({
+                "agent_harness": "codex", "session_id": "codex-ptu", "model": "gpt51-ptu",
+                "started_at": "2026-03-20T09:00:00Z", "ended_at": "2026-03-20T09:05:00Z",
+                "tokens": {"input": 1_000_000},
+                "messages": [{
+                    "message_id": "codex-ptu-m1", "at": "2026-03-20T09:00:00Z",
+                    "tokens": {"input": 1_000_000}
+                }]
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let bill = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "azure_foundry", "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "1423.70", "fee": "1380.00", "currency": "USD"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        let contract = text(&bill, "contract").to_owned();
+        assert_eq!(bill["reconciliation"]["fee_models_no_contract"], json!([]));
+        let named = name_ptu(&k, text(&bill, "id")).await?;
+        let check = &named["reconciliation"];
+        assert_eq!(check["covered"], "0.00");
+        assert_eq!(
+            check["fee_models_no_contract"],
+            json!([{"model": "gpt51-ptu", "messages": 1, "not_priced": 0, "cost": "1.26"}])
+        );
+        // The rule the card offers: every message of the deployment on the
+        // bill's contract.
+        k.post(
+            &k.nadia,
+            "/rules",
+            json!({
+                "name": "gpt51-ptu on the Azure bill", "signal": "model",
+                "pattern": "^gpt51-ptu$", "tag_name": "contract", "key": contract
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let named = name_ptu(&k, text(&named, "id")).await?;
+        let check = &named["reconciliation"];
+        assert_eq!(check["covered"], "1.26");
+        assert_eq!(check["fee_models_no_contract"], json!([]));
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn fixed_fee_shares_go_by_team_too(pool: PgPool) {
     let k = Kestrel::load(&pool).await.unwrap();

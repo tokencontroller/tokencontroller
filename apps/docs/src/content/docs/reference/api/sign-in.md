@@ -50,11 +50,12 @@ POST /api/v1/sign-up
   "person": { "id": "7f1c4e2a-…", "email": "mara@kestrel.example", "name": "Mara Lind", "role": "agent_manager", "attributes": { "team": "web" }, "filters": [], "status": "joined", "invited_at": "2026-02-01T09:20:00Z", "joined_at": "2026-02-01T09:31:00Z" },
   "organization": { "id": "6b657374-0000-4000-8000-000000000001", "name": "Kestrel Digital", "slug": "kestrel" },
   "credential": "session",
-  "org_manager_notice": null
+  "org_manager_notice": null,
+  "mail_server": true
 }
 ```
 
-`person` is the member as [`GET /members`](/reference/api/organization#members) shows them. `credential` is `session` for a person, in the browser or through `tc connect`, and `read` for a read token. `org_manager_notice` is a sentence for org managers to show on every page, such as an Enterprise plan renewal, and `null` otherwise.
+`person` is the member as [`GET /members`](/reference/api/organization#members) shows them. `credential` is `session` for a person, in the browser or through `tc connect`, and `read` for a read token. `org_manager_notice` is a sentence for org managers to show on every page, such as an Enterprise plan renewal, and `null` otherwise. `mail_server` is `false` on a self-hosted service without `TC_SMTP_URL`: no email goes out, and invites show their link instead.
 
 `GET /invites/{code}` takes the part after `/i/` in an invite link and answers `{"organization_name": "Kestrel Digital", "email": "mara@kestrel.example"}`, so the sign-in page can fill the address in.
 

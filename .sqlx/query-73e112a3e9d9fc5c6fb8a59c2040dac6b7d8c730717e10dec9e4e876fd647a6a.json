@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, email, name, invited_at, joined_at, removed_at,\n                  (SELECT max(i.sent_at) FROM invites i WHERE i.person_id = people.id) AS invite_sent_at\n           FROM people\n           WHERE organization_id = $1\n             AND ($2::uuid IS NULL OR id = $2)\n             AND ($3 OR removed_at IS NULL)\n           ORDER BY removed_at IS NOT NULL, lower(name), email",
+  "query": "SELECT id, email, name, invited_at, joined_at, removed_at,\n                  (SELECT max(i.sent_at) FROM invites i WHERE i.person_id = people.id) AS invite_sent_at,\n                  (SELECT max(i.link_shown_at) FROM invites i WHERE i.person_id = people.id) AS invite_link_shown_at\n           FROM people\n           WHERE organization_id = $1\n             AND ($2::uuid IS NULL OR id = $2)\n             AND ($3 OR removed_at IS NULL)\n           ORDER BY removed_at IS NOT NULL, lower(name), email",
   "describe": {
     "columns": [
       {
@@ -74,6 +74,12 @@
         "name": "invite_sent_at",
         "type_info": "Timestamptz",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "invite_link_shown_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -90,8 +96,9 @@
       false,
       true,
       true,
+      null,
       null
     ]
   },
-  "hash": "d32543916a2dfeb2c9d86adcf1d8ea9e44d14bd4d0ef48c6e1e3fe6893445ba6"
+  "hash": "73e112a3e9d9fc5c6fb8a59c2040dac6b7d8c730717e10dec9e4e876fd647a6a"
 }

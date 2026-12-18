@@ -18,7 +18,7 @@ A signal is a name and a value that came with a message and may hint at where it
 | Values in the repository's config file, `.tokencontroller.toml` | The mod, the CLI, the GitHub Action |
 | Telemetry resource attributes | `OTEL_RESOURCE_ATTRIBUTES`; see [Telemetry](/collect/telemetry#tags) |
 | Subagent type | Session files |
-| Agent harness and agent name | Every message |
+| Agent harness, agent name and model (`agent_harness`, `agent_name`, `model`), the model as the message names it, such as an Azure deployment | Every message |
 | Any other name a sender adds, such as `organization.id`, the organization an agent was signed in to | Token entries, telemetry, the mod |
 
 The list is open, so a rule may read any signal by its name. A signal named like a tag, such as `project` or `contract`, is the sender's own assignment: it runs before every rule, wins over them, and counts under that tag value at once, even a new one.

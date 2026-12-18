@@ -132,4 +132,6 @@ export interface Account {
   person: Member;
   organization: Organization;
   credential: Me["credential"];
+  /** Whether the service can send mail; without it, invites show their link. */
+  mail_server: boolean;
 }

@@ -11,7 +11,7 @@ The service reads its settings from environment variables. It refuses to start w
 | --- | --- |
 | `DATABASE_URL` | The Postgres connection string. Required. |
 | `TC_DATABASE_POOL_SIZE` | The most database connections one copy of the service opens, from 1 to 100. The default is 10. When you run several copies, keep their sum under your database's connection limit. |
-| `TC_PUBLIC_URL` | The address people and local tools use, starting with `https://` or `http://`. Required. |
+| `TC_PUBLIC_URL` | The address people and local tools use, starting with `https://` or `http://`. Required. A Claude apps gateway relays telemetry only to an `https://` address, so use one if a gateway is to send here ([Telemetry](/collect/telemetry#claude-apps-gateway)). |
 | `TC_SECRET_KEY` | A random string of at least 32 characters for signing sessions and tokens, such as from `openssl rand -hex 32`. Required. |
 | `TC_SMTP_URL` | The mail server for sign-in links, invites and reminders, such as `smtps://user:password@smtp.example.com:465`. Without it, the instance sends no mail; see [Sign-in without mail](#sign-in-without-mail). |
 | `TC_SMTP_FROM` | The sender of that mail, such as `Token Controller <tc@example.com>`. Without it, mail comes from `noreply@` and the host of `TC_PUBLIC_URL`. |
@@ -39,7 +39,7 @@ WARN no mail server (TC_SMTP_URL) and no organization yet: to create "Alpenwerk"
 
 The log shows a link only while `TC_SMTP_URL` is unset and the instance has no organization yet. With a mail server, or once the first organization exists, links go by email only.
 
-Without a mail server, _Invite a person_ under People says that no email was sent and shows the invite link to pass on yourself.
+Without a mail server, _Invite a person_ under People says that no email was sent and shows the invite link to pass on yourself. For someone already on People, such as after an import, _Show link_ beside them does the same. Once their link was shown, People counts them as invited. Nothing offers to email everyone at once, since no email would go out.
 
 For anyone else, or when the mail server does not deliver, someone with access to the container prints a link that works once and for 15 minutes. For a member it signs in; for an address that signed up in the last day and is no member yet, it creates the organization with the answers from the sign-up form:
 

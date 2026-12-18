@@ -154,7 +154,7 @@ function ApiTokens() {
       {created ? (
         <div className="px-5 [&>*]:mb-3">
           <Note>Store it now; it is never shown again: <code className="break-all">{created.token}</code></Note>
-          {created.kind === "organization" ? (created.gateway ? <GatewaySettings token={created.token} /> : <AgentSettings token={created.token} />) : null}
+          {created.kind === "organization" ? (created.gateway ? <GatewaySettings /> : <AgentSettings token={created.token} />) : null}
         </div>
       ) : null}
       {!tokens.data ? (
@@ -362,16 +362,18 @@ function AgentSettings({ token }: { token: string }) {
 // Docs: Telemetry push, through a Claude apps gateway. The gateway.yaml
 // destination with the new gateway token filled in. It stays in the
 // gateway's configuration: on a machine it would let anyone claim anyone.
-function GatewaySettings({ token }: { token: string }) {
+function GatewaySettings() {
+  // The block names the token by an environment variable, as Anthropic's gateway docs do, so gateway.yaml can sit in git without it.
   const settings = [
     "telemetry:",
     "  forward_to:",
     `    - url: ${window.location.origin}/api/v1/ingest/otlp`,
     "      headers:",
-    `        Authorization: Bearer ${token}`,
+    "        Authorization: Bearer ${TC_GATEWAY_TOKEN}",
     "      metrics: true",
     "      logs: true",
   ].join("\n");
+  const insecure = window.location.protocol !== "https:";
   return (
     <div className="rounded-md border border-line p-3" role="group" aria-label="Claude apps gateway settings">
       <div className="mb-2 flex items-start justify-between gap-3">
@@ -379,6 +381,14 @@ function GatewaySettings({ token }: { token: string }) {
         <Button size="sm" onClick={() => void navigator.clipboard.writeText(settings).then(() => notify("Copied"))}>Copy</Button>
       </div>
       <pre className="overflow-x-auto rounded bg-hover p-3 font-mono text-caption">{settings}</pre>
+      <p className="mt-2 text-small text-muted">
+        Set <code className="font-mono">TC_GATEWAY_TOKEN</code> to the token above in the gateway&apos;s environment, such as from your secret store. The gateway fills it in when it starts and does not start without it.
+      </p>
+      {insecure ? (
+        <p className="mt-2 text-small text-exception">
+          The gateway sends telemetry only to an https:// address, and this one is {window.location.protocol.replace(":", "")}. Serve Token Controller over https and use that address.
+        </p>
+      ) : null}
     </div>
   );
 }
