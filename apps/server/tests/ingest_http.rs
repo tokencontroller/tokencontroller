@@ -1876,6 +1876,28 @@ async fn a_litellm_route_in_front_of_the_model_is_priced_at_its_provider(pool: P
         );
         assert_eq!(answer.json["cost"], cost, "{model}: {}", answer.json);
     }
+    // An OpenRouter name in another usage object is a model of its own:
+    // with no provider it is not read as Anthropic's.
+    let call = json!({
+        "agent_harness": "support-desk",
+        "model": "anthropic/claude-sonnet-5",
+        "started_at": "2026-12-17T10:00:00Z",
+        "ended_at": "2026-12-17T10:00:05Z",
+        "response_id": "gen-openrouter-route",
+        "usage_format": "openai",
+        "usage": { "prompt_tokens": 1_000_000, "completion_tokens": 100_000 }
+    });
+    let answer = post_json(&kestrel, &call).await.unwrap();
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    assert_eq!(answer.json["cost"], Value::Null, "{}", answer.json);
+    let model: Value = sqlx::query_scalar(
+        "SELECT payload->'message'->'model' FROM events WHERE organization_id = $1 AND kind = 'message' AND payload->'message'->>'session_id' = 'gen-openrouter-route'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(model, json!({ "model": "anthropic/claude-sonnet-5" }));
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

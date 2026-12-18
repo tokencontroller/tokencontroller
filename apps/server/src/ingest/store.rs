@@ -121,6 +121,12 @@ fn message_events(
     };
     let mut signals = checked.entry.signals.core(&checked.entry.facts);
     without_content_text(&mut signals);
+    // Only LiteLLM's usage object says the names carry LiteLLM's routes.
+    let litellm = checked
+        .entry
+        .usage_format
+        .as_deref()
+        .is_some_and(|format| format.trim().eq_ignore_ascii_case("litellm"));
     let mut events = Vec::with_capacity(checked.messages.len());
     for message in &checked.messages {
         let message_id = MessageId::new(&message.message_id)
@@ -129,7 +135,14 @@ fn message_events(
             session_id: session.clone(),
             message_id,
             person: person.clone(),
-            model: ModelRef::sent(checked.provider.as_deref(), &message.model),
+            model: if litellm {
+                ModelRef::from_litellm(checked.provider.as_deref(), &message.model)
+            } else {
+                checked.provider.as_deref().map_or_else(
+                    || ModelRef::unreported(&message.model),
+                    |provider| ModelRef::new(provider, &message.model),
+                )
+            },
             tokens: message.tokens.clone(),
             at: message.at,
             agent_harness: checked.entry.agent_harness.clone(),
@@ -548,7 +561,10 @@ fn telemetry_record(
         message_id: MessageId::new(&message.message_id)
             .map_err(|error| ApiError::BadRequest(error.to_string()))?,
         person: person.value.clone(),
-        model: ModelRef::sent(message.provider.as_deref(), &message.model),
+        model: message.provider.as_deref().map_or_else(
+            || ModelRef::unreported(&message.model),
+            |provider| ModelRef::new(provider, &message.model),
+        ),
         tokens: Some(message.tokens.clone()),
         at: message.occurred_at,
         agent_harness: message.harness.name().to_owned(),

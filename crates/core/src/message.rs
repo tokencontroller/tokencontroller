@@ -148,21 +148,13 @@ pub fn litellm_route(model: &str) -> Option<(&'static str, &str)> {
 }
 
 impl ModelRef {
-    /// A model with the provider that charges for it. A name with the
-    /// provider in front, as itself (`anthropic/claude-sonnet-5`) or as
-    /// `LiteLLM`'s route to it (`bedrock/anthropic.claude-sonnet-5` under
-    /// `aws_bedrock`), is the model behind it.
+    /// A model with the provider that charges for it.
     #[must_use]
     pub fn new(provider: &str, model: &str) -> Self {
         let model = model
             .strip_prefix(provider)
             .and_then(|rest| rest.strip_prefix('/'))
             .filter(|rest| !rest.is_empty())
-            .or_else(|| {
-                litellm_route(model)
-                    .filter(|(routed, _)| *routed == provider)
-                    .map(|(_, rest)| rest)
-            })
             .unwrap_or(model);
         Self {
             provider: Some(provider.to_owned()),
@@ -170,15 +162,22 @@ impl ModelRef {
         }
     }
 
-    /// A model as a sender gives it: under the provider it reported, or,
-    /// when it reported none, under the provider a `LiteLLM` route in front
-    /// of the name says it called. The route is the sender's own word for
-    /// who served the call, not a guess from the model's name (ADR 0028).
+    /// A model as `LiteLLM` reports it: a known route in front of the name
+    /// (`bedrock/us.anthropic.claude-sonnet-5`) is the model behind it,
+    /// under the provider the route names, when the sender reported that
+    /// provider or none. The route is `LiteLLM`'s own word for who served
+    /// the call, not a guess from the model's name (ADR 0028), so only a
+    /// `LiteLLM` sender's names are read this way: an `OpenRouter` name
+    /// such as `anthropic/claude-sonnet-5` is a model of its own.
     #[must_use]
-    pub fn sent(provider: Option<&str>, model: &str) -> Self {
-        match provider.or_else(|| litellm_route(model).map(|(provider, _)| provider)) {
-            Some(provider) => Self::new(provider, model),
-            None => Self::unreported(model),
+    pub fn from_litellm(provider: Option<&str>, model: &str) -> Self {
+        match (provider, litellm_route(model)) {
+            (None, Some((routed, rest))) => Self::new(routed, rest),
+            (Some(provider), Some((routed, rest))) if provider == routed => {
+                Self::new(provider, rest)
+            }
+            (Some(provider), _) => Self::new(provider, model),
+            (None, None) => Self::unreported(model),
         }
     }
 
@@ -421,7 +420,7 @@ mod tests {
     #[test]
     fn a_litellm_route_in_front_of_the_model_names_its_provider() {
         let routed = |provider: Option<&str>, model: &str| {
-            let model = ModelRef::sent(provider, model);
+            let model = ModelRef::from_litellm(provider, model);
             (model.provider, model.model)
         };
         let some = |provider: &str, model: &str| (Some(provider.to_owned()), model.to_owned());
@@ -470,6 +469,23 @@ mod tests {
         assert_eq!(
             litellm_route("vertex_ai/converse/x"),
             Some(("gcp_vertex", "converse/x"))
+        );
+    }
+
+    #[test]
+    fn only_a_litellm_name_has_its_route_read() {
+        // Any other sender's name keeps what is in front of it.
+        assert_eq!(
+            ModelRef::new("openrouter", "anthropic/claude-sonnet-5").model,
+            "anthropic/claude-sonnet-5"
+        );
+        assert_eq!(
+            ModelRef::new("aws_bedrock", "bedrock/anthropic.claude-sonnet-5").model,
+            "bedrock/anthropic.claude-sonnet-5"
+        );
+        assert_eq!(
+            ModelRef::new("anthropic", "anthropic/claude-sonnet-5").model,
+            "claude-sonnet-5"
         );
     }
 

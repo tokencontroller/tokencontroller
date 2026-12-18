@@ -8,7 +8,7 @@ OpenAI's background requests can ask for a completion window (`background_option
 
 ## Also: LiteLLM's route in front of a model
 
-A LiteLLM proxy reports `bedrock/us.anthropic.claude-sonnet-5` or `vertex_ai/claude-sonnet-5`, which no row is named. The route prefix is LiteLLM's own name for the provider it called (the same map `scripts/prices/update.py` uses for its rows), so it is the sender's word for who served the call, not a guess from the model's name (ADR 0028). A model with a known route in front is the model behind it under the route's provider (`bedrock/converse/` and `bedrock/invoke/` too); a provider the sender reports wins, and another provider's route then stays part of the name. A model name without a route still never names a provider.
+A LiteLLM proxy reports `bedrock/us.anthropic.claude-sonnet-5` or `vertex_ai/claude-sonnet-5`, which no row is named. The route prefix is LiteLLM's own name for the provider it called (the same map `scripts/prices/update.py` uses for its rows), so it is the sender's word for who served the call, not a guess from the model's name (ADR 0028). For a token entry with `usage_format: "litellm"`, a model with a known route in front is the model behind it under the route's provider (`bedrock/converse/` and `bedrock/invoke/` too); a provider the sender reports wins, and another provider's route then stays part of the name. Only LiteLLM's usage object says its names carry LiteLLM's routes: OpenRouter's `anthropic/claude-sonnet-5` is a model of its own, priced at the rows an organization adds for OpenRouter's names, never at Anthropic's list price. A model name without a route still never names a provider.
 
 ## Why
 
@@ -17,4 +17,4 @@ The windows discount every token rate of a call, which is what a tier row alread
 ## Consequences
 
 - 390 more managed rows. Prices for a model OpenAI later adds to the windows need its name in `WINDOW_MODELS` in the script.
-- Messages already on record keep their figures; a window sent before this change was priced at Standard. A message on record with a provider and its LiteLLM route in front of the model is priced as of this change, as the log is read through the same name rule.
+- Messages already on record keep their figures; a window sent before this change was priced at Standard.
