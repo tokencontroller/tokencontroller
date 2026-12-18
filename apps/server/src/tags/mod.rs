@@ -132,7 +132,7 @@ pub struct ContractTermsView {
 }
 
 /// Fixed shares of a flat contract's fee: a percent for each value of one
-/// tag or attribute name, adding up to 100.
+/// tag or attribute name, and one on no value, adding up to 100.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct FeeSharesView {
     /// The tag or attribute name, such as `client`.
@@ -140,6 +140,11 @@ pub struct FeeSharesView {
     pub by: String,
     /// Each value's percent of the fee, such as `{"acme": 60, "globex": 40}`.
     pub percents: BTreeMap<String, u8>,
+    /// The percent on no value of `by`, such as internal work on no
+    /// client. Reports show it on the row without a value.
+    #[serde(default)]
+    #[schema(example = 0)]
+    pub unassigned: u8,
 }
 
 impl ContractTermsView {
@@ -157,6 +162,7 @@ impl ContractTermsView {
                     .iter()
                     .map(|(key, percent)| (key.to_string(), *percent))
                     .collect(),
+                unassigned: shares.unassigned,
             }),
             fee_follows_all_usage: terms.fee_follows_all_usage,
         }
@@ -184,8 +190,8 @@ pub struct NewContractTerms {
 }
 
 impl FeeSharesView {
-    /// Reads fixed shares: a tag or attribute name, and values of it on
-    /// record with percents that add up to 100.
+    /// Reads fixed shares: a tag or attribute name, values of it on record
+    /// and a share on no value, with percents that add up to 100.
     ///
     /// # Errors
     ///
@@ -209,7 +215,11 @@ impl FeeSharesView {
             }
             percents.insert(value, *percent);
         }
-        let shares = tokencontroller_core::FeeShares { by, percents };
+        let shares = tokencontroller_core::FeeShares {
+            by,
+            percents,
+            unassigned: self.unassigned,
+        };
         if !shares.add_up() {
             return Err(ApiError::BadRequest(
                 "fixed shares of a fee add up to 100".to_owned(),

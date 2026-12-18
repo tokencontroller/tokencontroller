@@ -214,6 +214,12 @@ pub struct SeatFeePlan {
     /// `base` is.
     #[schema(example = 1)]
     pub people: Option<usize>,
+    /// Whether a flat contract's `base` is above zero but under 5 % of
+    /// `fee`, so a few small runs decide where the whole fee goes (ADR
+    /// 0040). Never for a metered contract's provisioned fee. The screen warns
+    /// and points to all usage or fixed shares. `false` where `base` is
+    /// `null`.
+    pub thin_base: bool,
 }
 
 /// A seat plan's fee in the making: the fee, the cost it was spread over,
@@ -1071,6 +1077,7 @@ impl SeatFees {
         let mut plans = Vec::with_capacity(self.plans.len());
         for ((contract, by), plan) in &self.plans {
             let fee = Money::from_nanos(plan.fee, currency);
+            let base = Money::from_nanos(plan.base, currency);
             let spread = matches!(by, FeeSplitBy::Usage | FeeSplitBy::AllUsage);
             let open = spread && !plan.hidden && !setup.share;
             let terms = setup.fold.contracts().get(contract);
@@ -1088,12 +1095,9 @@ impl SeatFees {
                     .and_then(|terms| terms.fee_shares.as_ref())
                     .filter(|_| *by == FeeSplitBy::Fixed)
                     .map(|shares| shares.by.to_string()),
-                base: if open {
-                    Some(setup.money(Money::from_nanos(plan.base, currency))?)
-                } else {
-                    None
-                },
+                base: if open { Some(setup.money(base)?) } else { None },
                 people: open.then_some(plan.people.len()),
+                thin_base: open && flat && tokencontroller_core::thin_base(fee, base),
             });
         }
         Ok(plans)

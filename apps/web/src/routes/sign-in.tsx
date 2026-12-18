@@ -79,7 +79,7 @@ function MockLink() {
  * another tab, the page moves on by itself. A browser that was signed in
  * all along, such as an org manager trying an invite, stays here.
  */
-function CheckYourEmail({ lead, onBack }: { lead: ReactNode; onBack: () => void }) {
+function CheckYourEmail({ lead, onBack, noMailServer = false }: { lead: ReactNode; onBack: () => void; noMailServer?: boolean }) {
   const navigate = useNavigate();
   const signedIn = useQuery({ ...meQuery, refetchInterval: 3_000, refetchOnWindowFocus: true, retry: false });
   // Signed in after an answer that said "not signed in".
@@ -88,7 +88,14 @@ function CheckYourEmail({ lead, onBack }: { lead: ReactNode; onBack: () => void 
     if (justSignedIn) void navigate({ to: "/", replace: true });
   }, [justSignedIn, navigate]);
   return (
-    <Frame title="Check your email" lead={lead}>
+    <Frame title={noMailServer ? "No email sent" : "Check your email"} lead={noMailServer ? undefined : lead}>
+      {noMailServer ? (
+        <div className="mb-4">
+          <Note>
+            This instance has no mail server, so no email was sent. If you are setting it up, the link for the first organization is in the service's log. Otherwise ask whoever runs it for a link: they run <code>tokencontroller sign-in-link</code> with your email. See <a className="text-accent underline" href="https://docs.tokencontroller.com/self-hosting/configuration#sign-in-without-mail">Sign-in without mail</a>.
+          </Note>
+        </div>
+      ) : null}
       <button type="button" onClick={onBack} className="text-small font-medium text-accent hover:underline">
         Use another email
       </button>
@@ -130,6 +137,7 @@ export function SignInPage(): ReactNode {
     return (
       <CheckYourEmail
         onBack={() => void navigate({ to: "/sign-in", search: {} })}
+        noMailServer={signIn.data?.no_mail_server === true}
         lead={<>We sent a link to <b className="text-ink">{sent}</b>. It works once, for 15 minutes.</>}
       />
     );
@@ -221,6 +229,7 @@ export function SignUpPage(): ReactNode {
   const [form, setForm] = useState({ organization: "", email: "", name: "" });
   const [choices, setChoices] = useState<Choices>({ manages: "people", reporting_currency: "USD" });
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [noMailServer, setNoMailServer] = useState(false);
   const start = `/?first_steps=${choices.manages}`;
   const signUp = useMutation({
     mutationFn: async (): Promise<"signed_in" | "sent"> => {
@@ -229,7 +238,8 @@ export function SignUpPage(): ReactNode {
         await api.signUpWithLink(token, organization);
         return "signed_in";
       }
-      await api.signUp(form.email.trim(), organization);
+      const sent = await api.signUp(form.email.trim(), organization);
+      setNoMailServer(sent.no_mail_server === true);
       return "sent";
     },
     onError: (error) => {
@@ -260,6 +270,7 @@ export function SignUpPage(): ReactNode {
     return (
       <CheckYourEmail
         onBack={() => setSentTo(null)}
+        noMailServer={noMailServer}
         lead={<>We sent a link to <b className="text-ink">{sentTo}</b>. Open it to create {form.organization.trim()}. It works once, for 15 minutes.</>}
       />
     );

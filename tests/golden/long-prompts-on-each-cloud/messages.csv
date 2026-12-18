@@ -1,0 +1,9 @@
+id,recorded_at,session,message,person,provider,model,at,input,output,cache_write,cache_read,cache_write_5m,cache_write_1h,kinds,agent_harness,agent_name,reported_cost,tags,branch,prompt_keys,resource
+m1,2026-03-10T11:00:00Z,C1,1,mara,anthropic,claude-sonnet-4-5,2026-03-10T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+m2,2026-03-10T11:00:00Z,F1,1,mara,azure_foundry,claude-sonnet-4-5,2026-03-10T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+m3,2026-03-10T11:00:00Z,B1,1,mara,aws_bedrock,global.anthropic.claude-sonnet-4-5-20250929-v1:0,2026-03-10T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+m4,2026-03-10T11:00:00Z,B2,1,mara,aws_bedrock,eu.anthropic.claude-sonnet-4-5-20250929-v1:0,2026-03-10T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+m5,2026-03-10T11:00:00Z,V1,1,mara,gcp_vertex,claude-sonnet-4-5@20250929,2026-03-10T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,
+m6,2026-03-10T11:00:00Z,V2,1,mara,gcp_vertex,claude-sonnet-4-5@20250929,2026-03-10T10:00:00Z,1000000,100000,,,,,,claude-code,,,,,,cloud.region=europe-west1
+m7,2026-03-10T11:00:00Z,F2,1,mara,azure_foundry,claude-sonnet-4-5,2026-03-10T10:00:00Z,200000,100000,,,,,,claude-code,,,,,,
+m8,2026-03-10T11:00:00Z,V3,1,mara,gcp_vertex,claude-haiku-4-5,2026-03-10T10:00:00Z,150000,100000,,,,,,claude-code,,,,,,cloud.region=europe-west1

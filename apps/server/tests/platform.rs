@@ -283,6 +283,88 @@ async fn a_sign_up_link_creates_the_organization_and_signs_in(pool: PgPool) {
     assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
 }
 
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn the_first_sign_up_without_mail_gets_in_through_the_command_line(pool: PgPool) {
+    let app = app(&pool);
+    let sent = send(
+        &app,
+        Method::POST,
+        "/api/v1/sign-up",
+        Auth::None,
+        Some(json!({
+            "email": "markus@alpenwerk.example",
+            "organization_name": "Alpenwerk",
+            "reporting_currency": "EUR",
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent.status, StatusCode::ACCEPTED);
+    // No mail server: the answer says so, the same for every address.
+    assert_eq!(sent.json["no_mail_server"], true, "{}", sent.text);
+    let other = send(
+        &app,
+        Method::POST,
+        "/api/v1/sign-in",
+        Auth::None,
+        Some(json!({"email": "nobody@example.com"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(other.json["no_mail_server"], true, "{}", other.text);
+
+    // `tokencontroller sign-in-link` gives the pending sign-up a fresh
+    // link with the same answers.
+    let url = tokencontroller_server::sign_in::link_for_member(
+        &pool,
+        &config(),
+        "Markus@Alpenwerk.example",
+    )
+    .await
+    .unwrap();
+    let token = url.split_once("token=").unwrap().1.to_owned();
+    let page = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/sign-in/link?token={token}"),
+        Auth::None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(page.text.contains("Alpenwerk"), "{}", page.text);
+    assert!(page.text.contains("Create organization</button>"));
+    let used = post_form(&app, "/api/v1/sign-in/link", &format!("token={token}"))
+        .await
+        .unwrap();
+    assert_eq!(used.status, StatusCode::SEE_OTHER, "{}", used.text);
+    let currency: String =
+        sqlx::query_scalar("SELECT reporting_currency FROM organizations WHERE name = 'Alpenwerk'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(currency, "EUR");
+    // Now a member: an ordinary sign-in link.
+    let again = tokencontroller_server::sign_in::link_for_member(
+        &pool,
+        &config(),
+        "markus@alpenwerk.example",
+    )
+    .await
+    .unwrap();
+    assert!(again.contains("/api/v1/sign-in/link?token="));
+    // An address that never signed up gets none.
+    let refused =
+        tokencontroller_server::sign_in::link_for_member(&pool, &config(), "nobody@example.com")
+            .await;
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("has not signed up in the last day")
+    );
+}
+
 /// Gives the newest link for `email` a token the test knows: the mail
 /// that carries the real one is not readable here.
 async fn readable_link(pool: &PgPool, email: &str) -> TestResult<String> {
@@ -536,7 +618,9 @@ async fn sign_in_never_tells_whether_an_address_is_a_member(pool: PgPool) {
         .await
         .unwrap();
         assert_eq!(sent.status, StatusCode::ACCEPTED, "{email}");
-        assert_eq!(sent.json, json!({}));
+        // The test instance has no mail server, which is the same for
+        // every address.
+        assert_eq!(sent.json, json!({"no_mail_server": true}));
     }
     let bad = send(
         &app,

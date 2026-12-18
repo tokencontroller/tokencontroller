@@ -95,7 +95,7 @@ The service's own program is `tokencontroller`. In the open image it takes these
 | `tokencontroller serve` | Runs the service. The default when no command is given. |
 | `tokencontroller seed` | Loads the example organization of the [worked month](/concepts#month). Safe to run more than once. |
 | `tokencontroller openapi` | Prints the OpenAPI document of the [HTTP API](/reference/api). |
-| `tokencontroller sign-in-link EMAIL` | Prints a sign-in link for a member, for an instance without a mail server. |
+| `tokencontroller sign-in-link EMAIL` | Prints a sign-in link for a member, or for an address that signed up in the last day a link that creates its organization: for an instance whose mail does not work. See [Sign-in without mail](/self-hosting/configuration#sign-in-without-mail). |
 | `tokencontroller otlp-decode logs\|traces\|metrics [--content-type TYPE] [--content-encoding ENCODING] FILE` | Reads one saved OpenTelemetry export request the way the [OpenTelemetry endpoint](/collect/telemetry) does and prints, as JSON, the messages and activities it holds, after content text is removed. `-` reads standard input; without `--content-type` the body is protobuf. |
 | `tokencontroller reread ORGANIZATION_ID` | Reads an organization's stored OpenTelemetry records again with this version, oldest first, and adds the model calls and activities not on record yet. Each re-read is logged with the version. Token entries and CSV files are read whole on arrival, so they are not read again. What a re-read adds does not count against a daily cap. |
 
