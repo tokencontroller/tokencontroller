@@ -63,6 +63,25 @@ pub struct ClaimedId {
     pub hosts: Vec<String>,
 }
 
+/// An id that named another member than the one an organization token for
+/// one person was made for. The token decides: the messages stay on its
+/// person. The id is worth a look: a shared token, a copied settings file,
+/// or a colleague's address typed by mistake.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TokenMismatch {
+    /// The email of the member the token was made for, who has the
+    /// messages.
+    pub person: String,
+    /// Where the agent sent the id, such as `user.email`.
+    pub attribute: String,
+    pub id: String,
+    /// The email of the member the id names.
+    pub names: String,
+    pub messages: u64,
+    /// The machines they came from, where the agent named one.
+    pub hosts: Vec<String>,
+}
+
 /// Spend on _no person_ whose agent sent no id at all, such as Codex or
 /// Gemini CLI on an API key, or Copilot CLI without identity capture: one
 /// group per agent and machine. No id can claim it; a token for one person
@@ -107,6 +126,10 @@ pub struct TelemetryPeople {
     /// organization token for one person are not here: the token, not the
     /// agent, named them.
     pub claimed: Vec<ClaimedId>,
+    /// Messages sent with an organization token for one person whose agent
+    /// named another member, by person, attribute and id. They stay on the
+    /// token's person.
+    pub token_mismatches: Vec<TokenMismatch>,
 }
 
 /// The ids a message's agent sent, in the order they are looked up.
@@ -158,6 +181,9 @@ pub(super) async fn telemetry_people(
     let mut unmatched = Unmatched::new();
     let mut claimed: BTreeMap<(String, String, String), ClaimedId> = BTreeMap::new();
     let mut no_id = NoIdGroups::default();
+    let people =
+        crate::organizations::other_ids::people_by_id(&state.db, member.organization_id).await?;
+    let mut mismatches = Mismatches::new();
     for recorded in fold.messages() {
         let message = &recorded.value;
         let resource = &message.signals.resource;
@@ -194,6 +220,10 @@ pub(super) async fn telemetry_people(
                 });
             entry.messages = entry.messages.saturating_add(1);
             add_host(&mut entry.hosts, host);
+        } else if resource.get(PERSON_BY).is_some_and(|by| by == BY_TOKEN)
+            && let Some(other) = other_member(&people, message, resource)
+        {
+            add_mismatch(&mut mismatches, message, other, host);
         }
     }
     let out = |money: Money| -> Result<String, ApiError> { Ok(json::money(money)) };
@@ -202,6 +232,10 @@ pub(super) async fn telemetry_people(
     for id in &mut claimed {
         id.hosts.sort();
     }
+    let mut token_mismatches: Vec<TokenMismatch> = mismatches.into_values().collect();
+    for mismatch in &mut token_mismatches {
+        mismatch.hosts.sort();
+    }
     Ok(Json(TelemetryPeople {
         currency: shown.to.code(),
         no_person_messages: total_messages,
@@ -209,7 +243,55 @@ pub(super) async fn telemetry_people(
         no_person,
         no_id: no_id.finish(&out)?,
         claimed,
+        token_mismatches,
     }))
+}
+
+/// Mismatches by the token's person, attribute and lowercased id.
+type Mismatches = BTreeMap<(String, String, String), TokenMismatch>;
+
+/// Counts a message sent with a token for one person under the id that
+/// named another member.
+fn add_mismatch(
+    mismatches: &mut Mismatches,
+    message: &tokencontroller_core::Message,
+    (names, attribute, id): (&str, &str, &str),
+    host: Option<&String>,
+) {
+    let entry = mismatches
+        .entry((
+            message.person.to_string(),
+            attribute.to_owned(),
+            id.to_lowercase(),
+        ))
+        .or_insert_with(|| TokenMismatch {
+            person: message.person.to_string(),
+            attribute: attribute.to_owned(),
+            id: id.to_owned(),
+            names: names.to_owned(),
+            messages: 0,
+            hosts: Vec::new(),
+        });
+    entry.messages = entry.messages.saturating_add(1);
+    add_host(&mut entry.hosts, host);
+}
+
+/// The first id a message's agent sent that names another member than the
+/// message's person: that member's email, the attribute and the id.
+fn other_member<'p, 'r>(
+    people: &'p BTreeMap<String, String>,
+    message: &tokencontroller_core::Message,
+    resource: &'r BTreeMap<String, String>,
+) -> Option<(&'p str, &'r str, &'r str)> {
+    PERSON_ATTRIBUTES.iter().find_map(|attribute| {
+        let (name, id) = resource.get_key_value(*attribute)?;
+        let email = people.get(&id.to_lowercase())?;
+        (!email.eq_ignore_ascii_case(message.person.as_str())).then_some((
+            email.as_str(),
+            name.as_str(),
+            id.as_str(),
+        ))
+    })
 }
 
 /// The ids on _no person_ so far, by attribute and id, with their cost.

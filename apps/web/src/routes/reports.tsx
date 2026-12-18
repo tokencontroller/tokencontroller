@@ -202,6 +202,8 @@ function CostTab({ query }: { query: ReportQuery }) {
   // with one, the column says "Fixed fees", as seat plans are not all.
   const provisioned = data.seat_fee_plans.some((p) => p.contract_kind === "metered");
   const feeTitle = provisioned ? "Fixed fees" : "Seat plan fees";
+  // The messages a fixed fee paid for: on a seat plan, or on a provisioned model a cloud bill names.
+  const paidTitle = provisioned ? "In a fixed fee" : "On a plan, in its fee";
   const feeColumn = fees && data.rows.some((r) => r.seat_fees !== null && r.seat_fees !== undefined);
   const shareText = (value: string) => `${(Number(value) * 100).toFixed(1)} %`;
   // What bills have that no message explains, such as a pay-as-you-go bill
@@ -210,7 +212,7 @@ function CostTab({ query }: { query: ReportQuery }) {
   const openColumn = open && data.rows.some((r) => r.unexplained_bills !== null && r.unexplained_bills !== undefined);
   // Cost, fees and what no message explains together, in money only.
   const withFeesColumn = (feeColumn || openColumn) && data.view === "money";
-  // Usage a plan's fee already pays: taken off the cost so it counts once, inside the fee.
+  // Usage a fixed fee already pays: taken off the cost so it counts once, inside the fee.
   const paidColumn = withFeesColumn && Number(data.paid_by_fees) !== 0;
   // Each row is rounded to the cent on its own; the total adds up the
   // unrounded costs. Say so when the rounded rows miss the total.
@@ -290,7 +292,7 @@ function CostTab({ query }: { query: ReportQuery }) {
             ? [{ key: "unexplained_bills", header: "No message explains", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.unexplained_bills ?? "0")}</span> : <Amount value={r.unexplained_bills ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.unexplained_bills ?? "" }]
             : []),
           ...(paidColumn
-            ? [{ key: "paid_by_fees", header: "On a plan, in its fee", align: "right" as const, cell: (r: CostRow) => (Number(r.paid_by_fees ?? "0") === 0 ? null : <Amount value={negated(r.paid_by_fees ?? "0")} currency={data.currency} signed />), csv: (r: CostRow) => r.paid_by_fees ?? "" }]
+            ? [{ key: "paid_by_fees", header: paidTitle, align: "right" as const, cell: (r: CostRow) => (Number(r.paid_by_fees ?? "0") === 0 ? null : <Amount value={negated(r.paid_by_fees ?? "0")} currency={data.currency} signed />), csv: (r: CostRow) => r.paid_by_fees ?? "" }]
             : []),
           // Everything the row carries, each message once, such as what to invoice a client.
           ...(withFeesColumn

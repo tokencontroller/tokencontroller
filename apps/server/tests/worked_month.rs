@@ -641,6 +641,16 @@ async fn a_provisioned_throughput_fee_stands_beside_its_contracts_cost(pool: PgP
         assert_eq!(text(&by_person, "seat_fees"), "300.00");
         assert_eq!(none_by_person(&by_person), "0.00");
         assert_eq!(plan(&by_person)?["split"], "usage");
+        // The named model's 250 ran on the capacity: the fee paid it, so
+        // the contract's row is its bill, 250 - 250 + 100 + 270.
+        let by_contract = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=contract"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let api = row(&by_contract, Some("anthropic-api")).ok_or("anthropic-api")?;
+        assert_eq!(text(api, "paid_by_fees"), "250.00");
+        assert_eq!(text(api, "unexplained_bills"), "270.00");
+        assert_eq!(text(api, "with_fees"), "370.00");
 
         // The same bill sent again keeps its names and changes nothing.
         let again = k
@@ -706,6 +716,93 @@ async fn a_provisioned_throughput_fee_stands_beside_its_contracts_cost(pool: PgP
             )
             .await?;
         assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_provisioned_models_messages_count_once_in_cost_and_fees(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // Onboarding round 6 (EU enterprise on Bedrock), in its figures: a
+        // CUR bill of 1060.47 with 917.94 of provisioned throughput, one
+        // on-demand message of 0.91 and one of 0.30 on the provisioned
+        // model's ARN. Once the ARN is named, the 0.30 ran on the capacity
+        // the fee paid for, so it counts once, inside the fee.
+        let on_demand = "eu.anthropic.claude-sonnet-4-5-20250929-v1:0";
+        let arn = "arn:aws:bedrock:eu-central-1:111122223333:provisioned-model/pt-sonnet";
+        for (model, price) in [(on_demand, "0.91"), (arn, "0.30")] {
+            k.post(
+                &k.nadia,
+                "/price-table/rows",
+                json!({
+                    "provider": "aws_bedrock", "model": model, "kind": "input",
+                    "price_per_million": price, "valid_from": "2026-01-01"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        }
+        for (session, model) in [("cloud-1", on_demand), ("cloud-2", arn)] {
+            k.post(
+                &k.mara,
+                "/token-entries",
+                json!({
+                    "agent_harness": "claude-code", "session_id": session, "model": model,
+                    "provider": "aws_bedrock", "started_at": "2026-03-20T09:00:00Z",
+                    "ended_at": "2026-03-20T09:05:00Z", "tokens": {"input": 1_000_000},
+                    "messages": [{
+                        "message_id": format!("{session}-m1"), "at": "2026-03-20T09:00:00Z",
+                        "tokens": {"input": 1_000_000}
+                    }]
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        }
+        let bill = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "aws_bedrock", "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "1060.47", "fee": "917.94", "currency": "USD"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        let contract = text(&bill, "contract").to_owned();
+        let id = bill["id"].as_str().ok_or("id")?;
+        k.send(
+            &k.nadia,
+            Method::PUT,
+            &format!("/bills/{id}/fee-models"),
+            Some(json!({"models": [arn]})),
+        )
+        .await?
+        .ok(StatusCode::OK)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=contract"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let aws = row(&report, Some(&contract)).ok_or("aws row")?;
+        assert_eq!(text(aws, "amount"), "1.21");
+        assert_eq!(text(aws, "seat_fees"), "917.94");
+        // 142.53 of on-demand usage, 0.91 of it explained.
+        assert_eq!(text(aws, "unexplained_bills"), "141.62");
+        assert_eq!(text(aws, "paid_by_fees"), "0.30");
+        // Cost and fees is the bill: 1.21 - 0.30 + 917.94 + 141.62.
+        assert_eq!(text(aws, "with_fees"), "1060.47");
+        // By person, Mara's row takes it off too, beside the 350 of her
+        // seat plan usage.
+        let by_person = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=person"))
+            .await?
+            .ok(StatusCode::OK)?;
+        let mara = row(&by_person, Some(emails::MARA)).ok_or("mara")?;
+        assert_eq!(text(mara, "paid_by_fees"), "350.30");
         Ok(())
     }
     .await;
