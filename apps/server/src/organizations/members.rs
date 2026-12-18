@@ -112,6 +112,12 @@ pub struct MemberView {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub invite_sent_at: Option<OffsetDateTime>,
+    /// When an org manager was last shown their invite link because the
+    /// service has no mail server: they pass it on themselves, so the
+    /// person counts as invited. `null` otherwise.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub invite_link_shown_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub joined_at: Option<OffsetDateTime>,
@@ -192,7 +198,8 @@ pub(super) async fn list(
 ) -> Result<Vec<MemberView>, ApiError> {
     let rows = sqlx::query!(
         r#"SELECT id, email, name, invited_at, joined_at, removed_at,
-                  (SELECT max(i.sent_at) FROM invites i WHERE i.person_id = people.id) AS invite_sent_at
+                  (SELECT max(i.sent_at) FROM invites i WHERE i.person_id = people.id) AS invite_sent_at,
+                  (SELECT max(i.link_shown_at) FROM invites i WHERE i.person_id = people.id) AS invite_link_shown_at
            FROM people
            WHERE organization_id = $1
              AND ($2::uuid IS NULL OR id = $2)
@@ -230,6 +237,7 @@ pub(super) async fn list(
                 status,
                 invited_at: row.invited_at,
                 invite_sent_at: row.invite_sent_at,
+                invite_link_shown_at: row.invite_link_shown_at,
                 joined_at: row.joined_at,
             })
         })
@@ -505,6 +513,7 @@ pub(super) async fn invite_member(
         Some(person_id),
     );
     send_invite(&state, member.person_id, person_id, &code, request.setup).await?;
+    link_shown(&state, &code).await?;
     let invited = super::member(&state, member.organization_id, person_id).await?;
     Ok((
         StatusCode::CREATED,
@@ -551,11 +560,28 @@ pub(super) async fn resend_invite(
     .await?
     .ok_or(ApiError::NotFound)?;
     send_invite(&state, member.person_id, id, &code, None).await?;
+    link_shown(&state, &code).await?;
     Ok(Json(Invited {
         member: super::member(&state, member.organization_id, id).await?,
         invite_url: invite_url(&state.config, &code),
         no_mail_server: state.config.smtp_url.is_none(),
     }))
+}
+
+/// Notes that the answer shows the org manager the invite's link because
+/// the service has no mail server to send it: they pass it on, so the
+/// person counts as invited. With a mail server, nothing.
+async fn link_shown(state: &AppState, code: &str) -> Result<(), ApiError> {
+    if state.config.smtp_url.is_some() {
+        return Ok(());
+    }
+    sqlx::query!(
+        "UPDATE invites SET link_shown_at = now() WHERE code = $1",
+        code
+    )
+    .execute(&state.db)
+    .await?;
+    Ok(())
 }
 
 /// The role as an invite names it, with what it lets the person do.
@@ -723,7 +749,8 @@ pub(super) async fn send_unsent(
                    ORDER BY i.created_at DESC LIMIT 1) AS code
            FROM people p
            WHERE p.organization_id = $1 AND p.joined_at IS NULL AND p.removed_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.person_id = p.id AND i.sent_at IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.person_id = p.id
+                             AND (i.sent_at IS NOT NULL OR i.link_shown_at IS NOT NULL))
              AND ($2::uuid[] IS NULL OR p.id = ANY($2))
            ORDER BY p.email"#,
         organization_id,

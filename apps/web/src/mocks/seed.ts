@@ -185,6 +185,8 @@ export interface Db {
   /** What GET /telemetry-people answers: spend on no person and the ids that named members. */
   telemetryPeople: TelemetryPeople;
   tagSources: TagSource[];
+  /** A self-hosted service without TC_SMTP_URL: invites show their link and send no email. */
+  noMailServer?: boolean;
   events: EventView[];
   nextId: number;
 }
@@ -208,6 +210,7 @@ function member(id: string, name: string, email: string, role: Member["role"], a
     status: joined ? "joined" : "invited",
     invited_at: SETUP,
     invite_sent_at: SETUP,
+    invite_link_shown_at: null,
     joined_at: joined ? SETUP : null,
   };
 }

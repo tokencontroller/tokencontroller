@@ -153,6 +153,7 @@ function organizationOf(db: Db, email: string, sign_up: NewOrganization): Db {
     status: "invited",
     invited_at: now(),
     invite_sent_at: now(),
+    invite_link_shown_at: null,
     joined_at: null,
   };
   return {
@@ -691,7 +692,7 @@ export const handlers = [
     resetMockDb();
     return new HttpResponse(null, { status: 204 });
   }),
-  http.get(`${API}/me`, member(({ db, me }) => HttpResponse.json({ credential: "session", person: me, organization: { id: db.organization.id, name: db.organization.name, slug: db.organization.slug }, org_manager_notice: null }))),
+  http.get(`${API}/me`, member(({ db, me }) => HttpResponse.json({ credential: "session", person: me, organization: { id: db.organization.id, name: db.organization.name, slug: db.organization.slug }, org_manager_notice: null, mail_server: !db.noMailServer }))),
 
   // The organization
   // Mirrors organizations::sends_telemetry: an organization token in force, or telemetry arrived.
@@ -725,13 +726,14 @@ export const handlers = [
         other_ids: [],
         status: "invited",
         invited_at: now(),
-        invite_sent_at: now(),
+        invite_sent_at: db.noMailServer ? null : now(),
+        invite_link_shown_at: db.noMailServer ? now() : null,
         joined_at: null,
       };
       db.people.push(person);
       const code = `${db.organization.slug}-${String(db.nextId++).slice(-4)}`;
       db.invites.push({ code, person: person.id });
-      return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: false }, { status: 201 });
+      return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: db.noMailServer ?? false }, { status: 201 });
     }, "people_manager"),
   ),
   http.get(`${API}/telemetry-people`, member(({ db }) => HttpResponse.json(db.telemetryPeople), "org_manager")),
@@ -781,7 +783,7 @@ export const handlers = [
     });
     if (!rows.length) return error(400, "bad_request", "The file has a header and no people.");
     // Members in the file invited and never sent the invite: an import with invites sends theirs.
-    const uninvited = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at && rows.some((r) => !r.error && r.email === p.email));
+    const uninvited = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at && !p.invite_link_shown_at && rows.some((r) => !r.error && r.email === p.email));
     const answer = { rows, uninvited: uninvited.length, invites_sent: 0, invited: rows.filter((r) => r.outcome === "invite").length, updated: rows.filter((r) => r.outcome === "update").length, errors: rows.filter((r) => r.outcome === "error").length, moves: rows.reduce((sum, r) => sum + r.moves, 0), new_values: [...newValues].sort(), imported: false };
     if (body.preview) return HttpResponse.json(answer);
     const first = rows.find((r) => r.error);
@@ -795,7 +797,7 @@ export const handlers = [
       if (found) {
         Object.assign(found, { name: r.name, other_ids: r.other_ids, attributes: { ...found.attributes, ...r.attributes } });
       } else {
-        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), invite_sent_at: sendInvites ? now() : null, joined_at: null };
+        const person: Member = { id: `p0000000-0000-4000-8000-${String(db.nextId++).padStart(12, "0")}`, name: r.name || (r.email.split("@")[0] ?? r.email), email: r.email, role: r.role, attributes: r.attributes, filters: [], other_ids: r.other_ids, status: "invited", invited_at: now(), invite_sent_at: sendInvites ? now() : null, invite_link_shown_at: null, joined_at: null };
         db.people.push(person);
         db.invites.push({ code: `${db.organization.slug}-${String(db.nextId++).slice(-4)}`, person: person.id });
       }
@@ -838,12 +840,15 @@ export const handlers = [
     const person = db.people.find((p) => p.id === params.id);
     if (!person) return error(404, "not_found", "No such member.");
     const code = db.invites.find((i) => i.person === person.id)?.code ?? "kestrel-0000";
-    person.invite_sent_at = now();
-    return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: false });
+    // Without a mail server the link is shown instead, and counts as invited (members.rs `link_shown`).
+    if (db.noMailServer) person.invite_link_shown_at = now();
+    else person.invite_sent_at = now();
+    return HttpResponse.json({ member: person, invite_url: `${new URL(request.url).origin}/i/${code}`, no_mail_server: db.noMailServer ?? false });
   }, "people_manager")),
   // Mirrors POST /members/invites: everyone invited and never sent the invite gets it.
   http.post(`${API}/members/invites`, member(({ db }) => {
-    const due = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at);
+    const due = db.people.filter((p) => p.status === "invited" && !p.invite_sent_at && !p.invite_link_shown_at);
+    if (db.noMailServer) return HttpResponse.json({ sent: 0, not_sent: due.length, no_mail_server: true });
     for (const p of due) p.invite_sent_at = now();
     return HttpResponse.json({ sent: due.length, not_sent: 0, no_mail_server: false });
   }, "org_manager")),

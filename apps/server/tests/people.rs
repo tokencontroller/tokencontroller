@@ -498,3 +498,83 @@ async fn people_imported_without_invites_are_invited_later_in_one_go(pool: PgPoo
         .unwrap();
     assert_eq!(organization.json["sends_telemetry"], false);
 }
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn without_a_mail_server_a_shown_link_counts_as_invited(pool: PgPool) {
+    // Self-hosting without TC_SMTP_URL (onboarding round 8): the org
+    // manager passes each link on, so People does not keep saying the
+    // person was never invited, and nothing promises an email.
+    let app = app(&pool);
+    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
+        .await
+        .unwrap();
+    let me = send(&app, Method::GET, "/api/v1/me", &priya, None)
+        .await
+        .unwrap();
+    assert_eq!(me.json["mail_server"], false, "{}", me.text);
+    let file = "email\narjun@fernhill.example\nmei@fernhill.example\n";
+    let imported = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": file, "send_invites": false})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported.status, StatusCode::OK, "{}", imported.text);
+    let members = send(&app, Method::GET, "/api/v1/members", &priya, None)
+        .await
+        .unwrap();
+    let arjun = member(&members.json, "arjun@fernhill.example").unwrap();
+    assert_eq!(arjun["invite_link_shown_at"], Value::Null);
+    let arjun_id = arjun["id"].as_str().unwrap().to_owned();
+    let shown = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/members/{arjun_id}/invite"),
+        &priya,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.text);
+    assert_eq!(shown.json["no_mail_server"], true);
+    assert_ne!(shown.json["member"]["invite_link_shown_at"], Value::Null);
+    assert_eq!(shown.json["member"]["invite_sent_at"], Value::Null);
+    // Only Mei is still without her link.
+    let again = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": file, "preview": true})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.json["uninvited"], 1, "{}", again.text);
+    let all = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/invites",
+        &priya,
+        Some(json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(all.json["no_mail_server"], true);
+    assert_eq!(all.json["sent"], 0);
+    assert_eq!(all.json["not_sent"], 1);
+    // A new invite shows its link at once.
+    let invited = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        &priya,
+        Some(json!({"email": "kira@fernhill.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_ne!(invited.json["member"]["invite_link_shown_at"], Value::Null);
+}

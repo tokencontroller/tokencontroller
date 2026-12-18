@@ -565,7 +565,8 @@ async fn known_members(
                     attributes: member.attributes,
                     other_ids: member.other_ids,
                     uninvited: member.status == MemberStatus::Invited
-                        && member.invite_sent_at.is_none(),
+                        && member.invite_sent_at.is_none()
+                        && member.invite_link_shown_at.is_none(),
                 },
             )
         })

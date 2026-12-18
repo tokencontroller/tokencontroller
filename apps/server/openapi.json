@@ -7590,12 +7590,17 @@
         "required": [
           "person",
           "organization",
-          "credential"
+          "credential",
+          "mail_server"
         ],
         "properties": {
           "credential": {
             "$ref": "#/components/schemas/CredentialKind",
             "description": "`session` for a person, `read` for a read token."
+          },
+          "mail_server": {
+            "type": "boolean",
+            "description": "Whether the service can send mail. Without a mail server, no invite\nor sign-in email goes out: the web app shows the links instead."
           },
           "org_manager_notice": {
             "type": [
@@ -7715,7 +7720,8 @@
           "other_ids",
           "status",
           "invited_at",
-          "invite_sent_at"
+          "invite_sent_at",
+          "invite_link_shown_at"
         ],
         "properties": {
           "attributes": {
@@ -7736,6 +7742,14 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invite_link_shown_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an org manager was last shown their invite link because the\nservice has no mail server: they pass it on themselves, so the\nperson counts as invited. `null` otherwise."
           },
           "invite_sent_at": {
             "type": [
@@ -8494,7 +8508,7 @@
           },
           "signal": {
             "type": "string",
-            "description": "The signal: `branch`, `working_directory`, `repository`,\n`pull_request_title`, `subagent_type`, `prompt_keys`, `agent_name`,\n`config:<name>` or `resource:<name>`."
+            "description": "The signal: `branch`, `working_directory`, `repository`,\n`pull_request_title`, `subagent_type`, `prompt_keys`, `agent_name`,\n`config:<name>`, `resource:<name>`, or any signal by its name, such\nas `organization.id`; `agent_harness` and `model` read the message's\nown agent and model."
           },
           "tag_name": {
             "type": "string",

@@ -117,7 +117,7 @@ POST /api/v1/rules
 | Field | Meaning |
 | --- | --- |
 | `name` | The name people see, 1 to 100 characters. |
-| `signal` | `branch`, `working_directory`, `repository`, `pull_request_title`, `subagent_type`, `prompt_keys`, `agent_name`, `config:<name>`, `resource:<name>` or any other signal by its name, such as `organization.id`. |
+| `signal` | `branch`, `working_directory`, `repository`, `pull_request_title`, `subagent_type`, `prompt_keys`, `agent_name`, `config:<name>`, `resource:<name>` or any other signal by its name, such as `organization.id`. `agent_harness` and `model` read the message's own agent and model, such as an Azure deployment `gpt51-ptu`. |
 | `pattern` | A regular expression. A group named `key` picks the tag value's key; without one, the whole match is the key. |
 | `tag_name` | The tag name the rule sets, such as `feature`, `project` or `contract`. |
 | `key` | A fixed key, such as `shop` for "repository `kestrel/shop` is project Shop". It must be a value on record, or for `contract` a contract the organization has. Left out, the rule sets the key the pattern finds. |

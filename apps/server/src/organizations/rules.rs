@@ -30,7 +30,9 @@ pub struct NewRule {
     pub order: Option<u32>,
     /// The signal: `branch`, `working_directory`, `repository`,
     /// `pull_request_title`, `subagent_type`, `prompt_keys`, `agent_name`,
-    /// `config:<name>` or `resource:<name>`.
+    /// `config:<name>`, `resource:<name>`, or any signal by its name, such
+    /// as `organization.id`; `agent_harness` and `model` read the message's
+    /// own agent and model.
     pub signal: String,
     /// A regular expression. A group named `key` picks the tag value's key;
     /// without one, the whole match is the key.

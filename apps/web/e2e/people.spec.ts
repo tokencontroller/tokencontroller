@@ -69,6 +69,33 @@ test("an org manager invites everyone an import did not", async ({ page }) => {
   await expect(people.getByText("not invited yet")).toHaveCount(0);
 });
 
+// Docs: Self-hosting, without a mail server; People, inviting. No email
+// goes out: People shows each link to pass on, and a person whose link was
+// shown counts as invited. Nothing offers to email everyone.
+test("without a mail server, a shown invite link counts as invited", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.evaluate(async () => {
+    await fetch("/api/v1/members/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ csv: "email,name\nmei@kestrel.example,Mei Lin\n", send_invites: false }) });
+    const key = "tc-mock-db-2";
+    const db = JSON.parse(sessionStorage.getItem(key) ?? "{}") as Record<string, unknown>;
+    sessionStorage.setItem(key, JSON.stringify({ ...db, noMailServer: true }));
+  });
+  await page.reload();
+  await expect(page.getByText(/1 person has not had their invite link yet\. This service has no mail server/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Invite all not yet invited" })).toHaveCount(0);
+  const people = page.getByRole("table", { name: "People" });
+  const mei = people.locator("tr").filter({ hasText: "Mei Lin" });
+  await expect(mei.getByText("not invited yet").filter({ visible: true })).toBeVisible();
+  await mei.getByRole("button", { name: "Show the invite link of Mei Lin" }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite link" });
+  await expect(dialog.getByText(/\/i\//)).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(mei.getByText("not invited yet")).toHaveCount(0);
+  await expect(mei.getByText("invited", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText(/not had their invite link yet/)).toHaveCount(0);
+});
+
 // Docs: Telemetry push, who a message belongs to. An org manager adds the
 // address a person's agent reports, such as a claude.ai login.
 test("an org manager adds another id a person's agent reports", async ({ page }) => {

@@ -1241,6 +1241,47 @@ mod tests {
         event
     }
 
+    /// A session split in two equal parts, on shop and on portal.
+    fn halves(id: &str, session: &str) -> Event {
+        Event::new(
+            id,
+            JANUARY,
+            Record::Split(crate::split::Split {
+                target: crate::split::SplitTarget::Session(SessionId::new(session).unwrap()),
+                parts: vec![
+                    crate::split::SplitPart {
+                        weight: 1,
+                        tags: tags(&["project=shop"]),
+                    },
+                    crate::split::SplitPart {
+                        weight: 1,
+                        tags: tags(&["project=portal"]),
+                    },
+                ],
+            }),
+        )
+        .unwrap()
+    }
+
+    /// gpt51-ptu priced at 10 a million, the only provider with a row.
+    fn ptu_price() -> Event {
+        Event::new(
+            "p2",
+            JANUARY,
+            Record::PriceRow(PriceRow {
+                provider: "anthropic".to_owned(),
+                model: "gpt51-ptu".to_owned(),
+                kind: TokenKind::INPUT,
+                per_million: usd("10"),
+                valid_from: date!(2026 - 01 - 01),
+                source: PriceSource::Organization,
+                contract: None,
+                attribute: None,
+            }),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn a_provisioned_models_messages_without_a_contract_are_named() {
         // Two contracts of anthropic, so no message falls back onto one.
@@ -1271,44 +1312,9 @@ mod tests {
             "other-model",
             8,
         ));
-        events.push(
-            Event::new(
-                "s1",
-                JANUARY,
-                Record::Split(crate::split::Split {
-                    target: crate::split::SplitTarget::Session(SessionId::new("c1").unwrap()),
-                    parts: vec![
-                        crate::split::SplitPart {
-                            weight: 1,
-                            tags: tags(&["project=shop"]),
-                        },
-                        crate::split::SplitPart {
-                            weight: 1,
-                            tags: tags(&["project=portal"]),
-                        },
-                    ],
-                }),
-            )
-            .unwrap(),
-        );
+        events.push(halves("s1", "c1"));
         // Price gpt51-ptu wherever it runs: 10 a million.
-        events.push(
-            Event::new(
-                "p2",
-                JANUARY,
-                Record::PriceRow(PriceRow {
-                    provider: "anthropic".to_owned(),
-                    model: "gpt51-ptu".to_owned(),
-                    kind: TokenKind::INPUT,
-                    per_million: usd("10"),
-                    valid_from: date!(2026 - 01 - 01),
-                    source: PriceSource::Organization,
-                    contract: None,
-                    attribute: None,
-                }),
-            )
-            .unwrap(),
-        );
+        events.push(ptu_price());
         events.push(provisioned(
             "b1",
             march(),
