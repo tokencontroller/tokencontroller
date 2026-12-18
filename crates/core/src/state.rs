@@ -1158,10 +1158,16 @@ impl State {
         let in_range = |line: &&Line| bill.range.contains_moment(line.at);
         let zero = Money::zero(self.currency());
         let (mut messages, mut fallback, mut no_contract) = (zero, zero, zero);
+        // The provisioned models a metered bill's own fee names (ADR 0043).
+        let models = crate::fees::provisioned_models(bill, terms).unwrap_or_default();
+        let mut provisioned = zero;
         for line in self.lines.iter().filter(in_range) {
             match line.contract() {
                 Some(own) if *own == contract => {
                     messages = messages.checked_add(line.amount)?;
+                    if models.contains(&line.model.model.to_lowercase()) {
+                        provisioned = provisioned.checked_add(line.amount)?;
+                    }
                     if line.contract_by == Some(ContractBy::Fallback) {
                         fallback = fallback.checked_add(line.amount)?;
                     }
@@ -1185,7 +1191,7 @@ impl State {
                 Some(fee) => Reconciliation::provisioned(
                     contract,
                     bill.amount,
-                    messages,
+                    (messages, provisioned),
                     (fee, bill.extra_usage),
                     beside,
                 ),
@@ -3288,6 +3294,19 @@ mod tests {
         assert_eq!(check.covered, Some(usd("0")));
         assert_eq!(check.unexplained, usd("3"));
         assert!(!check.a_message_is_wrong());
+        // Named as the provisioned model, in any case, the messages ran on
+        // the capacity: the fee covered them, and none of them explains the
+        // on-demand usage (ADR 0043).
+        batch.fee_models = vec![" Claude-Sonnet-4-5 ".to_owned()];
+        let check = state.reconcile(&batch).unwrap();
+        assert_eq!(check.messages, usd("6"));
+        assert_eq!(check.covered, Some(usd("6")));
+        assert_eq!(check.unexplained, usd("9"));
+        // Another model's name leaves them on demand.
+        batch.fee_models = vec!["kd-gpt-ptu".to_owned()];
+        let check = state.reconcile(&batch).unwrap();
+        assert_eq!(check.covered, Some(usd("0")));
+        assert_eq!(check.unexplained, usd("3"));
     }
 
     #[test]
