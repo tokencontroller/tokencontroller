@@ -15,13 +15,22 @@ import { refreshAll } from "@/lib/queries";
 // anthropic-85249816. Messages sent with an API key never fall back onto it.
 // An org manager names it, or says which contract it really is.
 export function SignInContract({ contract: c, contracts }: { contract: Contract; contracts: Contract[] }): ReactNode {
-  const [open, setOpen] = useState(false);
   return (
     <span className="mt-1 flex flex-wrap items-center gap-2">
       <Badge>Claude sign-in</Badge>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Name or send it</Button>
-      {open ? <SignInDialog contract={c} contracts={contracts} onClose={() => setOpen(false)} /> : null}
+      <NameOrSend contract={c} contracts={contracts} />
     </span>
+  );
+}
+
+/** The button that opens the dialog to name a sign-in's contract or send it to another, also on the Overview. */
+export function NameOrSend({ contract: c, contracts, label = "Name or send it", variant = "ghost" }: { contract: Contract; contracts: Contract[]; label?: string; variant?: "ghost" | "secondary" | "primary" }): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant={variant} onClick={() => setOpen(true)}>{label}</Button>
+      {open ? <SignInDialog contract={c} contracts={contracts} onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }
 

@@ -125,6 +125,8 @@ test("an org manager uploads a CSV bill and sees what it holds first", async ({ 
   await expect(holds.getByText("new bill").filter({ visible: true })).toBeVisible();
   await expect(holds.getByText("same figures, nothing changes").filter({ visible: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Upload 2 bills" }).click();
+  // In plain words: one added, one already there (onboarding round 8).
+  await expect(page.getByText("1 added, 1 already there with the same figures, nothing changed.")).toBeVisible();
 
   // The bill is checked under a new contract: no bedrock message explains it.
   const bedrock = page.getByRole("group", { name: /^bedrock/ });
@@ -190,4 +192,27 @@ test("a check without a rate to the reporting currency says it is in US dollars"
   const api = page.getByRole("group", { name: /^Anthropic API/ });
   await expect(api.getByText("$270.00")).toBeVisible();
   await expect(api.getByText(/Shown in USD: no USD to SEK rate for/)).toBeVisible();
+});
+
+// Docs: Bills, by hand. The same bill typed in twice changes nothing, and
+// the page says it was already there (onboarding round 8).
+test("the same bill typed in twice says it was already there", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  const addIt = async () => {
+    await page.getByRole("button", { name: "Add a bill" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add a bill" });
+    await dialog.getByRole("combobox", { name: /^Provider/ }).selectOption("anthropic");
+    await dialog.getByRole("combobox", { name: /^Contract/ }).selectOption("claude-team");
+    await dialog.getByLabel("First day").fill("2026-04-01");
+    await dialog.getByLabel("Last day").fill("2026-04-30");
+    await dialog.getByLabel("Plan fee").fill("200");
+    await dialog.getByRole("combobox", { name: /^Currency/ }).selectOption("USD");
+    await dialog.getByRole("button", { name: "Add the bill" }).click();
+  };
+  await addIt();
+  await expect(page.getByText("Bill added")).toBeVisible();
+  await addIt();
+  await expect(page.getByText("This bill was already there")).toBeVisible();
+  await expect(page.getByText(/same figures, nothing changed/)).toBeVisible();
 });
