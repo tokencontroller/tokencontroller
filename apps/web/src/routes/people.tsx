@@ -486,7 +486,7 @@ function Claims({ data }: { data: TelemetryPeople }) {
     <Section
       title="Ids that named someone"
       flush
-      hint="Anyone with the organization token can send any id, so these are unverified. One person on several machines may be fine; for proof, give them an organization token of their own under Settings. Ids a Claude apps gateway relayed with a gateway token come from its sign-in."
+      hint="Anyone with the organization token can send any id, so nobody checked these; that is how a shared token works. An id from several machines is marked: one person on two laptops is fine, a laptop claiming a colleague is not. For proof, give them an organization token of their own under Settings. Ids a Claude apps gateway relayed with a gateway token come from its sign-in."
     >
       <DataTable
         caption="Ids that named someone"
@@ -498,7 +498,8 @@ function Claims({ data }: { data: TelemetryPeople }) {
           { key: "person", header: "Person", cell: (c) => <span className="font-medium">{personName(c.person)}</span> },
           { key: "id", header: "Id", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span>{c.id}</span><span className="text-caption text-muted">{c.attribute}</span></span> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (c) => c.messages },
-          { key: "hosts", header: "Machines", cell: (c) => <span className="inline-flex items-center gap-2">{c.through_gateway ? <Badge tone="accent">gateway sign-in</Badge> : <Badge tone={c.hosts.length > 1 ? "exception" : "neutral"}>unverified</Badge>}<span className="text-ink-soft">{c.hosts.length ? `${String(c.hosts.length)}: ${c.hosts.join(", ")}` : "not named"}</span></span> },
+          // Neutral unless something may be wrong (onboarding round 8): one id from several machines is marked, one machine or none is just shown.
+          { key: "hosts", header: "Machines", cell: (c) => <span className="inline-flex items-center gap-2">{c.through_gateway ? <Badge tone="accent">gateway sign-in</Badge> : c.hosts.length > 1 ? <Badge tone="exception">several machines</Badge> : null}<span className="text-ink-soft">{c.hosts.length > 1 ? `${String(c.hosts.length)}: ${c.hosts.join(", ")}` : (c.hosts[0] ?? "no machine name sent")}</span></span> },
         ]}
       />
     </Section>

@@ -108,7 +108,7 @@ The fee is shown beside the cost in [reports](/report/reports#seat-fees), never 
 
 ### A Claude sign-in's contract {#sign-in}
 
-When Claude Code runs signed in to a Claude organization, the [shipped sign-in rule](/attribute/rules#defaults) puts its messages under that sign-in's own metered contract, such as `anthropic-85249816`, and _Contracts_ marks it _Claude sign-in_. Messages sent with an API key never fall back onto it. Choose _Name or send it_ to say what it is:
+When Claude Code runs signed in to a Claude organization, the [shipped sign-in rule](/attribute/rules#defaults) puts its messages under that sign-in's own metered contract, such as `anthropic-85249816`, and _Contracts_ marks it _Claude sign-in_. Messages sent with an API key never fall back onto it. No bill covers it, so until you say what it is, its usage counts on top of your bills; the Overview asks about it, above the figures and under _Checks_, while it holds usage. Choose _Name or send it_ to say what it is:
 
 - **Another contract**, such as the Claude Team plan you typed in. Its messages move there, also before the cutoff, and the sign-in's contract goes. This adds an organization rule on `organization.id` under _Rules_; remove that rule to undo it.
 - **A contract of its own.** Give it a name, such as "Claude Max of the design team". A bill for it then makes it a contract like any other.

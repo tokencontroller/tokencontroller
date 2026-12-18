@@ -33,3 +33,15 @@ export function checkRows(sessions: Session[], currency = "USD"): CheckRow[] {
   }
   return rows;
 }
+
+/**
+ * What a session list's costs are, for an organization that reports in
+ * another currency than US dollars: the price table's cost at each month's
+ * rate, or US dollars while a rate is not known yet.
+ */
+export function shownCostHint(reporting: string, shown: string): string | undefined {
+  if (reporting === "USD") return undefined;
+  return shown === reporting
+    ? "At the price table's prices, before any bill, at the rate of each month's last day, as reports show them."
+    : "In US dollars, the price table's currency: the exchange rate of one of these months is not known yet.";
+}
