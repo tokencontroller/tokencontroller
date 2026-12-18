@@ -559,6 +559,43 @@ fn gemini_export() -> Value {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn gemini_cli_with_prompt_logging_off_gets_no_warning(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // With logPrompts off, Gemini CLI still sends a tool call's arguments.
+    // They are removed all the same, but no setting stops them, so the
+    // answer asks nothing of the sender.
+    let mut export = gemini_export();
+    let record = &mut export["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0];
+    let attributes = record["attributes"].as_array_mut().unwrap();
+    attributes.retain(|attribute| attribute["key"] != "response_text");
+    attributes.push(json!({ "key": "function_args", "value": { "stringValue": "{\"path\": \"src/main.rs\"}" } }));
+    let answer = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        &kestrel.organization_token,
+        "application/json",
+        serde_json::to_vec(&export).unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(
+        answer.json.get("partialSuccess").is_none_or(Value::is_null),
+        "{}",
+        answer.json
+    );
+    let payload: String = sqlx::query_scalar(
+        "SELECT payload::text FROM events WHERE organization_id = $1 AND kind = 'message'",
+    )
+    .bind(kestrel.organization_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!payload.contains("src/main.rs"), "{payload}");
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn gemini_cli_with_default_settings_is_counted_without_its_text(pool: PgPool) {
     let kestrel = kestrel(&pool).await.unwrap();
     // Gemini CLI logs prompts by default, so its response event carries the
@@ -582,7 +619,7 @@ async fn gemini_cli_with_default_settings_is_counted_without_its_text(pool: PgPo
         partial["errorMessage"]
             .as_str()
             .unwrap()
-            .contains("1 records carried content text")
+            .contains("1 records carried prompts or responses")
     );
 
     let rows: Vec<(String, String)> = sqlx::query_as(

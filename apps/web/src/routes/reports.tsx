@@ -101,6 +101,50 @@ function useKeyText(by: string | undefined): (key: string | null | undefined) =>
   };
 }
 
+/** Providers as a model row names them, in the words people know. */
+const providerNames: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  github: "GitHub Copilot",
+  cursor: "Cursor",
+  aws_bedrock: "Amazon Bedrock",
+  gcp_vertex: "Agent Platform",
+  azure_foundry: "Microsoft Foundry",
+  other: "other provider",
+};
+
+/** A model row's key, `provider/model` or the model alone, as its model and the provider that charged for it. */
+function modelParts(key: string): { model: string; provider: string | null } {
+  const slash = key.indexOf("/");
+  const provider = slash > 0 ? key.slice(0, slash) : null;
+  return provider !== null && provider in providerNames ? { model: key.slice(slash + 1), provider } : { model: key, provider: null };
+}
+
+/**
+ * Rows by model with one model's providers side by side: gpt-5.1-codex from
+ * OpenAI, through GitHub Copilot and with no provider reported are three
+ * prices, so three rows, but they read as one model.
+ */
+function byModelName<T extends { key?: string | null }>(rows: T[]): T[] {
+  const sortKey = (row: T) => {
+    const parts = modelParts(row.key ?? "");
+    return `${parts.model}\u0000${parts.provider ?? ""}`;
+  };
+  return [...rows].sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+}
+
+/** A model row's key: the model, with the provider that charged for it beneath. */
+function ModelKey({ value }: { value: string }) {
+  const { model, provider } = modelParts(value);
+  return (
+    <span className="inline-flex flex-col items-end sm:items-start">
+      {model}
+      <span className="text-caption text-muted">{provider === null ? (value.includes("/") ? value : "provider not reported") : providerNames[provider]}</span>
+    </span>
+  );
+}
+
 type SeatFeePlan = CostReport["seat_fee_plans"][number];
 
 /** What a seat plan's fee was spread over, beside the fee: the base, or that its shares are fixed. */
@@ -201,7 +245,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         caption="Cost report"
         stack
         csvName={`cost-${data.from}-${data.to}.csv`}
-        rows={data.rows}
+        rows={query.by === "model" ? byModelName(data.rows) : data.rows}
         rowKey={(r) => r.key ?? "none"}
         empty="No cost in this filter and range."
         totals={{
@@ -217,7 +261,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         ]}
         columns={[
           // A value's title on record, such as Acme GmbH, with its key beside it.
-          { key: "key", header: groupLabel(query.by), cell: (r) => (r.title ? <span className="inline-flex flex-col items-end sm:items-start">{r.title}<span className="font-mono text-caption text-muted">{keyText(r.key)}</span></span> : keyText(r.key)), csv: (r) => r.key ?? "" },
+          { key: "key", header: groupLabel(query.by), cell: (r) => (r.title ? <span className="inline-flex flex-col items-end sm:items-start">{r.title}<span className="font-mono text-caption text-muted">{keyText(r.key)}</span></span> : query.by === "model" && r.key ? <ModelKey value={r.key} /> : keyText(r.key)), csv: (r) => r.key ?? "" },
           { key: "title", header: "Title", csvOnly: true, cell: () => null, csv: (r) => r.title ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },

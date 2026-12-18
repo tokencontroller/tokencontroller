@@ -22,6 +22,12 @@ test("an org manager reads cost and deviation for March", async ({ page }) => {
   await page.getByLabel("Group by").selectOption("contract");
   await expect(cost.locator("tr").filter({ hasText: "anthropic-api" }).first()).toBeVisible();
 
+  // By model, a row names the model, with the provider that charged for it beneath.
+  await page.getByLabel("Group by").selectOption("model");
+  const gpt = cost.locator("tr").filter({ hasText: "gpt-5" });
+  await expect(gpt.getByText("OpenAI", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(gpt.getByText("$300.00").filter({ visible: true })).toBeVisible();
+
   await page.getByLabel("Group by").selectOption("project");
   await page.getByRole("tab", { name: "Deviation" }).click();
   const deviation = page.getByRole("table", { name: "Deviation report" });
@@ -75,6 +81,10 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   await team.getByRole("button", { name: "Change" }).filter({ visible: true }).click();
   const dialog = page.getByRole("dialog", { name: /^Fee of Claude Team plan/ });
   await dialog.getByRole("button", { name: "Fixed shares" }).click();
+  // Shares may go by an attribute too, such as team, for seats shared by headcount.
+  await dialog.getByLabel("Shares of").selectOption("team");
+  await expect(dialog.getByLabel("Percent for web")).toBeVisible();
+  await dialog.getByLabel("Shares of").selectOption("client");
   await dialog.getByLabel("Percent for acme").fill("60");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await dialog.getByLabel("Percent for acme").fill("100");
