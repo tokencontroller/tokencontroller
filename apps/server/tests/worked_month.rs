@@ -512,11 +512,16 @@ async fn by_team_uses_the_persons_attribute(pool: PgPool) {
             .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=team"))
             .await?
             .ok(StatusCode::OK)?;
-        assert_eq!(count(&report["rows"]), 1);
+        // Web, and the row with no team, which holds the 20.00 of the
+        // anthropic-api bill that no message explains and no cost.
+        assert_eq!(count(&report["rows"]), 2);
         assert_eq!(
             text(row(&report, Some("web")).ok_or("web")?, "amount"),
             "950.00"
         );
+        let none = row(&report, None).ok_or("no team")?;
+        assert_eq!(text(none, "amount"), "0.00");
+        assert_eq!(text(none, "unexplained_bills"), "20.00");
         Ok(())
     }
     .await;
@@ -5565,6 +5570,70 @@ async fn a_log_with_the_new_shapes_reads(pool: PgPool) {
             .unwrap()
             .contains(&json!("some-new-model"))
     );
+}
+
+// ---- Bills in reports (round 2, finding 4) --------------------------------
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_report_holds_what_the_bills_have_that_no_message_explains(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // March: the anthropic-api bill is 270 against 250 of messages.
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=contract"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&report, "unexplained_bills"), "20.00");
+        let api = row(&report, Some("anthropic-api")).ok_or("anthropic-api")?;
+        assert_eq!(text(api, "unexplained_bills"), "20.00");
+        let team = row(&report, Some("claude-team")).ok_or("claude-team")?;
+        assert_eq!(text(team, "unexplained_bills"), "0.00");
+        // A filter on a client leaves it out: it is on no client.
+        let acme = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&filter=client:acme"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&acme, "unexplained_bills"), "0.00");
+        // A month with only a bill in euros, in an organization that reports
+        // in euros: the bill reaches the report, never "no cost".
+        sqlx::query(
+            "INSERT INTO exchange_rates (day, currency, per_euro_nanos) VALUES ('2026-05-31', 'USD', 1250000000)",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query("UPDATE organizations SET reporting_currency = 'EUR' WHERE id = $1")
+            .bind(ids::ORGANIZATION)
+            .execute(&pool)
+            .await?;
+        for (contract, kind, amount) in [("claude-team", "flat", "360.00"), ("anthropic-api", "metered", "412.37")] {
+            let fee = if kind == "flat" { json!(amount) } else { Value::Null };
+            k.post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "anthropic", "contract": contract, "contract_kind": kind,
+                    "from": "2026-05-01", "to": "2026-05-31",
+                    "amount": amount, "fee": fee, "currency": "EUR"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        }
+        let may = k
+            .get(&k.nadia, "/reports/cost?from=2026-05-01&to=2026-05-31&by=client")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&may, "currency"), "EUR");
+        assert_eq!(text(&may, "total"), "0.00");
+        assert_eq!(text(&may, "seat_fees"), "360.00");
+        assert_eq!(text(&may, "unexplained_bills"), "412.37");
+        let none = row(&may, None).ok_or("no client")?;
+        assert_eq!(text(none, "seat_fees"), "360.00");
+        assert_eq!(text(none, "unexplained_bills"), "412.37");
+        Ok(())
+    }
+    .await;
+    result.unwrap();
 }
 
 // ---- A sign-in's own contract (round 2, finding 6) ----------------------

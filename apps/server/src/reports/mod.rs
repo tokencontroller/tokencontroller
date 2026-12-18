@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use tokencontroller_core::state::Line;
 use tokencontroller_core::{
-    ContractKind, Currency, DateRange, FeeSplitBy, Filter, Money, State as Fold, TagName, TagValue,
+    ContractKind, Currency, DateRange, EventId, ExchangeRate, FeeSplitBy, Filter, Money,
+    State as Fold, TagName, TagValue, Tags,
 };
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -101,6 +102,13 @@ pub struct CostRow {
     /// the grouping cannot hold fees, such as model or day.
     #[schema(example = "90.00")]
     pub seat_fees: Option<String>,
+    /// The row's part of what bills have that no message explains, such as
+    /// a pay-as-you-go bill with no usage sent: beside its cost and never
+    /// in it. It carries only its contract, so it is on the contract's row,
+    /// else on the row with no value. `null` when the grouping cannot hold
+    /// it, such as model or day.
+    #[schema(example = "20.00")]
+    pub unexplained_bills: Option<String>,
 }
 
 /// Rows of a cost report in the making: the amount and the messages of
@@ -158,6 +166,11 @@ pub struct CostReport {
     /// total, never in it.
     #[schema(example = "270.00")]
     pub seat_fees: String,
+    /// What the bills whose range starts in the range have that no message
+    /// explains, by their check, in the filter: the money paid that no
+    /// usage accounts for yet. Beside the total, never in it.
+    #[schema(example = "20.00")]
+    pub unexplained_bills: String,
     /// Each seat plan's fee in `seat_fees` and what it was spread over, so
     /// a reader can tell a fee that follows usage from fixed shares.
     pub seat_fee_plans: Vec<SeatFeePlan>,
@@ -639,6 +652,7 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
             ("share", "/share"),
             ("messages", "/messages"),
             ("seat_fees", "/seat_fees"),
+            ("unexplained_bills", "/unexplained_bills"),
         ],
         &report.rows,
     )?;
@@ -649,13 +663,21 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
         empty(),
         empty(),
         report.seat_fees.clone(),
+        report.unexplained_bills.clone(),
     ]);
     for (key, amount) in [
         ("on a plan", &report.on_a_plan),
         ("metered", &report.metered),
         ("no contract", &report.no_contract),
     ] {
-        file.row([key.to_owned(), amount.clone(), empty(), empty(), empty()]);
+        file.row([
+            key.to_owned(),
+            amount.clone(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+        ]);
     }
     file.row([
         "not priced yet".to_owned(),
@@ -663,8 +685,39 @@ fn cost_csv(report: &CostReport) -> Result<csv::Csv, serde_json::Error> {
         empty(),
         report.not_priced_yet.messages.to_string(),
         empty(),
+        empty(),
     ]);
     Ok(file)
+}
+
+/// The visible lines summed per value of the grouping, with their total.
+fn grouped(setup: &Setup, lines: &[&Line]) -> Result<(Groups, Money), ApiError> {
+    let agents = agents(&setup.fold);
+    let mut groups: Groups = BTreeMap::new();
+    let mut total = Money::zero(setup.fold.currency());
+    for line in lines {
+        let key = setup
+            .grouping
+            .as_ref()
+            .and_then(|grouping| key_of(line, grouping, &agents));
+        let entry = groups.entry(key).or_insert_with(|| {
+            (
+                Money::zero(setup.fold.currency()),
+                std::collections::BTreeSet::new(),
+            )
+        });
+        entry.0 = entry
+            .0
+            .checked_add(line.amount)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        entry
+            .1
+            .insert((line.session_id.to_string(), line.message_id.to_string()));
+        total = total
+            .checked_add(line.amount)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+    }
+    Ok((groups, total))
 }
 
 /// The cost report for a caller, as the endpoint and the MCP server
@@ -688,31 +741,7 @@ pub async fn cost(
         setup.window,
         approved,
     );
-    let agents = agents(&setup.fold);
-    let mut groups: Groups = BTreeMap::new();
-    let mut total = Money::zero(setup.fold.currency());
-    for line in &lines {
-        let key = setup
-            .grouping
-            .as_ref()
-            .and_then(|grouping| key_of(line, grouping, &agents));
-        let entry = groups.entry(key).or_insert_with(|| {
-            (
-                Money::zero(setup.fold.currency()),
-                std::collections::BTreeSet::new(),
-            )
-        });
-        entry.0 = entry
-            .0
-            .checked_add(line.amount)
-            .map_err(|error| ApiError::Internal(error.into()))?;
-        entry
-            .1
-            .insert((line.session_id.to_string(), line.message_id.to_string()));
-        total = total
-            .checked_add(line.amount)
-            .map_err(|error| ApiError::Internal(error.into()))?;
-    }
+    let (mut groups, total) = grouped(&setup, &lines)?;
     let cost = setup
         .fold
         .cost(&setup.filter, setup.window)
@@ -721,8 +750,11 @@ pub async fn cost(
         .fold
         .by_contract_kind(&setup.filter, setup.window)
         .map_err(|error| ApiError::Internal(error.into()))?;
-    let fees = SeatFees::of(&setup)?;
+    let rates = bill_rates(state, &setup.fold).await?;
+    let fees = SeatFees::of(&setup, &rates)?;
     fees.add_rows(&mut groups, setup.fold.currency());
+    let unexplained = SeatFees::of_parts(&setup, unexplained_parts(&setup, &rates)?)?;
+    unexplained.add_rows(&mut groups, setup.fold.currency());
     let kind_total = |kind: Option<ContractKind>| {
         kinds
             .iter()
@@ -745,6 +777,7 @@ pub async fn cost(
             share: share_text(amount.nanos(), total.nanos()),
             messages: messages.len(),
             seat_fees: fees.row(&setup, key.as_ref())?,
+            unexplained_bills: unexplained.row(&setup, key.as_ref())?,
         });
     }
     Ok(CostReport {
@@ -776,6 +809,7 @@ pub async fn cost(
         no_contract: part(kind_total(None))?,
         seat_fees: setup.money(fees.total)?,
         seat_fee_plans: fees.plans(&setup)?,
+        unexplained_bills: setup.money(unexplained.total)?,
     })
 }
 
@@ -789,23 +823,79 @@ struct SeatFees {
     plans: BTreeMap<(TagValue, FeeSplitBy), PlanFee>,
 }
 
-impl SeatFees {
-    fn of(setup: &Setup) -> Result<Self, ApiError> {
-        let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
-        let name = match &setup.grouping {
-            None => None,
-            Some(Grouping::Tag(name)) => Some(Some(name.clone())),
-            Some(Grouping::Person) => Some(Some(TagName::person())),
-            Some(_) => Some(None),
-        };
-        let mut by_key: BTreeMap<Option<String>, Money> = BTreeMap::new();
-        let mut total = Money::zero(setup.fold.currency());
-        let mut plans: BTreeMap<(TagValue, FeeSplitBy), PlanFee> = BTreeMap::new();
-        for share in setup
-            .fold
-            .fees(&setup.filter, setup.window)
-            .map_err(internal)?
+/// The rate of each bill in another currency than the fold's, to the
+/// fold's, of the bill's last day; a bill whose rate is not known yet is
+/// left out.
+async fn bill_rates(
+    state: &AppState,
+    fold: &tokencontroller_core::State,
+) -> Result<BTreeMap<EventId, ExchangeRate>, ApiError> {
+    let mut rates = BTreeMap::new();
+    for bill in fold.bills() {
+        let currency = bill.value.amount.currency();
+        if currency == fold.currency() {
+            continue;
+        }
+        if let Ok(rate) =
+            crate::bills::rates::between(&state.db, currency, fold.currency(), bill.value.range.to)
+                .await?
         {
+            rates.insert(bill.id.clone(), rate);
+        }
+    }
+    Ok(rates)
+}
+
+/// What each bill whose range starts in the window has that no message
+/// explains, as a part with only its contract, in the fold's currency: the
+/// money paid that no usage accounts for yet. Bills in a currency with no
+/// rate yet are left out.
+fn unexplained_parts(
+    setup: &Setup,
+    rates: &BTreeMap<EventId, ExchangeRate>,
+) -> Result<Vec<(Tags, Money)>, ApiError> {
+    let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+    let mut parts = Vec::new();
+    for bill in setup.fold.bills() {
+        if !setup.window.contains(bill.value.range.from) {
+            continue;
+        }
+        let rate = if bill.value.amount.currency() == setup.fold.currency() {
+            ExchangeRate::identity(setup.fold.currency())
+        } else {
+            match rates.get(&bill.id) {
+                Some(rate) => *rate,
+                None => continue,
+            }
+        };
+        let convert = |money: Money| rate.convert(money).map_err(internal);
+        let in_fold = tokencontroller_core::Bill {
+            amount: convert(bill.value.amount)?,
+            fee: bill.value.fee.map(convert).transpose()?,
+            extra_usage: bill.value.extra_usage.map(convert).transpose()?,
+            ..bill.value.clone()
+        };
+        let check = setup.fold.reconcile(&in_fold).map_err(internal)?;
+        if check.unexplained.nanos() <= 0 {
+            continue;
+        }
+        let mut tags = Tags::new();
+        tags.insert(TagName::contract(), check.contract.clone());
+        if setup.filter.matches(&tags) {
+            parts.push((tags, check.unexplained));
+        }
+    }
+    Ok(parts)
+}
+
+impl SeatFees {
+    fn of(setup: &Setup, rates: &BTreeMap<EventId, ExchangeRate>) -> Result<Self, ApiError> {
+        let shares = setup
+            .fold
+            .fees_at(&setup.filter, setup.window, rates)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        let mut plans: BTreeMap<(TagValue, FeeSplitBy), PlanFee> = BTreeMap::new();
+        for share in &shares {
             let plan = plans.entry((share.contract.clone(), share.by)).or_default();
             if !access::can_view(&setup.fold, &setup.person, &share.tags) {
                 plan.hidden = true;
@@ -818,23 +908,51 @@ impl SeatFees {
             if let Some(person) = share.tags.get(&TagName::person()) {
                 plan.people.insert(person.as_str().to_owned());
             }
+        }
+        plans.retain(|_, plan| plan.fee != 0 || !plan.hidden);
+        Ok(Self {
+            plans,
+            ..Self::of_parts(
+                setup,
+                shares.into_iter().map(|share| (share.tags, share.amount)),
+            )?
+        })
+    }
+
+    /// Parts beside the cost, each on its tags, grouped as the report is.
+    fn of_parts(
+        setup: &Setup,
+        parts: impl IntoIterator<Item = (Tags, Money)>,
+    ) -> Result<Self, ApiError> {
+        let internal = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
+        let name = match &setup.grouping {
+            None => None,
+            Some(Grouping::Tag(name)) => Some(Some(name.clone())),
+            Some(Grouping::Person) => Some(Some(TagName::person())),
+            Some(_) => Some(None),
+        };
+        let mut by_key: BTreeMap<Option<String>, Money> = BTreeMap::new();
+        let mut total = Money::zero(setup.fold.currency());
+        for (tags, amount) in parts {
+            if !access::can_view(&setup.fold, &setup.person, &tags) {
+                continue;
+            }
             let key = name
                 .as_ref()
                 .and_then(|name| name.as_ref())
-                .and_then(|name| share.tags.get(name))
+                .and_then(|name| tags.get(name))
                 .map(|value| value.as_str().to_owned());
             let sum = by_key
                 .entry(key)
                 .or_insert_with(|| Money::zero(setup.fold.currency()));
-            *sum = sum.checked_add(share.amount).map_err(internal)?;
-            total = total.checked_add(share.amount).map_err(internal)?;
+            *sum = sum.checked_add(amount).map_err(internal)?;
+            total = total.checked_add(amount).map_err(internal)?;
         }
         let holds_fees = !matches!(name, Some(None));
-        plans.retain(|_, plan| plan.fee != 0 || !plan.hidden);
         Ok(Self {
             by_key: holds_fees.then_some(by_key),
             total,
-            plans,
+            plans: BTreeMap::new(),
         })
     }
 

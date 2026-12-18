@@ -60,6 +60,9 @@ test("seat plan fees go to each client beside the cost", async ({ page }) => {
   // Beside the fee, what it was spread over.
   const plans = page.getByLabel("Fee per plan");
   await expect(plans.getByText(/spread over \$400\.00 of its own messages, sent by 1 person/)).toBeVisible();
+  // The anthropic-api bill's 20 that no message explains is on no client.
+  await expect(page.getByLabel("Billed, no message explains").getByText("$20.00")).toBeVisible();
+  await expect(cost.locator("tr").filter({ hasText: "no client" }).getByText("$20.00").filter({ visible: true })).toBeVisible();
 
   await openFromMenu(page, "Bills");
   const contracts = page.getByRole("table", { name: "Contracts" });
