@@ -240,7 +240,7 @@ function FirstSteps() {
     return (
       <Section title="First steps" badge={<Badge tone="posted">{`${String(done)} of ${String(steps.length)} done`}</Badge>} actions={<button type="button" className={linkClass} onClick={hide}>Hide</button>}>
         <p className="text-body">
-          Usage, a bill, tags and your team are in. Your first number is under To invoice below: what each client carries, with its part of the seat plan fees. <Link to="/reports" className={linkClass}>Reports</Link> by client show how it adds up. Messages sent from now on add to it as they come.
+          Usage, a bill, tags and your team are in. Next is To invoice below: what each client carries, with its part of the seat plan fees. It fills once usage reaches a client, which a <Link to="/rules" className={linkClass}>rule</Link> on the repository does; until then it says what is missing. <Link to="/reports" className={linkClass}>Reports</Link> by client show how it adds up. Messages sent from now on add to it as they come.
         </p>
       </Section>
     );
@@ -277,8 +277,20 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
   const data = report.data;
   const rows = data?.rows.filter((r) => r.with_fees !== null && r.with_fees !== undefined) ?? [];
   const clients = rows.filter((r) => r.key !== null && r.key !== undefined).toSorted((a, b) => Number(b.with_fees) - Number(a.with_fees));
-  // Nothing on a client yet: the section would only repeat the total.
-  if (!data || !clients.length) return null;
+  if (!data) return null;
+  // Nothing on a client yet: say the step that puts usage there, so the
+  // section first steps point to is never missing (onboarding round 7).
+  if (!clients.length) {
+    return (
+      <Section title="To invoice" hint={`What each client carries for ${formatRange(range.from, range.to)}, with its part of seat plan and fixed fees.`} actions={<Link to="/rules" className={linkClass}>Rules</Link>}>
+        <p className="text-body">No usage on a client yet.</p>
+        <p className="mt-1 text-small text-muted">
+          Add a rule that puts usage on a client, such as all sessions in a repository on a project of that client, under <Link to="/rules" className={linkClass}>Rules</Link>. It also applies to usage since the cutoff, and each client&apos;s line then shows here.{" "}
+          {Number(data.with_fees) !== 0 ? <>Until then everything stays internal, on no client: <Amount value={data.with_fees} currency={data.currency} />.</> : null}
+        </p>
+      </Section>
+    );
+  }
   const internal = rows.find((r) => r.key === null || r.key === undefined);
   const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={data.currency} />;
   const add = (parts: (string | null | undefined)[]) => toDecimal(sum(parts.map((part) => fromDecimal(part ?? "0", data.currency)), data.currency));
@@ -304,7 +316,7 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
           </p>
           {Number(internal.unexplained_bills ?? "0") > 0 ? (
             <p className="mt-1 text-caption">
-              Holds <Amount value={internal.unexplained_bills ?? null} currency={data.currency} /> of bills that no message explains, such as API use no agent sent. Send that usage with a client&apos;s tags, and it moves to the client.
+              Holds <Amount value={internal.unexplained_bills ?? null} currency={data.currency} /> of bills that no message explains, such as the provider&apos;s chat app or a script that reports no usage. Where a card under <Link to="/bills" className={linkClass}>Bills</Link> shows messages with no contract, choose <i>Put these on</i>: the bill then explains them, and they count on the client a <Link to="/rules" className={linkClass}>rule</Link> gives them. What no agent reports stays internal.
             </p>
           ) : null}
         </div>

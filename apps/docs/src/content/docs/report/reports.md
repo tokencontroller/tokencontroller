@@ -71,7 +71,7 @@ In the worked month, Acme's 800 holds S1's 400 on Claude Team. Its bill of 250 w
 
 The no client row adds the 20 the API bill has that no message explains. Together the rows come to 820, what the three bills charged (270 + 300 + 250); usage no bill covers yet, such as a month whose bill has not come, adds its cost at the price table.
 
-Rows show a value's title, such as Acme GmbH, with its key under it. The CSV you download from the page has the columns as the page names them: the grouping (such as _Client_), _Title_, _Messages_, _Cost_, the fees, _No message explains_, _On a plan, in its fee_ (with its minus, as on the page) and _Cost and fees_, so the columns add up across a row. The API's CSV names them by field: `key`, `title`, `amount`, `share`, `messages`, `seat_fees`, `unexplained_bills`, `paid_by_fees` and `with_fees` ([API reference](/reference/api/reports)). For an org manager, the Overview shows the same figure per client under _To invoice_, for the month on view, with what stays on no client as _No client (internal)_ and a total that is what the bills charged plus usage no bill covers yet.
+Rows show a value's title, such as Acme GmbH, with its key under it. The CSV you download from the page has the columns as the page names them: the grouping (such as _Client_), _Title_, _Messages_, _Cost_, the fees, _No message explains_, _On a plan, in its fee_ (with its minus, as on the page) and _Cost and fees_, so the columns add up across a row. The API's CSV names them by field: `key`, `title`, `amount`, `share`, `messages`, `seat_fees`, `unexplained_bills`, `paid_by_fees` and `with_fees` ([API reference](/reference/api/reports)). For an org manager, the Overview shows the same figure per client under _To invoice_, for the month on view, with what stays on no client as _No client (internal)_ and a total that is what the bills charged plus usage no bill covers yet. Until usage reaches a client, it says so and points to [rules](/attribute/rules), such as one that puts a repository's sessions on a client's project.
 
 Under the total of the fees, each plan has a line that says what its fee was spread over, so you can tell a split by usage from a fixed one:
 
@@ -80,10 +80,11 @@ Under the total of the fees, each plan has a line that says what its fee was spr
 | By the plan's own messages | `claude-team` 200.00 · spread over 400.00 of its own messages, sent by 1 person |
 | By all usage (a chat-only plan) | spread over 950.00 of all usage, as set for a chat-only plan, sent by 2 people |
 | Fixed shares | fixed shares by client, whatever the usage |
+| Fixed shares by client, in a report by project | fixed shares by client, whatever the usage. A share goes to a project only when its client's default tags name one, else it is on no project: group by client to see the shares. |
 | No messages of its own | no messages of its own: unassigned, on no client |
 | All usage, in a month with no usage at all | no usage this month: unassigned, on no client |
 
-When the base is under 5 % of the fee, the line adds _Thin base_: a few small runs decide who pays the fee (the line names the grouping, such as which team), and you may prefer all usage or fixed shares ([Seat plans and clients](/account/bills#seat-fees)); on a plan already set to all usage, it suggests fixed shares, such as by headcount. A fixed share kept on no client, such as internal work, is on the row with no client. The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
+When the base is under 5 % of the fee, the line adds _Thin base_: a few small runs decide who pays the fee (the line names the grouping, such as which team), and you may prefer all usage or fixed shares ([Seat plans and clients](/account/bills#seat-fees)); on a plan already set to all usage, it suggests fixed shares, such as by headcount. A fixed share kept on no client, such as internal work, is on the row with no client. Fixed shares by one grouping are not divided again by another: in a report by project, a Claude Team fee shared by client stays on _no project_ (the row says so) unless a client's default tags name a project. The base and the number of people are left out in the share view, and when part of that usage is not yours to see.
 
 ## Not priced yet {#not-priced}
 

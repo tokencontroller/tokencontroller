@@ -259,7 +259,10 @@ function status(r: Reconciliation): ReactNode {
   // Messages whose model has no price yet are usage all the same: say how many, not "no usage".
   if (r.not_priced_messages === r.message_count) return <span title={`No price row for ${r.not_priced_models.join(", ")}: add one under Price table, or the fee cannot follow these messages.`}><Badge tone="exception">{counted(r.message_count, "message")}, not priced yet</Badge></span>;
   if (r.contract_kind === "flat" && (r.covered === null || r.covered === undefined)) return <Badge>fee not known</Badge>;
-  if (Number(r.unexplained) > 0) return <span title="Part of the bill that no message explains"><Badge>gap</Badge></span>;
+  // Part of a bill that no message explains is normal on an API account,
+  // such as its chat app or a script: a badge only when there is something
+  // to do, messages of the provider with no contract (onboarding round 7).
+  if (Number(r.unexplained) > 0) return Number(r.same_provider_no_contract) > 0 ? <Badge tone="exception">messages with no contract</Badge> : null;
   if (r.covered !== null && r.covered !== undefined) return Number(r.covered) > 0 ? <Badge tone="posted">covered</Badge> : <Badge>nothing covered</Badge>;
   return <Badge tone="posted">balanced</Badge>;
 }
@@ -347,7 +350,8 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
             Shown in {r.currency}: no {r.currency} to {organization.reporting_currency} rate for {formatDate(r.to)} or an earlier day is known yet. The exchange rate refresh brings it, and the check then shows in {organization.reporting_currency}.
           </p>
         ) : null}
-        {/* The two lines beside every check, 0.00 included, so a check cannot balance by leaving messages out. */}
+        {/* The two lines beside the check whenever they hold money, so a check cannot balance by leaving messages out; at 0.00 they say nothing (ADR 0047). */}
+        {flat || provisioned || Number(r.same_provider_no_contract) !== 0 || Number(r.contract_from_fallback) !== 0 || r.count_errors || r.not_priced_models.length ? (
         <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-small">
           {flat || provisioned ? (
             <li className="flex justify-between gap-3 text-muted">
@@ -355,16 +359,20 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
               {money(r.messages)}
             </li>
           ) : null}
-          <li className={`flex justify-between gap-3 ${Number(r.same_provider_no_contract) === 0 ? "text-muted" : "text-exception"}`}>
-            <Term text="Same provider, no contract" help={termHelp.noContract} />
-            {money(r.same_provider_no_contract)}
-          </li>
+          {Number(r.same_provider_no_contract) === 0 ? null : (
+            <li className="flex justify-between gap-3 text-exception">
+              <Term text="Same provider, no contract" help={termHelp.noContract} />
+              {money(r.same_provider_no_contract)}
+            </li>
+          )}
           {/* A seat plan never pays for API-key usage (ADR 0045), so only a metered bill offers to take these. */}
           {!flat && Number(r.same_provider_no_contract) > 0 ? <TakeNoContract billId={r.bill_id} title={title} /> : null}
-          <li className="flex justify-between gap-3 text-muted">
-            <Term text="Contract only from the provider" help={termHelp.fallback} />
-            {money(r.contract_from_fallback)}
-          </li>
+          {Number(r.contract_from_fallback) === 0 ? null : (
+            <li className="flex justify-between gap-3 text-muted">
+              <Term text="Contract only from the provider" help={termHelp.fallback} />
+              {money(r.contract_from_fallback)}
+            </li>
+          )}
           {r.count_errors ? (
             <li className="flex justify-between gap-3 text-exception">
               <span>Count errors</span>
@@ -379,6 +387,7 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
             </li>
           ) : null}
         </ul>
+        ) : null}
       </Section>
     </div>
   );
