@@ -250,6 +250,10 @@ pub struct SeatFeePlan {
     /// points to all usage or fixed shares, or to the provisioned models.
     /// `false` where `base` is `null`.
     pub thin_base: bool,
+    /// Whether the plan is set to follow all usage, a chat-only plan's
+    /// choice, as of the report: an `unsplit` fee of such a plan had no
+    /// usage at all that month, not merely none of its own.
+    pub follows_all_usage: bool,
 }
 
 /// A seat plan's fee in the making: the fee, the cost it was spread over,
@@ -1265,6 +1269,7 @@ impl SeatFees {
                 base: if open { Some(setup.money(base)?) } else { None },
                 people: open.then_some(plan.people.len()),
                 thin_base: open && tokencontroller_core::thin_base(fee, base),
+                follows_all_usage: terms.is_some_and(|terms| terms.fee_follows_all_usage),
             });
         }
         Ok(plans)

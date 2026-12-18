@@ -94,6 +94,8 @@ function useKeyText(by: string | undefined): (key: string | null | undefined) =>
     // Every message has a person, if only "no person", so by person the row
     // without one holds only parts of bills: fees and what no message explains.
     if ((key === null || key === undefined) && by === "person") return "Bills, not on a person";
+    // Work kept on no client is the agency's own, as the Overview's To invoice says.
+    if ((key === null || key === undefined) && by === "client") return "No client (internal)";
     if (key === null || key === undefined) return by ? `no ${by}` : "Total";
     if (by === "person") return personName(key);
     if (by === "label") return labelText[key] ?? key;
@@ -148,7 +150,7 @@ function ModelKey({ value }: { value: string }) {
 type SeatFeePlan = CostReport["seat_fee_plans"][number];
 
 /** What a seat plan's fee was spread over, beside the fee: the base, or that its shares are fixed. */
-function FeeBase({ plan: p, currency, allUsage, by }: { plan: SeatFeePlan; currency: string; allUsage: boolean; by: string | undefined }) {
+function FeeBase({ plan: p, currency, by }: { plan: SeatFeePlan; currency: string; by: string | undefined }) {
   // The report's grouping names who pays, such as "which team"; ungrouped, plain "who".
   const payer = by ? `which ${groupLabel(by).toLowerCase()}` : "who";
   const sent = (people: number | null | undefined) => (people === null || people === undefined ? "" : `, sent by ${String(people)} ${people === 1 ? "person" : "people"}`);
@@ -178,7 +180,7 @@ function FeeBase({ plan: p, currency, allUsage, by }: { plan: SeatFeePlan; curre
       return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
     default:
       // A plan set to all usage has no messages of its own by design: what it lacked was any usage at all.
-      return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : allUsage ? <>no usage this month: unassigned, on no client</> : <>no messages of its own: unassigned, on no client</>;
+      return metered ? <>no messages of the provisioned models named on the bill: unassigned, on no one</> : p.follows_all_usage ? <>no usage this month: unassigned, on no client</> : <>no messages of its own: unassigned, on no client</>;
   }
 }
 
@@ -189,7 +191,6 @@ function negated(value: string): string {
 
 function CostTab({ query }: { query: ReportQuery }) {
   const report = useQuery({ queryKey: ["report-cost", query], queryFn: () => api.cost(query) });
-  const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
   const keyText = useKeyText(query.by);
   if (report.error) return <ErrorBox error={report.error} />;
   if (!report.data) return <Loading />;
@@ -235,7 +236,7 @@ function CostTab({ query }: { query: ReportQuery }) {
                 {p.contract_kind === "metered" ? <>provisioned throughput{" "}</> : null}
                 <span className="text-ink">{data.view === "share" ? shareText(p.fee) : <Amount value={p.fee} currency={data.currency} />}</span>
                 {" · "}
-                <FeeBase plan={p} currency={data.currency} allUsage={contracts.data?.find((c) => c.key === p.contract)?.fee_follows_all_usage ?? false} by={query.by} />
+                <FeeBase plan={p} currency={data.currency} by={query.by} />
               </li>
             ))}
           </ul>
@@ -277,7 +278,7 @@ function CostTab({ query }: { query: ReportQuery }) {
         ]}
         columns={[
           // A value's title on record, such as Acme GmbH, with its key beside it.
-          { key: "key", header: groupLabel(query.by), cell: (r) => (r.title ? <span className="inline-flex flex-col items-end sm:items-start">{r.title}<span className="font-mono text-caption text-muted">{keyText(r.key)}</span></span> : query.by === "model" && r.key ? <ModelKey value={r.key} /> : keyText(r.key)), csv: (r) => r.key ?? "" },
+          { key: "key", header: groupLabel(query.by), cell: (r) => (r.title ? <span className="inline-flex flex-col items-end sm:items-start">{r.title}<span className="font-mono text-caption text-muted">{keyText(r.key)}</span></span> : query.by === "model" && r.key ? <ModelKey value={r.key} /> : keyText(r.key)), csv: (r) => r.key ?? (query.by === "client" ? keyText(r.key) : "") },
           { key: "title", header: "Title", csvOnly: true, cell: () => null, csv: (r) => r.title ?? "" },
           { key: "bar", header: "", wide: true, cell: (r) => <RowBar share={Number(r.share) * 10_000} /> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },

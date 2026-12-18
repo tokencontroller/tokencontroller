@@ -126,3 +126,8 @@ export function thisMonth(day: string): { from: string; to: string } {
   const last = new Date(Date.UTC(y, m, 0));
   return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
 }
+
+/** A count with its noun, singular for one: `1 message`, `2 messages`. */
+export function counted(n: number, one: string, many = `${one}s`): string {
+  return `${String(n)} ${n === 1 ? one : many}`;
+}

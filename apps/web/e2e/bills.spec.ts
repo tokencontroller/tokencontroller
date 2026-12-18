@@ -51,7 +51,8 @@ test("a seat plan typed in shows under the checks with its fee", async ({ page }
   await dialog.getByLabel("Plan fee").fill("180");
   await dialog.getByRole("combobox", { name: /^Currency/ }).selectOption("EUR");
   await dialog.getByRole("button", { name: "Add the bill" }).click();
-  const check = page.getByRole("group", { name: /^chatgpt-business/ });
+  // The name as typed is the contract's title; its key is made from it.
+  const check = page.getByRole("group", { name: /^ChatGPT Business/ });
   // 180 euros at the mock's 1.25 dollars per euro.
   await expect(check.getByText("$225.00").first()).toBeVisible();
   await expect(check.getByText("Invoiced")).toContainText("€180.00");

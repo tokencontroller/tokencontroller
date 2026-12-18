@@ -80,6 +80,8 @@ export function RulesPage(): ReactNode {
           </li>
         </ul>
       </Section>
+      {/* Someone who sets the organization's rules and has none of their own needs no empty second list. */}
+      {canOrg && org.length > 0 && rules.data && mine.length === 0 ? null : (
       <Section title="Your rules" flush={mine.length > 0} hint="They run after the organization's, on your messages only. Remember on a split adds one here.">
         {!rules.data ? (
           <Loading />
@@ -90,6 +92,7 @@ export function RulesPage(): ReactNode {
         )}
         <FormError error={removeMine.error} />
       </Section>
+      )}
     </>
   );
 }
