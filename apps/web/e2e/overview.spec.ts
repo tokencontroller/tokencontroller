@@ -42,7 +42,8 @@ test("a new organization sees its first steps until they are done", async ({ pag
   const steps = page.getByRole("list", { name: "First steps" });
   await expect(steps).toBeVisible();
   await expect(page.getByText("0 of 4 done")).toBeVisible();
-  await expect(steps.getByText("Telemetry shows up as the agent works")).toBeVisible();
+  await expect(steps.getByText("Telemetry and the API show up at once")).toBeVisible();
+  await expect(steps.getByRole("link", { name: "Use the API" })).toBeVisible();
 
   // A tag value: the third step is done.
   const tagged = await page.evaluate(async () => (await fetch("/api/v1/tags/client/values", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "acme" }) })).status);
