@@ -11,8 +11,10 @@ import { additions } from "@/lib/additions";
 import { Segmented } from "@/components/ui/tabs";
 import { describeFilter, formatRange, lastMonth, thisMonth, counted } from "@/lib/format";
 import { fromDecimal, money as moneyOf, nanosOf, sum, toDecimal } from "@/lib/money";
-import { checkRows } from "@/lib/sessions";
+import { checkRows, shownCostHint } from "@/lib/sessions";
 import { useMe, usePeople } from "@/lib/queries";
+import type { Contract, CostRow } from "@/api/contract";
+import { NameOrSend } from "./bills-sign-in";
 import { hasRole } from "@/lib/roles";
 import { today } from "@/lib/today";
 
@@ -27,6 +29,12 @@ export function OverviewPage(): ReactNode {
   const reconciliation = useQuery({ queryKey: ["reconciliation"], queryFn: api.reconciliation, enabled: orgManager });
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts, enabled: orgManager });
   const titleOf = (key: string) => contracts.data?.find((c) => c.key === key)?.title ?? key;
+  // Docs: Bills > A Claude sign-in's contract. Usage on a sign-in's own
+  // contract that nobody named yet: no bill covers it, so it counts on top
+  // of the bills until an org manager names it or sends it to the seat plan
+  // (onboarding round 8). Only a prompt; the figures stay as they are.
+  const byContract = useQuery({ queryKey: ["overview-cost", "contract", range], queryFn: () => api.cost({ ...range, by: "contract" }), enabled: orgManager });
+  const unnamed = unnamedSignIns(contracts.data ?? [], byContract.data?.rows ?? []);
   const cost = useQuery({ queryKey: ["overview-cost", range], queryFn: () => api.cost({ ...range, by: "label" }) });
   const byProject = useQuery({ queryKey: ["overview-deviation", "project", range], queryFn: () => api.deviation({ ...range, by: "project" }), enabled: hasRole(me.person, "people_manager") });
   const byFeature = useQuery({ queryKey: ["overview-deviation", "feature", range], queryFn: () => api.deviation({ ...range, by: "feature" }), enabled: hasRole(me.person, "people_manager") });
@@ -95,12 +103,35 @@ export function OverviewPage(): ReactNode {
           ) : null}
         </>
       )}
+      {orgManager && byContract.data && contracts.data
+        ? unnamed.map(({ contract, row }) => (
+            <Note key={contract.key} tone="exception">
+              <span className="font-medium">Claude Code usage with no bill yet: </span>
+              <Amount value={row.amount} currency={byContract.data.currency} />
+              {` from ${counted(row.messages, "message")} sent signed in to a Claude organization, under the contract `}
+              <span className="font-mono text-small">{contract.key}</span>
+              {". Until you say what it is, it counts on top of your bills. Is it your Claude Team or Enterprise plan? Send it there, and the plan's fee pays for it. "}
+              <NameOrSend contract={contract} contracts={contracts.data} label="Name or send it" variant="secondary" />
+            </Note>
+          ))
+        : null}
       {orgManager ? <NoPersonTotal /> : null}
 
       {orgManager && reconciliation.data ? (
         <Section title="Checks" flush hint={`Each bill of ${formatRange(range.from, range.to)} under its contract.`} actions={<Link to="/bills" className={linkClass}>Bills</Link>}>
           {checks.length ? null : <p className="px-5 pb-4 text-small text-muted">No bill for these days yet.</p>}
           <ul className="flex flex-col text-body" aria-label="Checks">
+            {byContract.data
+              ? unnamed.map(({ contract, row }) => (
+                  <li key={contract.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-2.5 first:border-t-0">
+                    <span className="min-w-0 flex-1 truncate font-medium">{contract.key}</span>
+                    <Badge>Claude sign-in</Badge>
+                    <Badge tone="exception">no bill</Badge>
+                    <span className="text-small text-muted">usage <Amount value={row.amount} currency={byContract.data.currency} /></span>
+                    <span className="w-28 text-right"><NameOrSend contract={contract} contracts={contracts.data ?? []} /></span>
+                  </li>
+                ))
+              : null}
             {checks.map((r) => (
               <li key={r.bill_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-2.5 first:border-t-0">
                 <span className="min-w-0 flex-1 truncate font-medium">{titleOf(r.contract)}</span>
@@ -120,7 +151,7 @@ export function OverviewPage(): ReactNode {
         </Section>
       ) : null}
 
-      {orgManager ? <ToInvoice range={range} /> : null}
+      {orgManager ? <ToInvoice range={range} takeable={checks.filter((r) => r.contract_kind !== "flat" && Number(r.same_provider_no_contract) > 0).map((r) => titleOf(r.contract))} /> : null}
 
       <Section title="Open deviations" flush hint="Plan minus cost where it is negative, in the same range. Positive is favourable.">
         <DataTable
@@ -138,7 +169,7 @@ export function OverviewPage(): ReactNode {
         />
       </Section>
 
-      <Section title="Your sessions to check" hint={me.organization.reporting_currency === "USD" ? undefined : shownIn === me.organization.reporting_currency ? "At the price table's prices, before any bill, at the rate of each month's last day, as reports show them." : "In US dollars, the price table's currency: the exchange rate of one of these months is not known yet."} actions={<Link to="/sessions" className={toCheck.length ? buttonClass("primary", "sm") : linkClass}>Check and submit</Link>}>
+      <Section title="Your sessions to check" hint={shownCostHint(me.organization.reporting_currency, shownIn)} actions={<Link to="/sessions" className={toCheck.length ? buttonClass("primary", "sm") : linkClass}>Check and submit</Link>}>
         {open.data ? (
           toCheck.length ? (
             <ul className="-mx-5 flex flex-col text-body">
@@ -169,6 +200,17 @@ export function OverviewPage(): ReactNode {
       {additions.parts.OverviewNote ? <additions.parts.OverviewNote /> : null}
     </>
   );
+}
+
+/**
+ * A sign-in's own contracts that nobody named or sent yet and that hold usage
+ * in the range, with their row of the cost report by contract.
+ */
+function unnamedSignIns(contracts: Contract[], rows: CostRow[]): { contract: Contract; row: CostRow }[] {
+  return contracts.flatMap((contract) => {
+    const row = rows.find((r) => r.key === contract.key);
+    return contract.signed_in && !contract.title && row && row.messages > 0 ? [{ contract, row }] : [];
+  });
 }
 
 /** One first step: done when the organization's own data says so. */
@@ -289,7 +331,7 @@ function FirstSteps() {
  * plan counts once, inside the fee, so the lines add up to the bills. The
  * row on no client stays internal.
  */
-function ToInvoice({ range }: { range: { from: string; to: string } }) {
+function ToInvoice({ range, takeable }: { range: { from: string; to: string }; takeable: string[] }) {
   const report = useQuery({ queryKey: ["overview-to-invoice", range], queryFn: () => api.cost({ ...range, by: "client" }) });
   if (report.error) return <ErrorBox error={report.error} />;
   const data = report.data;
@@ -313,6 +355,10 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
   const money = (value: string | null | undefined) => <Amount value={value ?? null} currency={data.currency} />;
   const add = (parts: (string | null | undefined)[]) => toDecimal(sum(parts.map((part) => fromDecimal(part ?? "0", data.currency)), data.currency));
   const less = (whole: string, part: string | null | undefined) => toDecimal(moneyOf(nanosOf(fromDecimal(whole, data.currency)) - nanosOf(fromDecimal(part ?? "0", data.currency)), data.currency));
+  // Each line is rounded to the cent on its own and the total adds up the
+  // exact amounts, so a calculator can be a cent off: say so, as Reports does.
+  const shownLines = [...clients, ...(internal && Number(internal.with_fees) !== 0 ? [internal] : [])];
+  const linesMissTotal = add(shownLines.map((r) => r.with_fees)) !== add([data.with_fees]);
   return (
     <Section title="To invoice" flush hint={`What each client carries for ${formatRange(range.from, range.to)}: its usage that no plan pays for, at the price table, with its part of seat plan and fixed fees. Usage on a seat plan is paid by the plan's fee, so it counts once, inside the fee. Reports by client show how each fee was divided.`} actions={<Link to="/reports" className={linkClass}>Reports</Link>}>
       <DataTable
@@ -334,7 +380,15 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
           </p>
           {Number(internal.unexplained_bills ?? "0") > 0 ? (
             <p className="mt-1 text-caption">
-              Holds <Amount value={internal.unexplained_bills ?? null} currency={data.currency} /> of bills that no message explains, such as the provider&apos;s chat app or a script that reports no usage. Where a card under <Link to="/bills" className={linkClass}>Bills</Link> shows messages with no contract, choose <i>Put these on</i>: the bill then explains them, and they count on the client a <Link to="/rules" className={linkClass}>rule</Link> gives them. What no agent reports stays internal.
+              Holds <Amount value={internal.unexplained_bills ?? null} currency={data.currency} /> of bills that no message explains, such as the provider&apos;s chat app or a script that reports no usage.{" "}
+              {/* Name the button only where a card offers it (onboarding round 8). */}
+              {takeable.length ? (
+                <>
+                  The {takeable.join(" and ")} {takeable.length === 1 ? "card" : "cards"} under <Link to="/bills" className={linkClass}>Bills</Link> {takeable.length === 1 ? "shows" : "show"} messages with no contract: choose <i>Put these on</i>, and they count on the client a <Link to="/rules" className={linkClass}>rule</Link> gives them. The rest stays internal.
+                </>
+              ) : (
+                <>No agent reported the usage behind it, so it stays internal, on no client. If one of your agents should have, connect it; otherwise there is nothing to do.</>
+              )}
             </p>
           ) : null}
         </div>
@@ -343,6 +397,7 @@ function ToInvoice({ range }: { range: { from: string; to: string } }) {
         <span>All, as billed plus usage no bill covers yet</span>
         <span className="font-medium">{money(data.with_fees)}</span>
       </p>
+      {linesMissTotal ? <p className="px-5 pb-2.5 text-caption text-muted">Each line is rounded to the cent, so the lines can add up to a cent or two more or less than this total of the exact amounts.</p> : null}
     </Section>
   );
 }

@@ -117,7 +117,12 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   await expect(page.getByText("Moved to Tom Lindqvist")).toBeVisible();
   await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
   const claims = page.getByRole("table", { name: "Ids that named someone" });
-  await expect(claims.locator("tr").filter({ hasText: "tom-lindqvist" }).getByText("unverified").filter({ visible: true })).toBeVisible();
+  // One machine sent it: shown plainly, with no warning (onboarding round 8).
+  const tomRow = claims.locator("tr").filter({ hasText: "tom-lindqvist" });
+  await expect(tomRow.getByText("tom-mbp").filter({ visible: true })).toBeVisible();
+  await expect(tomRow.getByText("several machines")).toHaveCount(0);
+  // Tom's address came from two machines: marked.
+  await expect(claims.locator("tr").filter({ hasText: "t.lindqvist@kestrel.example" }).getByText("several machines").filter({ visible: true })).toBeVisible();
   // A token made for Tom whose agent sent Mara's address: the messages stay on Tom, and the id stands out.
   const mismatches = page.getByRole("table", { name: "Tokens for one person that named someone else" });
   await expect(mismatches.locator("tr").filter({ hasText: "Tom Lindqvist" }).getByText("m.ortner@kestrel.example").filter({ visible: true })).toBeVisible();
@@ -136,13 +141,13 @@ test("a claim through the shared token on someone with their own token stays on 
 });
 
 // Docs: Telemetry push, a gateway token. A Claude apps gateway's sign-in
-// names Priya, who has a token of her own; People does not call it unverified.
+// names Priya, who has a token of her own; People marks it as its sign-in.
 test("an id a gateway relayed with a gateway token shows as its sign-in", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "People");
   const row = page.getByRole("table", { name: "Ids that named someone" }).locator("tr").filter({ hasText: "Priya Raman" });
   await expect(row.getByText("gateway sign-in").filter({ visible: true })).toBeVisible();
-  await expect(row.getByText("unverified")).toHaveCount(0);
+  await expect(row.getByText("several machines")).toHaveCount(0);
 });
 
 // Docs: Telemetry push, a gateway token. Made for a Claude apps gateway, it

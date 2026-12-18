@@ -15,7 +15,8 @@ import { TagRow, TagValueList } from "@/components/ui/tag";
 import { notify } from "@/components/ui/toast";
 import { formatDay, formatFraction, formatTime, counted } from "@/lib/format";
 import { refreshAll, useMe, usePersonName, useTags } from "@/lib/queries";
-import { fromDecimal, sum, toDecimal } from "@/lib/money";
+import { formatMoney, fromDecimal, sum, toDecimal } from "@/lib/money";
+import { shownCostHint } from "@/lib/sessions";
 import { hasRole } from "@/lib/roles";
 
 // Docs: Check and submit. Every session since the last submit, how it was
@@ -29,15 +30,19 @@ export function SessionsPage(): ReactNode {
   const requests = useQuery({ queryKey: ["submit-requests"], queryFn: api.submitRequests });
   const [editing, setEditing] = useState<Session | null>(null);
   const personName = usePersonName();
+  const rows = sessions.data?.sessions ?? [];
+  // Costs show in the organization's reporting currency, as reports and the
+  // Overview do (ADR 0048): each session's shown_cost in the list's shown_currency.
+  const shownIn = sessions.data?.shown_currency ?? "USD";
+  const open = rows.filter((s) => s.person === me.person.email && (s.submitted === "open" || s.submitted === "rejected"));
+  const openCost = formatMoney(sum(open.map((s) => fromDecimal(s.shown_cost, shownIn)), shownIn));
   const submit = useMutation({
     mutationFn: api.submit,
     onSuccess: async (s) => {
       await refreshAll();
-      notify("Submitted", `${counted(s.messages, "message")} · $${s.cost}`);
+      notify("Submitted", `${counted(s.messages, "message")} · ${openCost}`);
     },
   });
-  const rows = sessions.data?.sessions ?? [];
-  const open = rows.filter((s) => s.person === me.person.email && (s.submitted === "open" || s.submitted === "rejected"));
   const request = requests.data?.find((r) => !r.done);
   // Messages count in reports as they arrive; a submit only confirms them. It
   // is the page's main action only when approval needs it or someone asked.
@@ -65,10 +70,11 @@ export function SessionsPage(): ReactNode {
         </p>
       ) : null}
       <FormError error={submit.error} />
-      <ContractQuestion sessions={open} />
+      <ContractQuestion sessions={open} currency={shownIn} />
       <Section
         title="Sessions"
         flush
+        hint={shownCostHint(me.organization.reporting_currency, shownIn)}
         actions={
           <>
             {hasRole(me.person, "people_manager") ? <CheckField checked={everyone} onCheckedChange={setEveryone} label="Everyone I may view" /> : null}
@@ -105,12 +111,12 @@ export function SessionsPage(): ReactNode {
                 align: "right",
                 cell: (s) => (
                   <span className="flex flex-col items-end gap-0.5">
-                    <Amount value={s.cost} />
+                    <Amount value={s.shown_cost} currency={shownIn} />
                     {s.count_errors ? <Badge tone="exception">{s.count_errors} count error{s.count_errors > 1 ? "s" : ""}</Badge> : null}
                     {s.not_priced_models.length ? <Badge tone="exception">not priced yet</Badge> : null}
                   </span>
                 ),
-                csv: (s) => s.cost,
+                csv: (s) => s.shown_cost,
               },
               {
                 key: "split",
@@ -181,7 +187,7 @@ function contractRule(agent: string, contract: string): NewRule {
  * unknown provider, one row per agent. The answer goes on those sessions
  * by hand, and may be remembered as a rule for the agent.
  */
-function ContractQuestion({ sessions }: { sessions: Session[] }) {
+function ContractQuestion({ sessions, currency }: { sessions: Session[]; currency: string }) {
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
   const asked = sessions.filter((s) => s.no_contract || s.provider_unknown);
   const agents = [...new Set(asked.map((s) => s.agent_harness))].sort();
@@ -198,7 +204,7 @@ function ContractQuestion({ sessions }: { sessions: Session[] }) {
       ) : (
         <ul className="-mx-5 flex flex-col">
           {agents.map((agent) => (
-            <ContractAnswer key={agent} agent={agent} sessions={asked.filter((s) => s.agent_harness === agent)} contracts={contracts.data} />
+            <ContractAnswer key={agent} agent={agent} sessions={asked.filter((s) => s.agent_harness === agent)} contracts={contracts.data} currency={currency} />
           ))}
         </ul>
       )}
@@ -208,7 +214,7 @@ function ContractQuestion({ sessions }: { sessions: Session[] }) {
 
 const NEW_CONTRACT = "__new";
 
-function ContractAnswer({ agent, sessions, contracts }: { agent: string; sessions: Session[]; contracts: Contract[] }) {
+function ContractAnswer({ agent, sessions, contracts, currency }: { agent: string; sessions: Session[]; contracts: Contract[]; currency: string }) {
   // Empty until picked: the first contract on record, else a new one.
   const [contract, setContract] = useState("");
   const [key, setKey] = useState("");
@@ -222,7 +228,7 @@ function ContractAnswer({ agent, sessions, contracts }: { agent: string; session
   const messages = useQuery({ queryKey: ["messages", first], queryFn: () => api.messages(first ? { sessionId: first } : {}), enabled: Boolean(first) });
   const reported = [...new Set((messages.data?.messages ?? []).filter((m) => !m.contract && m.provider).map((m) => m.provider ?? ""))];
   const providerText = provider ?? (reported.length === 1 ? (reported[0] ?? "") : "");
-  const cost = toDecimal(sum(sessions.map((s) => fromDecimal(s.cost, "USD")), "USD"));
+  const cost = toDecimal(sum(sessions.map((s) => fromDecimal(s.shown_cost, currency)), currency));
   const save = useMutation({
     mutationFn: async () => {
       let target = chosen;
@@ -254,7 +260,7 @@ function ContractAnswer({ agent, sessions, contracts }: { agent: string; session
         <div className="min-w-40 flex-1">
           <div className="text-body font-medium">{name}</div>
           <div className="text-small text-muted">
-            {sessions.length === 1 ? "1 session" : `${String(sessions.length)} sessions`} · <Amount value={cost} />
+            {sessions.length === 1 ? "1 session" : `${String(sessions.length)} sessions`} · <Amount value={cost} currency={currency} />
           </div>
         </div>
         <Field label={`Contract for ${name}`} className="w-56">

@@ -68,3 +68,20 @@ test("with approval off, submitting is optional", async ({ page }) => {
   await expect(page.getByText(/Submitting is optional/)).toBeVisible();
   await expect(page.getByText(/Your organization approves submissions/)).toHaveCount(0);
 });
+
+// Docs: Check and submit. In an organization that reports in euros, the
+// sessions' costs show in euros, as on the Overview (onboarding round 8).
+test("sessions show in the organization's reporting currency", async ({ page }) => {
+  await signIn(page, "nadia");
+  await page.evaluate(async () => {
+    await fetch("/api/v1/organization", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ reporting_currency: "EUR" }) });
+  });
+  await page.reload();
+  await openFromMenu(page, "Check and submit");
+  await page.getByRole("checkbox", { name: "Everyone I may view" }).click();
+  await page.getByRole("button", { name: /^Submitted/ }).click();
+  const table = page.getByRole("table", { name: "Sessions" });
+  // S2's 300 dollars at the mock's 1.25 dollars per euro.
+  await expect(table.locator("tr").filter({ hasText: "Shared payment component" }).getByText("€240.00").filter({ visible: true })).toBeVisible();
+  await expect(table.getByText(/\$/)).toHaveCount(0);
+});

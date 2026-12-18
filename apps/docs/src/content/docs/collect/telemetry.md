@@ -52,6 +52,8 @@ An administrator adds this to Claude Code's managed settings. When you create an
 }
 ```
 
+<div class="note"><b>On Claude Enterprise.</b> If someone set an <i>OTLP endpoint</i> under <i>Telemetry &amp; updates</i> in the Enterprise Admin Console, terminal sessions export to that collector instead, even when <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> is in managed settings. To send to Token Controller, change that field in the console. On Claude Code v2.1.331 or later, <code>/status</code> shows a <i>Telemetry</i> row with the collector's host for sessions that take it from the console. See Anthropic's <a href="https://code.claude.com/docs/en/monitoring-usage#administrator-configuration">Monitoring</a>.</div>
+
 The exporter adds `/v1/metrics` and `/v1/logs` to the endpoint itself. Each model call is one message, from its log event. Of the metrics, counters such as commits and pull requests are kept as activities; the token and cost counters are left out, because the log events already count every call. `OTEL_METRICS_INCLUDE_REPOSITORY` adds the repository, a signal a rule can turn into the project.
 
 ### Through a Claude apps gateway {#claude-apps-gateway}
@@ -80,7 +82,7 @@ Send the telemetry to Token Controller in one of two ways, in the gateway's `gat
 
 #### A gateway token {#gateway-token}
 
-For the relay, create the token under _Settings_ > _Create a token_ with _Organization_ and, under _For_, _A Claude apps gateway_ (or `POST /api-tokens` with `"gateway": true`, [API](/reference/api/organization#api-tokens)). Only the gateway holds it, in `gateway.yaml`, and only sessions signed in through the gateway reach the relay. So the `user.email` and `user.id` on what it relays come from the gateway's sign-in, and they name the member even when the member also has an [organization token of their own](#claims), such as one for Codex. Through the shared token, the same message would land on _no person_, because the shared token cannot name someone with a token of their own ([below](#token-helper)). _People_ lists ids that came this way as _gateway sign-in_, not _unverified_.
+For the relay, create the token under _Settings_ > _Create a token_ with _Organization_ and, under _For_, _A Claude apps gateway_ (or `POST /api-tokens` with `"gateway": true`, [API](/reference/api/organization#api-tokens)). Only the gateway holds it, in `gateway.yaml`, and only sessions signed in through the gateway reach the relay. So the `user.email` and `user.id` on what it relays come from the gateway's sign-in, and they name the member even when the member also has an [organization token of their own](#claims), such as one for Codex. Through the shared token, the same message would land on _no person_, because the shared token cannot name someone with a token of their own ([below](#token-helper)). _People_ lists ids that came this way as _gateway sign-in_.
 
 The token decides, not what a message says about itself: `identity.source: gateway-oidc` is text any sender can write, and Token Controller does not read it. Any other id relayed with a gateway token, such as an `enduser.id`, counts as through the shared token.
 
@@ -175,7 +177,7 @@ A message that names no member is on the person **no person**: never on whoever 
 
 ### An id is a claim; a token for one person is proof {#claims}
 
-Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and from how many machines, marked unverified, so a laptop that claims someone else stands out. Ids a Claude apps gateway relayed with a [gateway token](#gateway-token) are marked _gateway sign-in_ instead.
+Anyone who holds the organization token can send any `user.email`, including a colleague's, and the message lands on that colleague. The ids an agent sends are claims nobody checked. _People_ shows, for each member, the ids that named them and the machines they came from, and marks an id sent from several machines, so a laptop that claims someone else stands out. Ids a Claude apps gateway relayed with a [gateway token](#gateway-token) are marked _gateway sign-in_ instead.
 
 Each message says how it found its person in the signal `person_by`: `token`, or the attribute that named the member, such as `user.email` ([Messages](/reference/api/messages#person-by)). When a token for one person arrives with another member's id, the messages stay on the token's person and _People_ lists the id under _Tokens for one person that named someone else_.
 
