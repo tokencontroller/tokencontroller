@@ -9,7 +9,7 @@ ADR 0032 made a cloud bill's provisioned throughput its `fee` on the provider's 
 
 ## Why
 
-Provisioned throughput is a fixed fee for capacity, as a seat plan is a fixed fee for seats: the messages that ran on the capacity are the work it paid for, which is the rule ADR 0040 already gives. Unlike a seat plan, one cloud contract holds both provisioned and on-demand calls, and often other models from other makers, so the contract alone does not say which messages the fee paid for; the model name does. Calls to provisioned capacity name it (Bedrock takes the provisioned model's ARN as the model id, Azure the deployment), so the name is enough, and it is the name the organization already prices (ADR 0032). Reusing it needs no record, no field on the bill and no new report figure, and the fee never enters the cost, so plans, deviations and checks stay as they were.
+Provisioned throughput is a fixed fee for capacity, as a seat plan is a fixed fee for seats: the messages that ran on the capacity are the work it paid for, which is the rule ADR 0040 already gives. Unlike a seat plan, one cloud contract holds both provisioned and on-demand calls, and often other models from other makers, so the contract alone does not say which messages the fee paid for; the model name does. Calls to provisioned capacity name it (Bedrock takes the provisioned model's ARN as the model id, Azure the deployment), so the name is enough, and it is the name the organization already prices (ADR 0032). Reusing it needs no record and no new report figure, only the names on the bill, and the fee never enters the cost, so plans, deviations and checks stay as they were.
 
 ## Consequences
 
