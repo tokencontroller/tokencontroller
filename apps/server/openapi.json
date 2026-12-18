@@ -936,6 +936,66 @@
         }
       }
     },
+    "/api/v1/contracts/{key}/send": {
+      "post": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "Send the messages of a sign-in's own contract, such as\n`anthropic-85249816`, to another contract of the same provider: \"this\nsign-in is our Claude Team plan\". It adds an organization rule on\n`organization.id`, which wins over the rule we ship, runs back over every\nmessage, also before the cutoff, and can be removed under Rules. The\nsign-in's contract then has no message and goes. Org managers only.",
+        "operationId": "send_sign_in",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The sign-in's contract, such as `anthropic-85249816`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a sign-in's contract, or no such contract to send to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cutoff": {
       "get": {
         "tags": [
@@ -6052,13 +6112,18 @@
           {
             "type": "object",
             "required": [
-              "key"
+              "key",
+              "signed_in"
             ],
             "properties": {
               "key": {
                 "type": "string",
                 "description": "The contract's key, a value of the tag name `contract`.",
                 "example": "anthropic-api"
+              },
+              "signed_in": {
+                "type": "boolean",
+                "description": "A sign-in's own contract: the rule we ship on how Claude Code was\nsigned in gave it, and no bill is for it. A message sent with an API\nkey never falls back onto it. An org manager can send its messages\nto another contract."
               },
               "title": {
                 "type": [
@@ -9712,6 +9777,20 @@
               "null"
             ],
             "format": "date"
+          }
+        }
+      },
+      "SendSignIn": {
+        "type": "object",
+        "description": "Where a sign-in's messages go instead.",
+        "required": [
+          "to"
+        ],
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "The contract the sign-in's messages belong to, such as the\n`claude-team` seat plan typed in under Bills. It must be a contract\nof the same provider.",
+            "example": "claude-team"
           }
         }
       },

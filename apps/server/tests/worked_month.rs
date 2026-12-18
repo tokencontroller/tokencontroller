@@ -5535,6 +5535,88 @@ async fn a_report_holds_what_the_bills_have_that_no_message_explains(pool: PgPoo
         let none = row(&may, None).ok_or("no client")?;
         assert_eq!(text(none, "seat_fees"), "360.00");
         assert_eq!(text(none, "unexplained_bills"), "412.37");
+
+// ---- A sign-in's own contract (round 2, finding 6) ----------------------
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_sign_ins_contract_can_be_sent_to_the_seat_plan(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // One Claude Code message signed in to a Claude organization no rule
+        // of Kestrel's knows: the shipped rule gives it a contract of its own.
+        record_raw(
+            &pool,
+            "msg_signin_1",
+            "message",
+            json!({"message": {
+                "session_id": "signin-1", "message_id": "m1", "person": emails::MARA,
+                "at": "2026-03-20T10:00:00Z", "agent_harness": "claude-code",
+                "model": {"provider": "anthropic", "model": seed::MODEL},
+                "tokens": {"input": 1_000_000, "output": 0},
+                "received": "rcv_1",
+                "signals": {"organization.id": "85249816-4c1e-4a7b-9f00-000000000001"}
+            }}),
+        )
+        .await?;
+        let contracts = k.get(&k.nadia, "/contracts").await?.ok(StatusCode::OK)?;
+        let own = contracts
+            .as_array()
+            .and_then(|all| all.iter().find(|c| c["key"] == "anthropic-85249816"))
+            .ok_or("no sign-in contract")?;
+        assert_eq!(own["signed_in"], true);
+        let api = contracts
+            .as_array()
+            .and_then(|all| all.iter().find(|c| c["key"] == "anthropic-api"))
+            .ok_or("no anthropic-api")?;
+        assert_eq!(api["signed_in"], false);
+        // Only a sign-in's own contract can be sent, and only to a contract
+        // of its provider.
+        k.post(
+            &k.nadia,
+            "/contracts/anthropic-api/send",
+            json!({"to": "claude-team"}),
+        )
+        .await?
+        .ok(StatusCode::BAD_REQUEST)?;
+        k.post(
+            &k.nadia,
+            "/contracts/anthropic-85249816/send",
+            json!({"to": "openai-api"}),
+        )
+        .await?
+        .ok(StatusCode::BAD_REQUEST)?;
+        k.post(
+            &k.mara,
+            "/contracts/anthropic-85249816/send",
+            json!({"to": "claude-team"}),
+        )
+        .await?
+        .ok(StatusCode::FORBIDDEN)?;
+        let rule = k
+            .post(
+                &k.nadia,
+                "/contracts/anthropic-85249816/send",
+                json!({"to": "claude-team"}),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        assert_eq!(rule["signal"], "organization.id");
+        assert_eq!(rule["key"], "claude-team");
+        let contracts = k.get(&k.nadia, "/contracts").await?.ok(StatusCode::OK)?;
+        assert!(
+            contracts
+                .as_array()
+                .is_some_and(|all| all.iter().all(|c| c["key"] != "anthropic-85249816")),
+            "{contracts}"
+        );
+        let messages = k
+            .get(&k.nadia, &format!("/messages?{MARCH}&session_id=signin-1"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(
+            messages["messages"][0]["contract"], "claude-team",
+            "{messages}"
+        );
         Ok(())
     }
     .await;

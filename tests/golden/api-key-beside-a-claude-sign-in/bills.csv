@@ -1,0 +1,2 @@
+id,recorded_at,provider,from,to,amount,contract,contract_kind,fee,extra_usage
+b1,2026-12-10T00:00:00Z,anthropic,2026-12-01,2026-12-09,6.00,anthropic-api,metered,,

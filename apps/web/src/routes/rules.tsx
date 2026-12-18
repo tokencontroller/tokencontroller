@@ -17,6 +17,16 @@ const signals = ["branch", "repository", "pull_request_title", "prompt_keys", "w
 
 const asNew = (r: Rule): NewRule => ({ name: r.name, signal: r.signal, pattern: r.pattern, tag_name: r.tag_name, key: r.key ?? null });
 
+/** How the signal is compared; every way but the last needs no regular expression. */
+type Match = "is" | "starts" | "contains" | "pattern";
+const escape = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+/** The regular expression the service takes, from plain text and a way to compare. */
+export function patternOf(match: Match, text: string): string {
+  if (match === "pattern") return text;
+  const plain = escape(text.trim());
+  return match === "is" ? `^${plain}$` : match === "starts" ? `^${plain}` : plain;
+}
+
 // Docs: Rules. A pattern over any signal gives a tag value or a contract.
 // Organization rules run before personal ones, each in order; a new rule
 // also runs back over messages since the cutoff with no hand assignment, and a contract
@@ -24,6 +34,8 @@ const asNew = (r: Rule): NewRule => ({ name: r.name, signal: r.signal, pattern: 
 export function RulesPage(): ReactNode {
   const me = useMe();
   const rules = useQuery({ queryKey: ["rules"], queryFn: api.rules });
+  const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
+  const signIns = (contracts.data ?? []).filter((c) => c.signed_in).map((c) => c.key);
   const [adding, setAdding] = useState(false);
   const canOrg = hasRole(me.person, "people_manager");
   const org = rules.data?.filter((r) => r.scope === "organization") ?? [];
@@ -54,6 +66,20 @@ export function RulesPage(): ReactNode {
         {!rules.data ? <Loading /> : <DataTable caption="Organization rules" stack rows={org} rowKey={(r) => r.id} empty="No organization rules." columns={columns((r) => removeOrg.mutate(r), canOrg)} />}
         <FormError error={removeOrg.error} />
       </Section>
+      <Section title="Shipped rules" hint="Rules that come with Token Controller. They run after every rule of yours, so a rule of the organization on the same signal wins.">
+        <ul className="flex flex-col gap-2 text-body" aria-label="Shipped rules">
+          <li className="flex flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">Claude sign-in</span>
+              <Badge tone="accent">contract: anthropic- and the first 8 characters</Badge>
+            </span>
+            <span className="text-small text-muted">
+              When Claude Code is signed in to a Claude organization, its messages carry <span className="font-mono">organization.id</span>. They go to that sign-in's own metered contract, created the first time, such as anthropic-85249816. Messages sent with an API key never land on it. Under Bills, give it a name or say which contract it is, such as your Claude Team plan.
+            </span>
+            {signIns.length ? <span className="text-small text-muted">Contracts it brought: <span className="font-mono">{signIns.join(", ")}</span></span> : null}
+          </li>
+        </ul>
+      </Section>
       <Section title="Your rules" flush={mine.length > 0} hint="They run after the organization's, on your messages only. Remember on a split adds one here.">
         {!rules.data ? (
           <Loading />
@@ -75,12 +101,13 @@ function AddRuleDialog({ open, onOpenChange, mine, canOrg }: { open: boolean; on
   const [name, setName] = useState("");
   const [signal, setSignal] = useState("branch");
   const [pattern, setPattern] = useState("");
+  const [match, setMatch] = useState<Match>("contains");
   const [tagName, setTagName] = useState("feature");
   const [key, setKey] = useState("");
   const names = [...(tags.data ?? []).map((n) => n.name).filter((n) => n !== "contract"), "contract"];
   const add = useMutation({
     mutationFn: async () => {
-      const rule: NewRule = { name, signal: signal.trim(), pattern, tag_name: tagName, key: key.trim() || null };
+      const rule: NewRule = { name, signal: signal.trim(), pattern: patternOf(match, pattern), tag_name: tagName, key: key.trim() || null };
       if (scope === "organization") await api.addRule(rule);
       else await api.setMyRules([...mine.map(asNew), rule]);
     },
@@ -115,7 +142,15 @@ function AddRuleDialog({ open, onOpenChange, mine, canOrg }: { open: boolean; on
           <Input list="rule-signals" value={signal} onChange={(e) => setSignal(e.target.value)} />
           <datalist id="rule-signals">{signals.map((s) => <option key={s} value={s} />)}</datalist>
         </Field>
-        <Field label="Pattern" hint="(?<key>KD-\d+) picks the key"><Input value={pattern} onChange={(e) => setPattern(e.target.value)} /></Field>
+        <Field label="Match">
+          <Select value={match} onChange={(e) => setMatch(e.target.value as Match)}>
+            <option value="contains">contains</option>
+            <option value="starts">starts with</option>
+            <option value="is">is exactly</option>
+            <option value="pattern">matches a regular expression</option>
+          </Select>
+        </Field>
+        <Field label={match === "pattern" ? "Pattern" : "Text"} hint={match === "pattern" ? "(?<key>KD-\\d+) picks the key" : "Plain text, such as review/ or acme"}><Input value={pattern} onChange={(e) => setPattern(e.target.value)} /></Field>
         <Field label="Sets tag name">
           <Select value={tagName} onChange={(e) => setTagName(e.target.value)}>
             {names.map((n) => <option key={n}>{n}</option>)}
