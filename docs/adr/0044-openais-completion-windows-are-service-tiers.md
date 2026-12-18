@@ -17,4 +17,4 @@ The windows discount every token rate of a call, which is what a tier row alread
 ## Consequences
 
 - 390 more managed rows. Prices for a model OpenAI later adds to the windows need its name in `WINDOW_MODELS` in the script.
-- Messages already on record keep their figures; a window sent before this change was priced at Standard.
+- Figures are folds of the log, and the window rows are valid from the first day of the table: a message already on record with a `completion_window` signal, or `service_tier` `2h` or `8h`, is priced at its window from the next fold, in reports of any date. Only figures exported before this change still show Standard.
