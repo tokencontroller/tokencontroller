@@ -876,7 +876,11 @@ impl<'a> Folded<'a> {
                     count_errors = count_errors.saturating_add(1);
                 }
                 Some(tokencontroller_core::CostLabel::NotPricedYet) | None => {
-                    let model = message.value.model.to_string();
+                    let model = tokencontroller_core::not_priced_name(
+                        &message.value.model,
+                        message.value.service_tier(),
+                    )
+                    .to_string();
                     if !not_priced_models.contains(&model) {
                         not_priced_models.push(model);
                     }

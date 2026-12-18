@@ -121,6 +121,18 @@ TIER_MULTIPLIERS = {"anthropic": (("fast", "fast"),)}
 # Batch API is 50 percent of every price, cache writes and reads included.
 TIER_DISCOUNTS = {("anthropic", "batch"): "0.5"}
 
+# OpenAI's discounted background completion windows
+# (`background_options.completion_window`), each a share of the Standard
+# token prices on the models OpenAI names: "30% below Standard for the
+# 2-hour completion window and 40% below Standard for the 8-hour"
+# (developers.openai.com/api/docs/pricing and /api/docs/guides/background).
+# LiteLLM lists no price for them, so the rows are worked out, with the
+# window as the tier in front of the model (`8h/gpt-6.2-sol`).
+WINDOW_DISCOUNTS = {"openai": (("2h", "0.7"), ("8h", "0.6"))}
+WINDOW_MODELS = {
+    "openai": {"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"},
+}
+
 # Regional prices LiteLLM lists as a multiplier in `provider_specific_entry`,
 # by our provider: Anthropic's US-only inference (`inference_geo: "us"`).
 REGIONAL_ENTRY_MULTIPLIERS = {"anthropic": (("us", "us"),)}
@@ -254,6 +266,12 @@ def tiered(provider: str, model: str, entry: dict, rows: dict[str, str], above: 
             continue
         scaled = {kind: times(price, specific[field]) for kind, price in rows.items()}
         if all(price is not None for price in scaled.values()):
+            tiers.append((tier, {kind: price for kind, price in scaled.items() if price is not None}))
+    if model in WINDOW_MODELS.get(provider, ()):
+        for tier, share in WINDOW_DISCOUNTS.get(provider, ()):
+            # The discount is on token rates: a web search fee is copied
+            # unchanged, as for every tier.
+            scaled = {kind: times(price, share) for kind, price in rows.items() if kind != "web_search"}
             tiers.append((tier, {kind: price for kind, price in scaled.items() if price is not None}))
     found = []
     for tier, own in tiers:

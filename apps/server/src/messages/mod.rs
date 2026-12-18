@@ -406,7 +406,9 @@ fn count_message(
         CostLabel::Priced => {}
         CostLabel::CountError => session.count_errors = session.count_errors.saturating_add(1),
         CostLabel::NotPricedYet => {
-            let model = message.model.to_string();
+            let model =
+                tokencontroller_core::not_priced_name(&message.model, message.service_tier())
+                    .to_string();
             if !session.not_priced_models.contains(&model) {
                 session.not_priced_models.push(model);
             }

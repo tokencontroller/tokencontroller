@@ -93,6 +93,7 @@ LiteLLM's tier prices give rows with the tier in front, and each tier also gets 
 | `…_priority` | `fast/model`: OpenAI renamed Priority processing to Fast mode |
 | `…_ultrafast` | `ultrafast/model` |
 | `provider_specific_entry.fast` on an Anthropic model | `fast/model`, every token price times the multiplier |
+| None: OpenAI's background completion windows | `2h/model` and `8h/model` on `openai`, every token price times 0.7 and 0.6, for the models OpenAI offers discounted windows on (GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna). LiteLLM lists no price for them; OpenAI's [pricing page](https://developers.openai.com/api/docs/pricing) gives them as 30 and 40 percent below Standard. |
 
 LiteLLM's prices for long prompts, such as `input_cost_per_token_above_200k_tokens` or `…_above_100k_tokens_batches`, give rows with the threshold in front of every name above: `above_200k/model`, `above_100k/batch/model`, `above_100k/us/model`. See [Long prompts](#long-prompts).
 
@@ -114,7 +115,7 @@ LiteLLM gives prices per token; the table holds them per million tokens. A price
 
 A provider charges another price for the same model on another service tier: Anthropic's and OpenAI's Batch API cost half, OpenAI's Flex processing too, and fast mode more. A message says its tier with the signal `service_tier`; Anthropic's usage object sets it on its own (see [Service tiers and regions](/collect/token-entries#tiers)). For a message of tier _t_ in region _r_, each token kind takes the first of `t/r/model`, `t/regional/model` and `t/model` that has a row, under the rules [above](#which).
 
-A tier never falls back to the standard price: a message of a tier with no row for its model is [not priced yet](#unknown). `standard`, `standard_only`, `default`, `auto`, `on_demand` and `scale` (a commitment, not a token price) are the standard tier and take the model's own rows; `priority` is read as `fast`. To price a tier yourself, add rows with the tier in front of the model, such as `batch/claude-sonnet-5`.
+A tier never falls back to the standard price: a message of a tier with no row for its model is [not priced yet](#unknown). `standard`, `standard_only`, `default`, `auto`, `on_demand`, `scale` (a commitment, not a token price) and `soonest` are the standard tier and take the model's own rows; `priority` is read as `fast`. OpenAI's background completion window, the signal `completion_window` (`2h` or `8h`), is the tier of a call on a standard tier: `8h/gpt-6.2-sol`. To price a tier yourself, add rows with the tier in front of the model, such as `batch/claude-sonnet-5`.
 
 ## Long prompts {#long-prompts}
 
@@ -132,6 +133,7 @@ Each message is priced on its own, as the provider bills each request on its own
 | No row for the model under the message's provider on its day | Not priced yet: listed with its token counts and no cost, never zero. |
 | No provider, and the providers in the table charge differently for the model, or none has a row | Not priced yet. Sending the provider, or putting the message under a contract, prices it. |
 | A kind with tokens and no row | Listed on the message and left out of the sum. The rest of the message is priced. |
+| A service tier with no row for the model | Not priced yet, named with the tier, such as `openai/gpt-6.2-sol (service tier flex)`, so you see which tier's rows are missing while the model's standard rows are there. |
 
 Every report shows messages not priced yet on a line of their own with their token counts. In the [check](/account/bills#reconciliation), their cost is part of what no message explains until a row is added.
 

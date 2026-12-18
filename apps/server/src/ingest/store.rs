@@ -129,10 +129,7 @@ fn message_events(
             session_id: session.clone(),
             message_id,
             person: person.clone(),
-            model: checked.provider.as_deref().map_or_else(
-                || ModelRef::unreported(&message.model),
-                |provider| ModelRef::new(provider, &message.model),
-            ),
+            model: ModelRef::sent(checked.provider.as_deref(), &message.model),
             tokens: message.tokens.clone(),
             at: message.at,
             agent_harness: checked.entry.agent_harness.clone(),
@@ -551,10 +548,7 @@ fn telemetry_record(
         message_id: MessageId::new(&message.message_id)
             .map_err(|error| ApiError::BadRequest(error.to_string()))?,
         person: person.value.clone(),
-        model: message.provider.as_deref().map_or_else(
-            || ModelRef::unreported(&message.model),
-            |provider| ModelRef::new(provider, &message.model),
-        ),
+        model: ModelRef::sent(message.provider.as_deref(), &message.model),
         tokens: Some(message.tokens.clone()),
         at: message.occurred_at,
         agent_harness: message.harness.name().to_owned(),

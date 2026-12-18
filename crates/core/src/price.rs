@@ -128,14 +128,16 @@ impl<'a> Priced<'a> {
 }
 
 /// Service tier names that mean the standard price: Anthropic's
-/// `standard`, `OpenAI`'s `default` and `auto`, and the like.
-pub const STANDARD_TIERS: [&str; 6] = [
+/// `standard`, `OpenAI`'s `default` and `auto`, `OpenAI`'s undiscounted
+/// completion window `soonest`, and the like.
+pub const STANDARD_TIERS: [&str; 7] = [
     "standard",
     "standard_only",
     "default",
     "auto",
     "on_demand",
     "scale",
+    "soonest",
 ];
 
 /// The tier a service tier name is priced as: `None` for a standard one,
@@ -150,6 +152,21 @@ pub fn tier_name(tier: Option<&str>) -> Option<String> {
         Some("fast".to_owned())
     } else {
         Some(tier)
+    }
+}
+
+/// The model as a "not priced yet" list names it: with the service tier
+/// when it is not the standard one, such as `gpt-6.2-sol (service tier
+/// 8h)`, so the reader sees which tier's rows are missing and not only the
+/// model, whose standard rows may well be there.
+#[must_use]
+pub fn not_priced_name(model: &ModelRef, tier: Option<&str>) -> ModelRef {
+    match tier_name(tier) {
+        Some(tier) => ModelRef {
+            provider: model.provider.clone(),
+            model: format!("{} (service tier {tier})", model.model),
+        },
+        None => model.clone(),
     }
 }
 
@@ -920,9 +937,18 @@ mod tests {
             "standard_only",
             "on_demand",
             "scale",
+            "soonest",
         ] {
             assert_eq!(tier_name(Some(standard)), None, "{standard}");
         }
+        assert_eq!(tier_name(Some("8H")), Some("8h".to_owned()));
+        let sol = ModelRef::new("openai", "gpt-6.2-sol");
+        assert_eq!(not_priced_name(&sol, None), sol);
+        assert_eq!(not_priced_name(&sol, Some("default")), sol);
+        assert_eq!(
+            not_priced_name(&sol, Some("8h")).to_string(),
+            "openai/gpt-6.2-sol (service tier 8h)"
+        );
         assert_eq!(tier_name(Some(" Batch ")), Some("batch".to_owned()));
         assert_eq!(tier_name(Some("priority")), Some("fast".to_owned()));
         assert_eq!(tier_name(Some("ultrafast")), Some("ultrafast".to_owned()));
