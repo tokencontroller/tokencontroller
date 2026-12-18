@@ -5,13 +5,13 @@
 //! of the messages under that contract in the bill's range, in proportion
 //! to what each tag set's messages cost at the price table (ADR 0040): a
 //! Copilot seat plan's fee stays on the people and teams who used Copilot.
-//! A plan with no messages of its own in the range, such as chat seats, is
-//! spread over all the organization's usage in the range instead. A report
-//! by client then shows each client's share of the fee beside its cost,
-//! and so does a report by project, person or any other name, from the
-//! same parts. A contract may instead set fixed shares by hand on one tag
-//! name. A month with no usage leaves the fee in one part with no tags but
-//! the contract. The parts of one fee always add up to the fee.
+//! A report by client then shows each client's share of the fee beside its
+//! cost, and so does a report by project, person or any other name, from
+//! the same parts. A contract may instead set fixed shares by hand on one
+//! tag name. A plan with no priced messages of its own in the range, such
+//! as idle seats or chat seats without fixed shares, leaves the fee in one
+//! part with no tags but the contract: unassigned overhead. The parts of
+//! one fee always add up to the fee.
 
 use std::collections::BTreeMap;
 
@@ -32,9 +32,6 @@ pub enum FeeSplitBy {
     /// In proportion to the cost of the messages under the contract in the
     /// bill's range.
     Usage,
-    /// In proportion to the cost of all usage in the bill's range: the
-    /// contract had no priced messages of its own there.
-    AllUsage,
     /// By the contract's fixed shares.
     Fixed,
     /// Not spread: no usage in the bill's range to spread it over.
@@ -47,7 +44,6 @@ impl FeeSplitBy {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Usage => "usage",
-            Self::AllUsage => "all usage",
             Self::Fixed => "fixed",
             Self::Unsplit => "unsplit",
         }
@@ -142,11 +138,8 @@ impl State {
             let range = bill.value.range;
             let parts = match fixed {
                 Some(parts) => Some(parts),
-                None => match spread(fee, self.usage_weights(&contract, range, true)?)? {
-                    Some(parts) => Some((parts, FeeSplitBy::Usage)),
-                    None => spread(fee, self.usage_weights(&contract, range, false)?)?
-                        .map(|parts| (parts, FeeSplitBy::AllUsage)),
-                },
+                None => spread(fee, self.usage_weights(&contract, range)?)?
+                    .map(|parts| (parts, FeeSplitBy::Usage)),
             };
             let (parts, by) = parts.unwrap_or_else(|| {
                 let mut tags = Tags::new();
@@ -165,19 +158,19 @@ impl State {
         Ok(shares)
     }
 
-    /// The tag sets of the usage in a range, only that under the flat
-    /// contract when `own`, with `contract` set to the flat contract,
+    /// The tag sets of the usage under the flat contract in a range,
     /// weighted by what their messages cost.
     fn usage_weights(
         &self,
         contract: &TagValue,
         range: DateRange,
-        own: bool,
     ) -> Result<Vec<(Tags, u64)>, MoneyError> {
         let mut weights: BTreeMap<Tags, u64> = BTreeMap::new();
-        for line in self.lines().iter().filter(|line| {
-            range.contains_moment(line.at) && (!own || line.contract() == Some(contract))
-        }) {
+        for line in self
+            .lines()
+            .iter()
+            .filter(|line| range.contains_moment(line.at) && line.contract() == Some(contract))
+        {
             let Ok(weight) = u64::try_from(line.amount.nanos()) else {
                 continue;
             };
@@ -505,28 +498,19 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_with_no_messages_of_its_own_follows_all_usage() {
+    fn a_plan_with_no_messages_of_its_own_is_unassigned_overhead() {
         let mut events = world(Some(flat(Some("100"), None)));
         events.push(value("contract", "chat", &[], Some(flat(Some("50"), None))));
         events.push(bill("b1", "chat", march(), None));
         let state = fold(&events);
-        // Mara 30, Tom 10 on portal and 10 on nothing, whatever contract.
-        assert_eq!(
-            by(&state, "client", march()),
-            vec![
-                (some("-"), usd("10")),
-                (some("acme"), usd("30")),
-                (some("globex"), usd("10"))
-            ]
-        );
+        // Other plans' usage carries none of it: one part on the contract.
+        assert_eq!(by(&state, "client", march()), vec![(some("-"), usd("50"))]);
         let shares = state.fee_shares().unwrap();
-        assert!(shares.iter().all(|share| share.by == FeeSplitBy::AllUsage));
-        assert!(
-            shares
-                .iter()
-                .all(|share| share.tags.get(&TagName::contract()) == Some(&key("chat")))
-        );
-        // A plan whose own messages are not priced follows all usage too.
+        assert_eq!(shares.len(), 1);
+        let only = shares.first().unwrap();
+        assert_eq!(only.by, FeeSplitBy::Unsplit);
+        assert_eq!(only.tags, tags(&["contract=chat"]));
+        // A plan whose own messages are not priced is unassigned too.
         let mut events = world(Some(flat(Some("50"), None)));
         events.retain(|event| event.id.as_str() != "m2");
         events.push(
@@ -553,10 +537,7 @@ mod tests {
         );
         events.push(bill("b1", "team", march(), None));
         let state = fold(&events);
-        assert_eq!(
-            by(&state, "client", march()),
-            vec![(some("-"), usd("12.50")), (some("acme"), usd("37.50"))]
-        );
+        assert_eq!(by(&state, "client", march()), vec![(some("-"), usd("50"))]);
     }
 
     #[test]
@@ -719,7 +700,6 @@ mod tests {
         assert_eq!(parts.len(), 4);
         assert!(parts.iter().all(|share| !share.amount.is_zero()));
         assert_eq!(FeeSplitBy::Usage.as_str(), "usage");
-        assert_eq!(FeeSplitBy::AllUsage.as_str(), "all usage");
         assert_eq!(FeeSplitBy::Fixed.as_str(), "fixed");
         assert_eq!(FeeSplitBy::Unsplit.as_str(), "unsplit");
     }

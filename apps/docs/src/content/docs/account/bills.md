@@ -82,7 +82,11 @@ If you work for clients or report by team, most of your AI bill may be seat plan
 
 Each client gets the part of the fee that matches its part of the cost of the plan's own messages that month, at the price table. Only S1 ran under `claude-team`, so the 150 of Tom's work on the Anthropic API carries none of it. A Copilot seat plan's fee likewise goes only to the people and teams whose messages ran under it, never to someone who used only Gemini or Codex. The same parts add up by project, person or team.
 
-A plan with no messages of its own that month, such as ChatGPT Business seats used only for chat, has its fee divided over all your agents' work that month instead. A month with no agent use at all leaves the fee on no client. If a seat plan's check shows nothing covered, its messages have not reached its contract: see [which contract a message gets](/reference/data-model#contract).
+A client's share of a seat fee moves from month to month with the other clients' usage under the same plan: a quiet month for one client puts more of the fee on the others.
+
+A plan with no messages of its own that month keeps its whole fee on one line with no client: unassigned overhead, which also shows that the seats sat idle. That is also where the fee of a plan used only for chat, such as ChatGPT Business, stays until you give it fixed shares. If a seat plan's check shows nothing covered although its seats were used by agents, its messages have not reached its contract: see [which contract a message gets](/reference/data-model#contract).
+
+A plan used both for chat and by an agent, such as Claude Team (chat on claude.ai plus Claude Code), is measured only by the agent's messages, since chat never becomes a message. Fixed shares usually describe such a plan better.
 
 If you would rather divide a plan by headcount or by agreement, choose _Change_ next to the contract and give fixed shares, such as Acme 60 % and Globex 40 %. They must add up to 100, and they apply to every month from then on; reports as of an earlier date keep the earlier way. With the API, send `fee_shares` with the contract's terms ([Tags API](/reference/api/tags)).
 
