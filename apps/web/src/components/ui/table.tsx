@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { downloadFile, toCsv } from "@/lib/csv";
 import { Button } from "./button";
 
@@ -28,6 +28,7 @@ export function DataTable<Row>({
   rowClassName,
   caption,
   stack = false,
+  pageSize,
 }: {
   columns: Column<Row>[];
   rows: Row[];
@@ -44,7 +45,13 @@ export function DataTable<Row>({
   caption?: string;
   /** On a phone, show each row as a card with the headers as labels, instead of scrolling sideways. */
   stack?: boolean;
+  /** Show this many rows at a time, with Previous and Next under the table. The CSV still has every row. */
+  pageSize?: number;
 }) {
+  const [page, setPage] = useState(0);
+  const pages = pageSize ? Math.max(1, Math.ceil(rows.length / pageSize)) : 1;
+  const current = Math.min(page, pages - 1);
+  const shown = pageSize ? rows.slice(current * pageSize, (current + 1) * pageSize) : rows;
   const exportable = columns.filter((c) => c.csv);
   const download = () => {
     if (!csvName) return;
@@ -104,7 +111,7 @@ export function DataTable<Row>({
                 </td>
               </tr>
             ) : (
-              rows.map((row) => (
+              shown.map((row) => (
                 <tr
                   key={rowKey(row)}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
@@ -140,6 +147,13 @@ export function DataTable<Row>({
           ) : null}
         </table>
       </div>
+      {pageSize && pages > 1 ? (
+        <nav aria-label={`Pages of ${caption ?? "rows"}`} className="flex items-center justify-end gap-2 border-t border-line px-4 py-2 sm:px-3">
+          <span className="num text-caption text-muted">{`${String(current * pageSize + 1)}–${String(Math.min(rows.length, (current + 1) * pageSize))} of ${String(rows.length)}`}</span>
+          <Button size="sm" variant="ghost" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</Button>
+          <Button size="sm" variant="ghost" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next</Button>
+        </nav>
+      ) : null}
     </div>
   );
 }

@@ -3,7 +3,7 @@ title: "People"
 description: "Invite people one by one or import them from a CSV file with their teams and other ids, and what the invite email asks them to do."
 ---
 
-When more people use agents than you want to invite one by one, you may bring them in from a file you already have, such as an export of your directory. _People_ in the web app lists everyone in the organization with their attributes and the ids their agents report. An org manager invites one person there, or imports many at once.
+When more people use agents than you want to invite one by one, you may bring them in from a file you already have, such as an export of your directory. _People_ in the web app lists everyone in the organization with their attributes and the ids their agents report. An org manager invites one person there, or imports many at once. With many people, each list shows 25 at a time, and the search above the list looks through everyone by name, email, attribute or other id.
 
 ## Invite a person {#invite}
 
@@ -27,7 +27,7 @@ mei@fernhill.example,Mei Lin,data,,mei-gh
 arjun@fernhill.example,Arjun Rao,web,org manager,arjun-gh;arjun@home.example
 ```
 
-_Import people_ reads the file and shows what it would do before anything is written: who is invited and with which role, who changes, each row's attributes and other ids, which attribute values are new, and how many messages waiting on [no person](#no-person) move to each person. The header row names the columns:
+_Import people_ reads the file and shows what it would do before anything is written: who is invited and with which role, who changes, each row's attributes and other ids, which attribute values are new, and how many messages waiting on [no person](#no-person) move to each person. Messages that name someone in the file but stay on no person are counted apart, with the reason: a [claim through the shared token](#no-person) on someone with a token of their own, or a message dated before the [cutoff](/account/cutoff) when you cannot adjust. Without invites the preview counts the new people as added, not invited. The header row names the columns:
 
 | Column | Needed | Holds |
 | --- | --- | --- |
@@ -39,6 +39,8 @@ _Import people_ reads the file and shows what it would do before anything is wri
 
 A new address is invited; an address already in the organization gets the row's name, attributes and other ids. A changed attribute holds from the day of the import, so earlier messages keep the old team. Commas or semicolons both work as the separator. One file takes up to 1,000 people.
 
+A user export from your directory works as it comes. Google Workspace's user download is read by its own columns (`Email Address [Required]`, `First Name [Required]` and `Last Name [Required]`), Microsoft Entra's by `mail` (or `userPrincipalName` where `mail` is empty) and `displayName`, and `Primary email`, `Display name` or `Given name` and `Surname` from other directories too. Columns of such an export that are no attribute name of the organization, such as `Password` or `Org Unit Path`, are left out and named in the preview; add an attribute name, such as `department`, first to bring its column in. Accounts the export marks as suspended or archived (Workspace) or not enabled (Entra) are left out too. In a file you write yourself, a column that is no attribute name is refused, so a misspelt `team` is caught.
+
 Nothing is written while a row has an error, such as an address outside your sign-in domains or an other id that already names someone else; the preview names the line. You can choose not to email the invites, for example when you tell people yourself. People then marks them _not invited yet_, and _Invite all not yet invited_ sends all their invites at once when you are ready, with the steps you pick. Importing the same file again says how many in it were never sent an invite, and sends theirs too when you leave the invites on. A file that would pass your plan's member limit is refused; see [Plans and limits](/plans#members).
 
 The same import is `POST /members/import` in the [API](/reference/api/organization#import).
@@ -49,7 +51,7 @@ An agent may report a person by another address or id than the one they sign in 
 
 ## Spend on no person {#no-person}
 
-Telemetry whose agent names no member waits on _no person_, for example during a rollout before everyone's address is known. An org manager sees it under _Spend on no person_, with a line at the top of _People_ and on the _Overview_ that leads there: its cost, and each id it carried, such as `user.email` or Copilot's `user.name`, with the machines it came from. A message that carried several ids counts once, under the first, and the others are shown beside it; giving a member any of them claims it. Pick the member under _Whose is it?_ and choose _This is_: the id joins their other ids, and the messages that carry it move to them at once. Inviting or importing someone whose address waited there moves their messages too. Messages whose model the price table cannot price yet show _not priced yet_, as on Bills and Reports. See [who a message belongs to](/collect/telemetry#person).
+Telemetry whose agent names no member waits on _no person_, for example during a rollout before everyone's address is known. An org manager sees it under _Spend on no person_, with a line at the top of _People_ and on the _Overview_ that leads there: its cost, and each id it carried, such as `user.email` or Copilot's `user.name`, with the machines it came from. A message that carried several ids counts once, under the first, and the others are shown beside it; giving a member any of them claims it. Type the member's name or email under _Whose is it?_ and choose _This is_: the id joins their other ids, and the messages that carry it move to them at once. Inviting or importing someone whose address waited there moves their messages too. Messages whose model the price table cannot price yet show _not priced yet_, as on Bills and Reports. See [who a message belongs to](/collect/telemetry#person).
 
 An id that names a member who has an [organization token of their own](/collect/telemetry#claims), sent with the shared token, is marked _claimed through the shared token_ and stays here: their own token is the proof, and the shared token cannot name them. Someone may have deleted their token file and claimed a colleague, or the member's token has not reached that machine yet. The machines column says where it came from. If that member signs in to Claude Code through a Claude apps gateway, relay the gateway with a [gateway token](/collect/telemetry#gateway-token): its sign-in names them, token or not.
 

@@ -78,8 +78,10 @@ export function PeoplePage(): ReactNode {
           <div className="px-5 pb-5"><Loading /></div>
         ) : (
           <DataTable
+            key={search}
             caption="People"
             stack
+            pageSize={PAGE}
             rows={shown}
             rowKey={(p) => p.id}
             empty={words.length ? "No one matches." : "No people yet."}
@@ -111,6 +113,9 @@ export function PeoplePage(): ReactNode {
     </>
   );
 }
+
+/** Rows a long list on People shows at a time (onboarding round 8: 200 people made the page 17,000 px tall). */
+const PAGE = 25;
 
 /** Invited, not signed in, and never sent the invite. */
 function notSent(p: Member): boolean {
@@ -298,12 +303,12 @@ function ImportPreview({ read, sendInvites }: { read: PeopleImported; sendInvite
         {read.new_values.length ? ` New values: ${read.new_values.join(", ")}.` : ""}
         {read.inactive ? ` ${String(read.inactive)} suspended or disabled in the directory ${read.inactive === 1 ? "is" : "are"} left out.` : ""}
         {read.moves ? ` ${messages(read.moves)} on no person will move to the people in the file.` : ""}
-        {read.stay_claimed ? ` ${messages(read.stay_claimed)} claimed through the shared token stay on no person: the person they name has a token of their own.` : ""}
-        {read.stay_before_cutoff ? ` ${messages(read.stay_before_cutoff)} dated before the cutoff stay on no person.` : ""}
+        {read.stay_claimed ? ` ${messages(read.stay_claimed)} claimed through the shared token ${read.stay_claimed === 1 ? "stays" : "stay"} on no person: whoever ${read.stay_claimed === 1 ? "it names has" : "they name have"} a token of their own.` : ""}
+        {read.stay_before_cutoff ? ` ${messages(read.stay_before_cutoff)} dated before the cutoff ${read.stay_before_cutoff === 1 ? "stays" : "stay"} on no person.` : ""}
       </p>
       {read.left_out_columns.length ? <p className="text-small text-ink-soft">{`Left out, no attribute names: ${read.left_out_columns.join(", ")}. To import one, add it under Attributes first.`}</p> : null}
       {read.errors ? <Note tone="exception">{`${String(read.errors)} ${read.errors === 1 ? "row has" : "rows have"} an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
-      <div className="max-h-72 overflow-y-auto rounded-md ring-1 ring-inset ring-line">
+      <div className="max-h-72 overflow-y-auto rounded-md ring-1 ring-inset ring-line [&_.tc-table-wrap]:mx-0">
         <DataTable
           caption="Rows in the file"
           rows={read.rows}
@@ -315,10 +320,11 @@ function ImportPreview({ read, sendInvites }: { read: PeopleImported; sendInvite
               header: "Person",
               cell: (r) => (
                 <span className="inline-flex min-w-0 flex-col">
-                  <span className="break-all">{r.name ? `${r.name} · ${r.email}` : r.email}</span>
+                  {r.name ? <span>{r.name}</span> : null}
+                  <span className={r.name ? "text-caption text-muted [overflow-wrap:anywhere]" : "[overflow-wrap:anywhere]"}>{r.email}</span>
                   <span className="text-caption text-muted">{[roleLabel[r.role], r.other_ids.length ? `other ids: ${r.other_ids.join(", ")}` : ""].filter(Boolean).join(" · ")}</span>
-                  {r.moves ? <span className="text-caption text-ink-soft">{`${messages(r.moves)} from no person move here`}</span> : null}
-                  {r.stays ? <span className="text-caption text-muted">{`${messages(r.stays)} that name them stay on no person`}</span> : null}
+                  {r.moves ? <span className="text-caption text-ink-soft">{`${messages(r.moves)} from no person ${r.moves === 1 ? "moves" : "move"} here`}</span> : null}
+                  {r.stays ? <span className="text-caption text-muted">{`${messages(r.stays)} naming them ${r.stays === 1 ? "stays" : "stay"} on no person`}</span> : null}
                   {r.error ? <span className="text-caption text-exception">{r.error}</span> : null}
                 </span>
               ),
@@ -383,9 +389,11 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
       ) : (
         <p className="px-5 pb-4 text-small text-muted">Every message names a member.</p>
       )}
+      {data.no_person.length ? <MemberList /> : null}
       {data.no_person.length ? (
         <DataTable
           caption="Ids on no person"
+          pageSize={PAGE}
           stack
           rows={data.no_person}
           rowKey={(u) => `${u.attribute}=${u.id}`}
@@ -407,6 +415,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
           </p>
           <DataTable
             caption="Messages with no id"
+          pageSize={PAGE}
             stack
             rows={noId}
             rowKey={(n: NoIdSpend) => `${n.agent}@${n.host ?? ""}`}
@@ -425,28 +434,44 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
   );
 }
 
-/** Picks the member an id belongs to and adds it to their other ids. */
+/** The member a typed name or email picks: exact first, else the only one whose name or email holds it. */
+function pick(people: Member[], typed: string): Member | undefined {
+  const text = typed.trim().toLowerCase();
+  if (!text) return undefined;
+  const exact = people.find((p) => p.email.toLowerCase() === text || displayName(p).toLowerCase() === text);
+  if (exact) return exact;
+  const holding = people.filter((p) => p.email.toLowerCase().includes(text) || displayName(p).toLowerCase().includes(text));
+  return holding.length === 1 ? holding[0] : undefined;
+}
+
+/** Every member by email with their name, for the typeahead of each "Whose is it?". */
+function MemberList() {
+  const people = usePeople();
+  return (
+    <datalist id="people-list">
+      {(people.data ?? []).filter((p) => p.status !== "removed").map((p) => <option key={p.id} value={p.email}>{displayName(p)}</option>)}
+    </datalist>
+  );
+}
+
+/** Picks the member an id belongs to, by typing a name or email, and adds the id to their other ids. */
 function ThisIs({ unmatched }: { unmatched: UnmatchedId }) {
   const people = usePeople();
-  const [person, setPerson] = useState("");
+  const [typed, setTyped] = useState("");
+  const chosen = pick((people.data ?? []).filter((p) => p.status !== "removed"), typed);
   const save = useMutation({
     mutationFn: () => {
-      const target = people.data?.find((p) => p.id === person);
-      if (!target) throw new Error("Pick a member first.");
-      return api.updateMember(target.id, { other_ids: [...target.other_ids, unmatched.id] });
+      if (!chosen) throw new Error("Type a member's name or email first.");
+      return api.updateMember(chosen.id, { other_ids: [...chosen.other_ids, unmatched.id] });
     },
     onSuccess: async (member) => {
       await refreshAll();
       notify(`Moved to ${displayName(member)}`);
     },
   });
-  const chosen = people.data?.find((p) => p.id === person);
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-2">
-      <Select aria-label={`Whose is ${unmatched.id}`} className="w-40" value={person} onChange={(e) => setPerson(e.target.value)}>
-        <option value="">Whose is it?</option>
-        {(people.data ?? []).map((p) => <option key={p.id} value={p.id}>{displayName(p)}</option>)}
-      </Select>
+      <Input type="search" list="people-list" aria-label={`Whose is ${unmatched.id}`} placeholder="Whose is it?" className="w-48" value={typed} onChange={(e) => setTyped(e.target.value)} />
       <Button size="sm" variant="primary" disabled={!chosen || save.isPending} onClick={() => save.mutate()}>{chosen ? `This is ${displayName(chosen)}` : "This is…"}</Button>
       {save.error ? <FormError error={save.error} /> : null}
     </span>
@@ -466,6 +491,7 @@ function TokenMismatches({ data }: { data: TelemetryPeople }) {
     >
       <DataTable
         caption="Tokens for one person that named someone else"
+          pageSize={PAGE}
         stack
         rows={data.token_mismatches}
         rowKey={(m) => `${m.person}:${m.attribute}=${m.id}`}
@@ -490,6 +516,7 @@ function Claims({ data }: { data: TelemetryPeople }) {
     >
       <DataTable
         caption="Ids that named someone"
+          pageSize={PAGE}
         stack
         rows={data.claimed}
         rowKey={(c) => `${c.person}:${c.attribute}=${c.id}:${String(c.through_gateway)}`}
