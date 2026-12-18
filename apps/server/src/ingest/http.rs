@@ -99,7 +99,7 @@ pub(super) async fn create_token_entries(
             ApiError::BadRequest(if one {
                 error.0
             } else {
-                format!("token entry {index}: {error}")
+                format!("token entry {index} (counting from 0): {error}")
             })
         })?);
     }
@@ -160,7 +160,7 @@ async fn refuse_unknown_kinds(
             return Err(ApiError::BadRequest(if one {
                 message
             } else {
-                format!("token entry {index}: {message}")
+                format!("token entry {index} (counting from 0): {message}")
             }));
         }
     }

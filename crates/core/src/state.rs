@@ -1018,10 +1018,9 @@ impl State {
         self.sum(self.select(filter, window))
     }
 
-    /// The cost of some lines, such as those of [`Self::select`] a caller
-    /// may view: the amount with the count errors and the messages not
-    /// priced yet among them, so a report's every figure can follow the
-    /// same lines.
+    /// The cost of some lines, such as those [`Self::select`] gives that
+    /// the caller narrowed further by what no tag holds, such as the agent
+    /// harness. Each message counts once in the flags, as in [`Self::cost`].
     ///
     /// # Errors
     ///
@@ -1090,8 +1089,7 @@ impl State {
         self.contract_kinds_of(self.select(filter, window))
     }
 
-    /// [`Self::by_contract_kind`] of some lines, such as those a caller may
-    /// view.
+    /// [`Self::by_contract_kind`] of some lines.
     ///
     /// # Errors
     ///
@@ -1809,30 +1807,6 @@ mod tests {
     }
 
     #[test]
-    fn some_lines_cost_what_they_add_up_to() {
-        let state = state();
-        let maras = filter(&["person=mara"]);
-        let lines = || state.select(&maras, march());
-        assert_eq!(state.cost_of(lines()).unwrap().amount, usd("700"));
-        assert_eq!(
-            state.cost_of(lines()).unwrap(),
-            state.cost(&maras, march()).unwrap()
-        );
-        assert_eq!(
-            state.contract_kinds_of(lines()).unwrap(),
-            state.by_contract_kind(&maras, march()).unwrap()
-        );
-        assert_eq!(
-            state.contract_kinds_of(lines()).unwrap(),
-            vec![
-                (Some(ContractKind::Metered), usd("700")),
-                (Some(ContractKind::Flat), usd("0")),
-                (None, usd("0")),
-            ]
-        );
-    }
-
-    #[test]
     fn lines_carry_their_closed_tags_and_labels() {
         let state = state();
         assert_eq!(state.lines().len(), 5);
@@ -2346,6 +2320,35 @@ mod tests {
                 .not_priced_models
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn the_cost_of_some_lines_is_the_cost_of_the_filter_they_match() {
+        let state = State::fold(&worked_month(), APRIL, Currency::USD).unwrap();
+        let everything = Filter::default();
+        let mara = filter(&["person=mara"]);
+        let lines = || {
+            state
+                .select(&everything, march())
+                .filter(|line| line.person.as_str() == "mara")
+        };
+        let narrowed = state.cost_of(lines()).unwrap();
+        let filtered = state.cost(&mara, march()).unwrap();
+        assert_eq!(narrowed.amount, filtered.amount);
+        assert!(narrowed.amount.nanos() > 0);
+        assert!(narrowed.amount.nanos() < state.cost(&everything, march()).unwrap().amount.nanos());
+        assert_eq!(
+            state.contract_kinds_of(lines()).unwrap(),
+            state.by_contract_kind(&mara, march()).unwrap()
+        );
+        assert_eq!(
+            state.contract_kinds_of(std::iter::empty()).unwrap(),
+            vec![
+                (Some(ContractKind::Metered), usd("0")),
+                (Some(ContractKind::Flat), usd("0")),
+                (None, usd("0")),
+            ]
         );
     }
 

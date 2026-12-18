@@ -1306,7 +1306,10 @@ export const handlers = [
       const seat_fees = fee === null ? null : q.share ? (fees.total ? (fee / fees.total).toFixed(6) : "0") : dec(fee);
       const open = unexplained.rows ? (unexplained.rows.get(key) ?? 0) : null;
       const unexplained_bills = open === null ? null : q.share ? (unexplained.total ? (open / unexplained.total).toFixed(6) : "0") : dec(open);
-      return { key, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills };
+      // The value's title on record when the grouping is a tag or attribute name (reports/mod.rs `title_of`).
+      const title = key === null || !q.by ? null : (db.tagValues.find((t) => t.name === q.by && t.key === key)?.title ?? db.attributeValues.find((a) => a.name === q.by && a.key === key)?.title ?? null);
+      const with_fees = fee === null || open === null || q.share ? null : dec(amount + fee + open);
+      return { key, title, amount: q.share ? share : dec(amount), amount_exact: decFull(amount), share, messages: new Set(group.map((l) => l.message.message_id)).size, seat_fees, unexplained_bills, with_fees };
     });
     const report: CostReport = {
       as_of: q.as_of,
@@ -1327,6 +1330,7 @@ export const handlers = [
       seat_fees: dec(fees.total),
       seat_fee_plans: fees.seatPlans(q.share),
       unexplained_bills: dec(unexplained.total),
+      with_fees: dec(total + fees.total + unexplained.total),
     };
     return HttpResponse.json(report);
   })),

@@ -273,8 +273,15 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         assert_eq!(text(&report, "seat_fees"), "200.00");
         let acme = row(&report, Some("acme")).ok_or("acme")?;
         assert_eq!(text(acme, "seat_fees"), "200.00");
+        // The client's title beside its key, and all it carries together.
+        assert_eq!(text(acme, "title"), "Acme");
+        assert_eq!(text(acme, "with_fees"), "1000.00");
         let none = row(&report, None).ok_or("none")?;
         assert_eq!(text(none, "seat_fees"), "0.00");
+        assert!(none["title"].is_null());
+        // 150 of cost and the 20 the API bill has that no message explains.
+        assert_eq!(text(none, "with_fees"), "170.00");
+        assert_eq!(text(&report, "with_fees"), "1170.00");
         // Beside the fee, what it was spread over.
         let plans = &report["seat_fee_plans"];
         assert_eq!(plans.as_array().map(Vec::len), Some(1), "{plans}");
@@ -328,11 +335,18 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
             )
             .await?;
         assert!(
-            csv.text.starts_with("key,amount,share,messages,seat_fees"),
+            csv.text.starts_with(
+                "key,title,amount,share,messages,seat_fees,unexplained_bills,with_fees"
+            ),
             "{}",
             csv.text
         );
-        assert!(csv.text.contains("total,950.00,,,200.00"), "{}", csv.text);
+        assert!(csv.text.contains("acme,Acme,800.00,"), "{}", csv.text);
+        assert!(
+            csv.text.contains("total,,950.00,,,200.00,20.00,1170.00"),
+            "{}",
+            csv.text
+        );
 
         // Fixed shares on the contract win: all of it to acme.
         let changed = k
@@ -918,6 +932,86 @@ async fn a_broken_filter_is_refused(pool: PgPool) {
             .await?
             .refused(StatusCode::BAD_REQUEST)?;
         assert!(!error.is_empty());
+        // A name that is no tag, attribute or line filter is refused with
+        // the names there are, never an empty report.
+        let error = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&filter=bogus:x"))
+            .await?
+            .refused(StatusCode::BAD_REQUEST)?;
+        assert!(
+            error.starts_with("bogus is not a filter name; use one of: "),
+            "{error}"
+        );
+        for name in [
+            "agent_harness",
+            "client",
+            "feature",
+            "model",
+            "person",
+            "team",
+        ] {
+            assert!(error.contains(name), "{name}: {error}");
+        }
+        // Deviation and forecast filter by tag only, and say so.
+        let error = k
+            .get(
+                &k.nadia,
+                &format!("/reports/deviation?{MARCH}&filter=agent_harness:codex"),
+            )
+            .await?
+            .refused(StatusCode::BAD_REQUEST)?;
+        assert!(
+            error.contains("agent_harness filters the cost report only"),
+            "{error}"
+        );
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_filter_by_what_a_report_groups_by_matches_its_rows(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        for (filter, total) in [
+            ("agent_harness:codex", "300.00"),
+            ("agent_harness:claude-code", "650.00"),
+            ("agent_name:review%20bot", "100.00"),
+            ("agent_harness:no-such-harness", "0.00"),
+        ] {
+            let report = k
+                .get(&k.nadia, &format!("/reports/cost?{MARCH}&filter={filter}"))
+                .await?
+                .ok(StatusCode::OK)?;
+            assert_eq!(text(&report, "total"), total, "{filter}");
+        }
+        let model = format!("{}/{}", seed::OPENAI, seed::OPENAI_MODEL);
+        for filter in [model.clone(), seed::OPENAI_MODEL.to_owned()] {
+            let report = k
+                .get(
+                    &k.nadia,
+                    &format!("/reports/cost?{MARCH}&filter=model:{filter}&by=agent_harness"),
+                )
+                .await?
+                .ok(StatusCode::OK)?;
+            assert_eq!(text(&report, "total"), "300.00", "{filter}");
+            assert_eq!(
+                text(row(&report, Some("codex")).ok_or("codex")?, "amount"),
+                "300.00"
+            );
+        }
+        // With a tag filter beside it, both hold.
+        let report = k
+            .get(
+                &k.nadia,
+                &format!("/reports/cost?{MARCH}&filter=agent_harness:claude-code,feature:KD-1"),
+            )
+            .await?
+            .ok(StatusCode::OK)?;
+        let both = text(&report, "total");
+        assert_ne!(both, "0.00");
+        assert_ne!(both, "650.00");
         Ok(())
     }
     .await;
@@ -1070,17 +1164,21 @@ async fn the_report_comes_as_csv(pool: PgPool) {
             "{}",
             answer.content_type
         );
-        assert!(answer.text.contains("KD-1,580.00"), "{}", answer.text);
+        assert!(
+            answer.text.contains("KD-1,Checkout redesign,580.00"),
+            "{}",
+            answer.text
+        );
         // Under the rows: the total, what of it ran on a plan, and the
         // messages not priced yet (plan decision 12).
-        assert!(answer.text.contains("\ntotal,950.00,,"), "{}", answer.text);
+        assert!(answer.text.contains("\ntotal,,950.00,,"), "{}", answer.text);
         assert!(
-            answer.text.contains("\non a plan,400.00,,"),
+            answer.text.contains("\non a plan,,400.00,,"),
             "{}",
             answer.text
         );
         assert!(
-            answer.text.contains("\nnot priced yet,,,"),
+            answer.text.contains("\nnot priced yet,,,,"),
             "{}",
             answer.text
         );
