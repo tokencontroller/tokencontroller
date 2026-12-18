@@ -631,7 +631,8 @@ mod tests {
             .unwrap();
         let total = Money::sum(shares.iter().map(|share| share.amount), Currency::USD).unwrap();
         assert_eq!(total, usd("100"));
-        assert_eq!(shares.len(), 3);
+        // All of it on the plan's own message (ADR 0040).
+        assert_eq!(shares.len(), 1);
         // A rate to another currency than the prices spreads nothing.
         let mut wrong = BTreeMap::new();
         wrong.insert(
