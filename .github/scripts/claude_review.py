@@ -137,8 +137,12 @@ def before() -> int:
         output(mode="none", verdict=verdict)
         return 1
     if verdict == "needs-jan":
+        # Auto merge on for a commit already reviewed needs-jan means the
+        # owning thread switched it on with Jan's words; leave it alone. The
+        # fresh verdict in after() is what switches off an earlier commit's.
+        print("This commit was reviewed already: needs Jan; auto merge left as it is")
         output(mode="none", verdict=verdict)
-        return keep_off("This commit was reviewed already: needs Jan")
+        return 0
     if verdict in {"clean", "skipped", "unfinished"}:
         print(f"This commit was reviewed already: {verdict}")
         return arm(verdict)
