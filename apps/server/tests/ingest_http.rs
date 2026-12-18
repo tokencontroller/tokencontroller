@@ -1975,6 +1975,17 @@ async fn a_gateway_message_on_no_person_moves_to_a_member_with_a_token_of_their_
             }
         }
     }
+    // A message stored before senders' own sent_with was dropped may carry
+    // one: the received record, not the signal, says it came through a
+    // gateway.
+    sqlx::query(
+        "UPDATE events SET payload = jsonb_set(payload, '{message,signals,resource,sent_with}', '\"gateway_token\"')
+         WHERE organization_id = $1 AND kind = 'message' AND payload->'message'->>'session_id' = 's-shared'",
+    )
+    .bind(kestrel.organization_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     // Giving her the address moves the gateway's message to her; the shared
     // token's stays, as it cannot name someone with a token of their own.
     let (status, _) = call(

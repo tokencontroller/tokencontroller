@@ -191,12 +191,14 @@ pub(super) async fn telemetry_people(
     let mut total_messages: u64 = 0;
     let mut total_cost = Money::zero(shown.0.to);
     let mut unmatched = Unmatched::new();
-    let mut claimed: BTreeMap<(String, String, String, bool), ClaimedId> = BTreeMap::new();
+    let mut claimed = Claims::new();
     let mut no_id = NoIdGroups::default();
     let matched = fold.matched();
     let people =
         crate::organizations::other_ids::people_by_id(&state.db, member.organization_id).await?;
     let mut mismatches = Mismatches::new();
+    let gateway_records =
+        super::received::through_gateway(&state.db, member.organization_id).await?;
     for recorded in fold.messages() {
         let message = &recorded.value;
         // A message matched to another source's counts there, as in reports.
@@ -222,25 +224,11 @@ pub(super) async fn telemetry_people(
             && attribute != BY_TOKEN
             && let Some(id) = resource.get(attribute)
         {
-            let through_gateway =
-                store::may_name_token_holder(store::through_gateway(resource), attribute);
-            let entry = claimed
-                .entry((
-                    message.person.to_string(),
-                    attribute.clone(),
-                    id.to_lowercase(),
-                    through_gateway,
-                ))
-                .or_insert_with(|| ClaimedId {
-                    person: message.person.to_string(),
-                    attribute: attribute.clone(),
-                    id: id.clone(),
-                    through_gateway,
-                    messages: 0,
-                    hosts: Vec::new(),
-                });
-            entry.messages = entry.messages.saturating_add(1);
-            add_host(&mut entry.hosts, host);
+            let gateway = message
+                .received
+                .as_ref()
+                .is_some_and(|id| gateway_records.contains(id));
+            add_claim(&mut claimed, message, (attribute, id), gateway, host);
         } else if resource.get(PERSON_BY).is_some_and(|by| by == BY_TOKEN)
             && let Some(other) = other_member(&people, message, resource)
         {
@@ -266,6 +254,39 @@ pub(super) async fn telemetry_people(
         claimed,
         token_mismatches,
     }))
+}
+
+/// Ids that named members by person, attribute, lowercased id and whether a
+/// gateway token's gateway id named them.
+type Claims = BTreeMap<(String, String, String, bool), ClaimedId>;
+
+/// Counts a message under the id that named its member. `gateway`: it came
+/// with a gateway token, by its received record.
+fn add_claim(
+    claimed: &mut Claims,
+    message: &tokencontroller_core::Message,
+    (attribute, id): (&str, &str),
+    gateway: bool,
+    host: Option<&String>,
+) {
+    let through_gateway = store::may_name_token_holder(gateway, attribute);
+    let entry = claimed
+        .entry((
+            message.person.to_string(),
+            attribute.to_owned(),
+            id.to_lowercase(),
+            through_gateway,
+        ))
+        .or_insert_with(|| ClaimedId {
+            person: message.person.to_string(),
+            attribute: attribute.to_owned(),
+            id: id.to_owned(),
+            through_gateway,
+            messages: 0,
+            hosts: Vec::new(),
+        });
+    entry.messages = entry.messages.saturating_add(1);
+    add_host(&mut entry.hosts, host);
 }
 
 /// Mismatches by the token's person, attribute and lowercased id.
@@ -541,9 +562,10 @@ pub async fn claim(
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
     // A member with a token of their own is named by it alone (ADR 0046),
-    // or by the gateway ids sent with a gateway token (ADR 0047).
+    // or by the gateway ids sent with a gateway token (ADR 0048).
     let owners =
         crate::organizations::other_ids::with_own_token(&state.db, organization_id).await?;
+    let gateway_records = super::received::through_gateway(&state.db, organization_id).await?;
     let may_adjust = access::require(&fold, by, Capability::Adjust, &Filter::default()).is_ok();
     let cutoff = fold.cutoff();
     let mut done = Claimed::default();
@@ -561,7 +583,10 @@ pub async fn claim(
         };
         if owners.contains(&email.to_lowercase())
             && !store::may_name_token_holder(
-                store::through_gateway(&message.signals.resource),
+                message
+                    .received
+                    .as_ref()
+                    .is_some_and(|id| gateway_records.contains(id)),
                 attribute,
             )
         {

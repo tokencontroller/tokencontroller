@@ -651,7 +651,7 @@ pub const BY_TOKEN: &str = "token";
 pub const CLAIM_REFUSED: &str = "claim_refused";
 
 /// The signal on every message sent with a gateway token, with the value
-/// [`GATEWAY_TOKEN`] (ADR 0047). Only the service sets it.
+/// [`GATEWAY_TOKEN`] (ADR 0048). Only the service sets it.
 pub const SENT_WITH: &str = "sent_with";
 
 /// [`SENT_WITH`] for a gateway token.
@@ -660,7 +660,7 @@ pub const GATEWAY_TOKEN: &str = "gateway_token";
 /// The ids a Claude apps gateway's signed-in sessions stamp from the
 /// gateway's sign-in (Anthropic: gateway identity attributes). Sent with a
 /// gateway token, they name a member also when the member holds a token of
-/// their own (ADR 0047). Any other id, such as `enduser.id`, is a claim as
+/// their own (ADR 0048). Any other id, such as `enduser.id`, is a claim as
 /// through the shared token.
 pub const GATEWAY_ATTRIBUTES: [&str; 2] = ["user.email", "user.id"];
 
@@ -670,18 +670,10 @@ const SERVICE_SIGNALS: [&str; 3] = [PERSON_BY, CLAIM_REFUSED, SENT_WITH];
 
 /// Whether an id sent with the message's token names a member who holds a
 /// token of their own: only a gateway token's gateway ids do (ADR 0046,
-/// ADR 0047).
+/// ADR 0048).
 #[must_use]
 pub fn may_name_token_holder(through_gateway: bool, attribute: &str) -> bool {
     through_gateway && GATEWAY_ATTRIBUTES.contains(&attribute)
-}
-
-/// Whether a stored message was sent with a gateway token.
-#[must_use]
-pub fn through_gateway(resource: &BTreeMap<String, String>) -> bool {
-    resource
-        .get(SENT_WITH)
-        .is_some_and(|with| with == GATEWAY_TOKEN)
 }
 
 /// The member a record's agent names: the first of its person ids, in the
@@ -827,7 +819,7 @@ pub struct Telemetry {
     /// record is theirs, whatever ids the agent sends.
     pub pinned: Option<String>,
     /// Sent with a gateway token: its gateway ids name members also when
-    /// they hold a token of their own (ADR 0047).
+    /// they hold a token of their own (ADR 0048).
     pub gateway: bool,
 }
 

@@ -78,6 +78,27 @@ pub struct Arrival<'a> {
     pub through_gateway: bool,
 }
 
+/// The ids of the organization's received records that came with a gateway
+/// token. Whether a stored message came through a gateway is read here,
+/// never from its signals: messages stored before the service dropped
+/// sender-written `sent_with` may carry a forged one (ADR 0048).
+///
+/// # Errors
+///
+/// A database error.
+pub async fn through_gateway(
+    db: &sqlx::PgPool,
+    organization_id: Uuid,
+) -> Result<std::collections::BTreeSet<String>, ApiError> {
+    let ids = sqlx::query_scalar!(
+        "SELECT id FROM received_records WHERE organization_id = $1 AND through_gateway",
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
 /// Whether the organization keeps content text (prompts, responses, tool
 /// output, file contents) in its received records. Off unless an org
 /// manager switches it on.
