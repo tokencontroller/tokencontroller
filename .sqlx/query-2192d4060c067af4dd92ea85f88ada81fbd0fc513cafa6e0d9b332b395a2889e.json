@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invites SET setup = $2,\n                  sent_at = CASE WHEN $3 THEN now() ELSE sent_at END\n           WHERE code = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2192d4060c067af4dd92ea85f88ada81fbd0fc513cafa6e0d9b332b395a2889e"
+}
