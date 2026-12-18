@@ -16,3 +16,9 @@ test("CSV quotes what needs quoting and reads it back", () => {
     ["", "Two\nlines", ""],
   ]);
 });
+
+test("A file for scripts ends its lines in LF alone", () => {
+  const text = toCsv(["email", "token"], [["mei@quillon.example", "tc_org_abc"]], "\n");
+  expect(text).toBe("email,token\nmei@quillon.example,tc_org_abc\n");
+  expect(text).not.toContain("\r");
+});

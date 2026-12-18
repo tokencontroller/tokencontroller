@@ -70,7 +70,7 @@ Each bill has one contract, and the check runs on the bill's own date range agai
 
 What no message explains is a line on the bill: usage in the provider's own chat app, or per-call fees the agent does not report. It must be zero or positive. Negative means a message is wrong: a wrong count, a wrong model, a price row that is too high, or a message under the wrong contract. Find it and reverse it.
 
-Each check carries one word for where it stands: _no usage yet_ while no message has its contract, _balanced_, _gap_ when part of the bill has no message behind it, _covered_ when a fee paid for messages, _fee not known_, or _a message is wrong_.
+Each check carries one word for where it stands: _no usage yet_ while no message has its contract, _N messages, not priced yet_ while every message it has is of a model with no price row, _balanced_, _gap_ when part of the bill has no message behind it, _covered_ when a fee paid for messages, _fee not known_, or _a message is wrong_.
 
 Beside every check you see the messages of the same provider that have no contract yet, and those whose contract came only from the provider having one contract. How a message gets its contract is on the [data model](/reference/data-model#contract) page, and the [worked month](/concepts#month) checks three bills.
 
@@ -86,7 +86,7 @@ If you work for clients or report by team, most of your AI bill may be seat plan
 | No client | 0 | 0.00 |
 | Total | 400 | 200.00 |
 
-Each client gets the part of the fee that matches its part of the cost of the plan's own messages that month, at the price table. Only S1 ran under `claude-team`, so the 150 of Tom's work on the Anthropic API carries none of it. A Copilot seat plan's fee likewise goes only to the people and teams whose messages ran under it, never to someone who used only Gemini or Codex. The same parts add up by project, person or team.
+Each client gets the part of the fee that matches its part of the cost of the plan's own messages that month, at the price table. Only S1 ran under `claude-team`, so the 150 of Tom's work on the Anthropic API carries none of it. A Copilot seat plan's fee likewise goes only to the people and teams whose messages ran under it, never to someone who used only Gemini or Codex. Copilot's messages are priced at GitHub's own per-model rates (provider `github`, from GitHub's [models and pricing](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)); a model GitHub does not list is [not priced yet](/account/price-table#missing), and until it has a price row its messages carry none of the fee. The same parts add up by project, person or team.
 
 A client's share of a seat fee moves from month to month with the other clients' usage under the same plan: a quiet month for one client puts more of the fee on the others.
 

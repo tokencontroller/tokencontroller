@@ -462,7 +462,13 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
   const noContract = costOf(ls.filter((l) => !l.contract && l.message.provider === provider));
   const ids = new Set<string>();
   const unknown = new Set<string>();
+  // Messages counted once each, priced or not (bills/mod.rs `message_counts`).
+  const counted = new Set<string>();
+  const notPriced = new Set<string>();
   for (const l of own) {
+    const key = `${l.session.session_id}/${l.message.message_id}`;
+    counted.add(key);
+    if (l.costLabel === "not_priced_yet") notPriced.add(key);
     if (l.costLabel === "count_error") ids.add(l.message.message_id);
     if (l.costLabel === "not_priced_yet") unknown.add(`${l.message.provider}/${l.message.model}`);
   }
@@ -502,6 +508,8 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     a_message_is_wrong: kind === "flat" ? covered !== null && covered < 0 : unexplained < 0,
     count_errors: ids.size,
     not_priced_models: [...unknown],
+    message_count: counted.size,
+    not_priced_messages: notPriced.size,
     fee_base: feeBase === null ? null : out(feeBase),
     thin_base: fee !== null && feeBase !== null && thinBase(fee, feeBase),
     currency: usdPer[reporting] === undefined ? "USD" : reporting,

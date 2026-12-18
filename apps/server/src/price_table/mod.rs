@@ -714,6 +714,41 @@ mod tests {
     }
 
     #[test]
+    fn copilot_models_are_priced_at_githubs_own_table() {
+        let rows = built_in().unwrap();
+        let price = |model: &str, kind: TokenKind| {
+            rows.iter()
+                .find(|row| row.provider == "github" && row.model == model && row.kind == kind)
+                .map(|row| json::money_exact(row.per_million))
+        };
+        // GitHub's "Models and pricing for GitHub Copilot", per million
+        // tokens: input, cached input, output.
+        for (model, input, cached, output) in [
+            ("claude-sonnet-4", "3", "0.3", "15"),
+            ("claude-sonnet-4.6", "3", "0.3", "15"),
+            ("gpt-5.3-codex", "1.75", "0.175", "14"),
+            ("gpt-6.3-astra", "8", "0.4", "40"),
+            ("above_272k/gpt-6.3-astra", "16", "0.8", "60"),
+        ] {
+            assert_eq!(
+                price(model, TokenKind::INPUT).as_deref(),
+                Some(input),
+                "{model}"
+            );
+            assert_eq!(
+                price(model, TokenKind::CACHE_READ).as_deref(),
+                Some(cached),
+                "{model}"
+            );
+            assert_eq!(
+                price(model, TokenKind::OUTPUT).as_deref(),
+                Some(output),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
     fn regional_prices_keep_the_region_in_front_of_the_model() {
         let rows = built_in().unwrap();
         let price = |provider: &str, model: &str, kind: TokenKind| {
