@@ -6,6 +6,10 @@ OpenAI's background requests can ask for a completion window (`background_option
 - **A message says its window with the signal `completion_window`.** The response does not name it, so the sender copies it from the request. On a standard tier, or with none, a `2h` or `8h` window is the message's tier; another tier the sender names wins. `soonest` is a standard tier, and `service_tier: "8h"` reads the same as the window.
 - **"Not priced yet" names the tier.** A message of a tier with no row is listed as `openai/gpt-6.2-sol (service tier flex)`, not only as the model, whose standard rows are there.
 
+## Also: LiteLLM's route in front of a model
+
+A LiteLLM proxy reports `bedrock/us.anthropic.claude-sonnet-5` or `vertex_ai/claude-sonnet-5`, which no row is named. The route prefix is LiteLLM's own name for the provider it called (the same map `scripts/prices/update.py` uses for its rows), so it is the sender's word for who served the call, not a guess from the model's name (ADR 0028). A model with a known route in front is the model behind it under the route's provider (`bedrock/converse/` and `bedrock/invoke/` too); a provider the sender reports wins, and another provider's route then stays part of the name. A model name without a route still never names a provider.
+
 ## Why
 
 The windows discount every token rate of a call, which is what a tier row already expresses; a multiplier on the message would be a second way to price a tier. Working the rows out in the price script keeps them in the file the table screen shows and lets an organization override them like any other row.
@@ -13,4 +17,4 @@ The windows discount every token rate of a call, which is what a tier row alread
 ## Consequences
 
 - 390 more managed rows. Prices for a model OpenAI later adds to the windows need its name in `WINDOW_MODELS` in the script.
-- Messages already on record keep their figures; a window sent before this change was priced at Standard.
+- Messages already on record keep their figures; a window sent before this change was priced at Standard. A message on record with a provider and its LiteLLM route in front of the model is priced as of this change, as the log is read through the same name rule.
