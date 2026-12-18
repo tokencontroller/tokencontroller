@@ -1207,12 +1207,21 @@ async fn telemetry_with_no_id_shows_by_agent_and_machine(pool: PgPool) {
     .unwrap();
     assert_eq!(euros["currency"], "EUR", "{euros}");
     assert_eq!(euros["no_person_messages"], 2);
-    let dollars: f64 = people["no_person_cost"].as_str().unwrap().parse().unwrap();
-    let converted: f64 = euros["no_person_cost"].as_str().unwrap().parse().unwrap();
-    assert!(
-        (dollars / 1.25 - converted).abs() < 0.01,
-        "{dollars} {converted}"
-    );
+    // The service converts the unrounded cost; converting the rounded
+    // dollars here may differ by a cent at most.
+    let usd = tokencontroller_core::Currency::USD;
+    let eur = tokencontroller_core::Currency::new("EUR").unwrap();
+    let dollars =
+        tokencontroller_core::Money::parse(people["no_person_cost"].as_str().unwrap(), usd)
+            .unwrap();
+    let expected = tokencontroller_core::ExchangeRate::new(usd, eur, "0.8")
+        .unwrap()
+        .convert(dollars)
+        .unwrap();
+    let converted =
+        tokencontroller_core::Money::parse(euros["no_person_cost"].as_str().unwrap(), eur).unwrap();
+    let gap = expected.checked_sub(converted).unwrap().nanos().abs();
+    assert!(gap <= 10_000_000, "{expected:?} {converted:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
