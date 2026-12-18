@@ -112,7 +112,7 @@ function latestCheck(checks: Reconciliation[], key: string): Reconciliation | un
 export function ThinBase({ fee, base, currency, all, here = false }: { fee: string | null | undefined; base: string | null | undefined; currency: string; all: boolean; here?: boolean }) {
   return (
     <Note tone="exception">
-      The fee of <Amount value={fee ?? null} currency={currency} /> goes to clients by only <Amount value={base ?? null} currency={currency} /> of {all ? "usage" : "this plan's own messages"}, under 5 % of the fee. A few small runs decide where all of it goes. If most seats are used for chat, choose {all ? "" : "All usage or "}Fixed shares{here ? " above" : " under Contracts, Change"}.
+      The fee of <Amount value={fee ?? null} currency={currency} /> goes to clients by only <Amount value={base ?? null} currency={currency} /> of {all ? "usage" : "this plan's own messages"}, under 5 % of the fee. A few small runs decide where all of it goes. {all ? "All usage still suits a chat-only plan; for a steadier split, such as by headcount, choose " : "If most seats are used for chat, choose All usage or "}Fixed shares{here ? " above" : " under Contracts, Change"}.
     </Note>
   );
 }
