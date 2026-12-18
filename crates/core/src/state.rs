@@ -1027,6 +1027,17 @@ impl State {
         self.sum(self.select(filter, window))
     }
 
+    /// The cost of some lines, such as those [`Self::select`] gives that
+    /// the caller narrowed further by what no tag holds, such as the agent
+    /// harness. Each message counts once in the flags, as in [`Self::cost`].
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if the sum does not fit.
+    pub fn cost_of<'a>(&self, lines: impl Iterator<Item = &'a Line>) -> Result<Cost, MoneyError> {
+        self.sum(lines)
+    }
+
     /// `C(F, w)` partitioned by the values of one tag name. The `None` line
     /// holds the lines without the tag, so the lines add up to `C(F, w)`.
     ///
@@ -1084,13 +1095,25 @@ impl State {
         filter: &Filter,
         window: DateRange,
     ) -> Result<Vec<(Option<ContractKind>, Money)>, MoneyError> {
+        self.contract_kinds_of(self.select(filter, window))
+    }
+
+    /// [`Self::by_contract_kind`] of some lines.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn contract_kinds_of<'a>(
+        &self,
+        lines: impl Iterator<Item = &'a Line>,
+    ) -> Result<Vec<(Option<ContractKind>, Money)>, MoneyError> {
         let zero = Money::zero(self.currency());
         let mut groups = [
             (Some(ContractKind::Metered), zero),
             (Some(ContractKind::Flat), zero),
             (None, zero),
         ];
-        for line in self.select(filter, window) {
+        for line in lines {
             let kind = match (line.contract(), line.on_a_plan) {
                 (None, _) => None,
                 (Some(_), true) => Some(ContractKind::Flat),
@@ -2340,6 +2363,35 @@ mod tests {
             .unwrap();
         assert_eq!(line.tier.as_deref(), Some("8h"));
         assert_eq!(line.cost.label, CostLabel::NotPricedYet);
+    }
+
+    #[test]
+    fn the_cost_of_some_lines_is_the_cost_of_the_filter_they_match() {
+        let state = State::fold(&worked_month(), APRIL, Currency::USD).unwrap();
+        let everything = Filter::default();
+        let mara = filter(&["person=mara"]);
+        let lines = || {
+            state
+                .select(&everything, march())
+                .filter(|line| line.person.as_str() == "mara")
+        };
+        let narrowed = state.cost_of(lines()).unwrap();
+        let filtered = state.cost(&mara, march()).unwrap();
+        assert_eq!(narrowed.amount, filtered.amount);
+        assert!(narrowed.amount.nanos() > 0);
+        assert!(narrowed.amount.nanos() < state.cost(&everything, march()).unwrap().amount.nanos());
+        assert_eq!(
+            state.contract_kinds_of(lines()).unwrap(),
+            state.by_contract_kind(&mara, march()).unwrap()
+        );
+        assert_eq!(
+            state.contract_kinds_of(std::iter::empty()).unwrap(),
+            vec![
+                (Some(ContractKind::Metered), usd("0")),
+                (Some(ContractKind::Flat), usd("0")),
+                (None, usd("0")),
+            ]
+        );
     }
 
     fn branch_rule(id: &str, recorded_at: OffsetDateTime) -> Event {
