@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, endpoint, content_type, body, received_by, person_pinned FROM received_records\n         WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
+  "query": "SELECT id, endpoint, content_type, body, received_by, person_pinned, through_gateway FROM received_records\n         WHERE organization_id = $1 AND endpoint LIKE 'otlp-%' ORDER BY received_at, id",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "person_pinned"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "through_gateway",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "received_records",
+            "name": "through_gateway"
+          }
+        }
       }
     ],
     "parameters": {
@@ -81,8 +92,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "ede4c1c091537a0efd8890a055deefa517f360c9b5fc873a3e4793a40c6191a1"
+  "hash": "f7ad905f7a9f1c041d19f0b3c2eaf996b3578839da62f36ac54df1af09d9d57a"
 }

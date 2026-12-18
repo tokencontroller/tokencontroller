@@ -243,7 +243,8 @@ function ImportPreview({ read }: { read: PeopleImported }) {
 // Docs: People, spend on no person and ids that named someone. Telemetry
 // that named no member waits on no person with the ids it carried; giving a
 // member one of them moves it. Ids that named a member are claims nobody
-// checked.
+// checked, except those a Claude apps gateway stamped and relayed with a
+// gateway token.
 function TelemetryIds() {
   const telemetry = useQuery({ queryKey: ["telemetry-people"], queryFn: api.telemetryPeople });
   if (!telemetry.data) return null;
@@ -264,7 +265,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
       title="Spend on no person"
       flush
       badge={data.no_person_messages ? <Badge tone="exception">{counted(data.no_person_messages, "message")}</Badge> : undefined}
-      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them. An id claimed through the shared token names someone with a token of their own, which the shared token cannot name: it stays here. Check that machine for their token file."
+      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them. An id claimed through the shared token names someone with a token of their own, which the shared token cannot name: it stays here. Check that machine for their token file, or relay a Claude apps gateway with a gateway token."
     >
       {data.no_person_messages ? (
         <p className="px-5 pb-3 text-small text-ink-soft">
@@ -285,7 +286,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
             { key: "cost", header: "Cost", align: "right", cell: (u) => <Amount value={u.cost} currency={data.currency} /> },
             { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
             { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
-            // A member with a token of their own is named by it alone (ADR 0046): no id moves these to them.
+            // A member with a token of their own is named by it alone, or by a gateway token's sign-in: no id moves these to them.
             { key: "act", header: "", align: "right", cell: (u) => (u.claims_token_holder ? <span className="text-caption text-muted">{`${personName(u.claims_token_holder)} has a token of their own`}</span> : <ThisIs unmatched={u} />) },
           ]}
         />
@@ -376,19 +377,19 @@ function Claims({ data }: { data: TelemetryPeople }) {
     <Section
       title="Ids that named someone"
       flush
-      hint="Anyone with the organization token can send any id, so these are unverified. One person on several machines may be fine; for proof, give them an organization token of their own under Settings."
+      hint="Anyone with the organization token can send any id, so these are unverified. One person on several machines may be fine; for proof, give them an organization token of their own under Settings. Ids a Claude apps gateway relayed with a gateway token come from its sign-in."
     >
       <DataTable
         caption="Ids that named someone"
         stack
         rows={data.claimed}
-        rowKey={(c) => `${c.person}:${c.attribute}=${c.id}`}
+        rowKey={(c) => `${c.person}:${c.attribute}=${c.id}:${String(c.through_gateway)}`}
         empty="No telemetry named anyone by an id yet."
         columns={[
           { key: "person", header: "Person", cell: (c) => <span className="font-medium">{personName(c.person)}</span> },
           { key: "id", header: "Id", cell: (c) => <span className="inline-flex flex-col items-end sm:items-start"><span>{c.id}</span><span className="text-caption text-muted">{c.attribute}</span></span> },
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (c) => c.messages },
-          { key: "hosts", header: "Machines", cell: (c) => <span className="inline-flex items-center gap-2"><Badge tone={c.hosts.length > 1 ? "exception" : "neutral"}>unverified</Badge><span className="text-ink-soft">{c.hosts.length ? `${String(c.hosts.length)}: ${c.hosts.join(", ")}` : "not named"}</span></span> },
+          { key: "hosts", header: "Machines", cell: (c) => <span className="inline-flex items-center gap-2">{c.through_gateway ? <Badge tone="accent">gateway sign-in</Badge> : <Badge tone={c.hosts.length > 1 ? "exception" : "neutral"}>unverified</Badge>}<span className="text-ink-soft">{c.hosts.length ? `${String(c.hosts.length)}: ${c.hosts.join(", ")}` : "not named"}</span></span> },
         ]}
       />
     </Section>

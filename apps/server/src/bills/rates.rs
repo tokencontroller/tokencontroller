@@ -335,3 +335,69 @@ mod tests {
         assert!(converter.convert_to(eur(100), Currency::USD).is_err());
     }
 }
+
+/// The last day of a moment's month, in UTC: the day whose rate a month's
+/// report is shown at.
+#[must_use]
+pub fn month_end(at: time::OffsetDateTime) -> Date {
+    let day = tokencontroller_core::price::date_of(at);
+    let last = day.month().length(day.year());
+    day.replace_day(last).unwrap_or(day)
+}
+
+/// Amounts shown in a reporting currency as each month's report shows
+/// them: at the rate of the month's last day. While one of the rates is
+/// missing, every amount stays in its own currency, and `to` says so.
+#[derive(Debug, Clone)]
+pub struct MonthEndRates {
+    /// The currency amounts are shown in.
+    pub to: Currency,
+    /// The rate of each month's last day.
+    rates: BTreeMap<Date, ExchangeRate>,
+}
+
+impl MonthEndRates {
+    /// The rates from `from` to `to` for the months ending on `months`.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub async fn of(
+        db: &sqlx::PgPool,
+        from: Currency,
+        to: Currency,
+        months: impl IntoIterator<Item = Date>,
+    ) -> Result<Self, sqlx::Error> {
+        let months: std::collections::BTreeSet<Date> = months.into_iter().collect();
+        let mut rates = BTreeMap::new();
+        for day in months {
+            match between(db, from, to, day).await? {
+                Ok(rate) => {
+                    rates.insert(day, rate);
+                }
+                Err(_) => {
+                    return Ok(Self {
+                        to: from,
+                        rates: BTreeMap::new(),
+                    });
+                }
+            }
+        }
+        Ok(Self {
+            to: if rates.is_empty() { from } else { to },
+            rates,
+        })
+    }
+
+    /// An amount of the month ending on `month_end`, in [`Self::to`].
+    ///
+    /// # Errors
+    ///
+    /// An amount too large to convert.
+    pub fn convert(&self, month_end: Date, money: Money) -> Result<Money, MoneyError> {
+        match self.rates.get(&month_end) {
+            Some(rate) => rate.convert(money),
+            None => Ok(money),
+        }
+    }
+}
