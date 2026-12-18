@@ -44,9 +44,11 @@ A rule writes a [split](#splits) on arrival. A new or changed rule also runs bac
 | Key matching a feature in the pull request title | That feature |
 | Key matching a feature in the prompts or the session title | That feature |
 | Repository that a rule maps to a project | That project, as project overhead |
-| The Anthropic organization an agent was signed in to (`organization.id`) | The contract `anthropic-` followed by the first eight characters of the organization's id, created as a metered contract the first time the rule matches. It runs after your organization's own rules, so a rule of yours on `contract` wins. An API key names no organization, so those messages get their contract from the [other steps](/reference/data-model#contract). |
+| The Anthropic organization an agent was signed in to (`organization.id`) | The contract `anthropic-` followed by the first eight characters of the organization's id, created as a metered contract the first time the rule matches. It runs after your organization's own rules, so a rule of yours on `contract` wins. An API key names no organization, so those messages get their contract from the [other steps](/reference/data-model#contract), and the fallback never puts them on a sign-in's own contract. Under _Bills_, an org manager gives such a contract a name, or says which contract the sign-in really is, such as the Claude Team plan typed in there; that adds an organization rule on `organization.id`, which wins. |
 
-Add your own in the web app under _Rules_, in the mod's pane, or with `tc rules`. A rule can set any tag name.
+The web app lists the shipped sign-in rule under _Rules_ > _Shipped rules_, with the contracts it brought.
+
+Add your own in the web app under _Rules_, in the mod's pane, or with `tc rules`. A rule can set any tag name. In the web app a rule compares the signal with plain text (_contains_, _starts with_, _is exactly_); choose _matches a regular expression_ only to capture a key, such as `(?<key>KD-\d+)`.
 
 ## Order {#order}
 

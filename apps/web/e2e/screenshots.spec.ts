@@ -192,7 +192,8 @@ test("22-add-a-sign-in-rule", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Add a rule" });
   await dialog.getByLabel("Rule name").fill("signed in to the team's Claude organization");
   await dialog.getByLabel("Signal").fill("organization.id");
-  await dialog.getByLabel("Pattern").fill("^kestrel-team$");
+  await dialog.getByLabel("Match").selectOption("is");
+  await dialog.getByRole("textbox", { name: /^Text/ }).fill("kestrel-team");
   await dialog.getByLabel("Sets tag name").selectOption("contract");
   await dialog.getByLabel("Tag value").fill("claude-team");
   await shot(page, "22-add-a-sign-in-rule", false);

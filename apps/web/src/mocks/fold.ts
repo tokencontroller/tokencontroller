@@ -159,7 +159,8 @@ export function contractOf(db: Db, s: MockSession, m: MockMessage): { key: strin
   const hand = db.contractAssignments.filter((a) => a.session_id === s.session_id).at(-1);
   if (hand) return { key: hand.contract, by: "hand" };
   if (s.ruleContract) return { key: s.ruleContract, by: "rule" };
-  const own = db.contracts.filter((c) => c.provider === m.provider);
+  // A sign-in's own contract is never the fallback (core: State::is_signed_in_contract).
+  const own = db.contracts.filter((c) => c.provider === m.provider && !c.signed_in);
   const only = own.length === 1 ? own[0] : undefined;
   return only ? { key: only.key, by: "fallback" } : null;
 }
