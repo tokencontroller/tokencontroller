@@ -305,10 +305,10 @@ function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: strin
   const beside = besideCost(me, db, selected, filter, w, by);
   const total = beside.total;
   // Each plan's fee and what it was spread over; no base when part of it is hidden.
-  const plans = new Map<string, { contract: string; split: FeePart["split"]; fee: number; base: number; people: Set<string>; hidden: boolean }>();
+  const plans = new Map<string, { contract: string; kind: FeePart["kind"]; split: FeePart["split"]; fee: number; base: number; people: Set<string>; hidden: boolean }>();
   for (const p of selected) {
     const id = `${p.contract} ${p.split}`;
-    const plan = plans.get(id) ?? { contract: p.contract, split: p.split, fee: 0, base: 0, people: new Set<string>(), hidden: false };
+    const plan = plans.get(id) ?? { contract: p.contract, kind: p.kind, split: p.split, fee: 0, base: 0, people: new Set<string>(), hidden: false };
     plans.set(id, plan);
     if (!canSee(db, me, p.tags)) {
       plan.hidden = true;
@@ -325,7 +325,7 @@ function seatFees(db: Db, me: Member, filter: Tags, w: { from: string; to: strin
       .map((p) => {
         const open = (p.split === "usage" || p.split === "all_usage") && !p.hidden && !share;
         const fixed = db.contracts.find((c) => c.key === p.contract)?.fee_shares;
-        return { contract: p.contract, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null };
+        return { contract: p.contract, contract_kind: p.kind, split: p.split, fee: share ? (total ? (p.fee / total).toFixed(6) : "0") : dec(p.fee), fixed_by: p.split === "fixed" ? (fixed?.by ?? null) : null, base: open ? dec(p.base) : null, people: open ? p.people.size : null };
       });
   return { ...beside, seatPlans };
 }

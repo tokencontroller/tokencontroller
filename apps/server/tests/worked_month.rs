@@ -279,6 +279,7 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
         let plans = &report["seat_fee_plans"];
         assert_eq!(plans.as_array().map(Vec::len), Some(1), "{plans}");
         assert_eq!(plans[0]["contract"], "claude-team");
+        assert_eq!(plans[0]["contract_kind"], "flat");
         assert_eq!(plans[0]["split"], "usage");
         assert_eq!(plans[0]["fee"], "200.00");
         assert!(plans[0]["fixed_by"].is_null());
@@ -446,6 +447,58 @@ async fn seat_fees_follow_each_clients_usage(pool: PgPool) {
                 )
                 .await?;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+        }
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_provisioned_throughput_fee_stands_beside_its_contracts_cost(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // The API bill restated with 100 of provisioned throughput: 370,
+        // of which 270 on demand, as before (ADR 0043).
+        k.post(
+            &k.nadia,
+            "/bills",
+            json!({
+                "provider": "anthropic", "contract": "anthropic-api",
+                "from": "2026-03-01", "to": "2026-03-31",
+                "amount": "370.00", "fee": "100.00", "currency": "USD"
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let report = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=contract"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&report, "total"), "950.00");
+        assert_eq!(text(&report, "seat_fees"), "300.00");
+        let api = row(&report, Some("anthropic-api")).ok_or("anthropic-api")?;
+        assert_eq!(text(api, "seat_fees"), "100.00");
+        assert_eq!(text(api, "unexplained_bills"), "20.00");
+        let team = row(&report, Some("claude-team")).ok_or("claude-team")?;
+        assert_eq!(text(team, "seat_fees"), "200.00");
+        let plans = report["seat_fee_plans"].as_array().ok_or("plans")?;
+        let provisioned = plans
+            .iter()
+            .find(|plan| plan["contract"] == "anthropic-api")
+            .ok_or("no plan for anthropic-api")?;
+        assert_eq!(provisioned["contract_kind"], "metered");
+        assert_eq!(provisioned["split"], "usage");
+        assert_eq!(provisioned["fee"], "100.00");
+        // By person it follows the contract's own messages: none of it is
+        // on no person.
+        let by_person = k
+            .get(&k.nadia, &format!("/reports/cost?{MARCH}&by=person"))
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(text(&by_person, "seat_fees"), "300.00");
+        if let Some(none) = row(&by_person, None) {
+            assert_eq!(text(none, "seat_fees"), "0.00");
         }
         Ok(())
     }
