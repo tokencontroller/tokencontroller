@@ -97,8 +97,9 @@ pub struct CostRow {
     #[schema(example = "0.736842")]
     pub share: String,
     pub messages: usize,
-    /// The row's share of seat fees: the part of flat contracts' fees
-    /// spread to this value, beside its cost and never in it. `null` when
+    /// The row's share of fixed fees: the part of seat plans' fees and of
+    /// provisioned throughput spread to this value, beside its cost and
+    /// never in it. `null` when
     /// the grouping cannot hold fees, such as model or day.
     #[schema(example = "90.00")]
     pub seat_fees: Option<String>,
@@ -160,10 +161,12 @@ pub struct CostReport {
     pub metered: String,
     /// The part of the total with no contract yet.
     pub no_contract: String,
-    /// The fees of flat contracts, such as seat plans, whose bill starts in
-    /// the range, spread over the filter by each value's share of the
-    /// usage or by the contract's fixed shares (ADR 0033). Beside the
-    /// total, never in it.
+    /// Fixed fees whose bill starts in the range: the fees of flat
+    /// contracts, such as seat plans, and the fees metered bills give of
+    /// their own, such as a cloud's provisioned throughput (ADR 0043),
+    /// spread over the filter by each value's share of the contract's
+    /// usage or by the contract's fixed shares (ADR 0033, ADR 0040).
+    /// Beside the total, never in it.
     #[schema(example = "270.00")]
     pub seat_fees: String,
     /// What the bills whose range starts in the range have that no message
@@ -176,12 +179,18 @@ pub struct CostReport {
     pub seat_fee_plans: Vec<SeatFeePlan>,
 }
 
-/// One flat contract's fee in a cost report and how it was split.
+/// One contract's fixed fee in a cost report and how it was split: a seat
+/// plan's fee, or a metered bill's own fee such as provisioned throughput
+/// (ADR 0043).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SeatFeePlan {
-    /// The flat contract, such as `claude-team`.
+    /// The contract, such as `claude-team` or `aws_bedrock`.
     #[schema(example = "claude-team")]
     pub contract: String,
+    /// `flat` for a seat plan's fee; `metered` for a fee a metered bill
+    /// gives of its own, such as a cloud's provisioned throughput.
+    #[schema(example = "flat")]
+    pub contract_kind: String,
     /// `usage`: by the cost of the plan's own messages; `all_usage`: by the
     /// cost of all messages, a chat-only plan's choice; `fixed`: by fixed
     /// shares; `unsplit`: no messages of its own, unassigned overhead.
@@ -965,18 +974,18 @@ impl SeatFees {
             let fee = Money::from_nanos(plan.fee, currency);
             let spread = matches!(by, FeeSplitBy::Usage | FeeSplitBy::AllUsage);
             let open = spread && !plan.hidden && !setup.share;
+            let terms = setup.fold.contracts().get(contract);
+            let flat = terms.is_some_and(|terms| terms.kind == ContractKind::Flat);
             plans.push(SeatFeePlan {
                 contract: contract.as_str().to_owned(),
+                contract_kind: if flat { "flat" } else { "metered" }.to_owned(),
                 split: by.as_str().to_owned(),
                 fee: if setup.share {
                     share_text(fee.nanos(), self.total.nanos())
                 } else {
                     setup.money(fee)?
                 },
-                fixed_by: setup
-                    .fold
-                    .contracts()
-                    .get(contract)
+                fixed_by: terms
                     .and_then(|terms| terms.fee_shares.as_ref())
                     .filter(|_| *by == FeeSplitBy::Fixed)
                     .map(|shares| shares.by.to_string()),

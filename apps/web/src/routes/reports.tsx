@@ -111,13 +111,13 @@ function FeeBase({ plan: p, currency }: { plan: SeatFeePlan; currency: string })
     );
   switch (p.split) {
     case "usage":
-      return over("its own messages");
+      return over(p.contract_kind === "metered" ? "the contract's messages" : "its own messages");
     case "all_usage":
       return over("all usage, as set for a chat-only plan");
     case "fixed":
       return <>fixed shares{p.fixed_by ? ` by ${p.fixed_by}` : ""}, whatever the usage</>;
     default:
-      return <>no messages of its own: unassigned, on no client</>;
+      return <>no messages {p.contract_kind === "metered" ? "under the contract" : "of its own"}: unassigned, on no client</>;
   }
 }
 
@@ -130,6 +130,10 @@ function CostTab({ query }: { query: ReportQuery }) {
   // Seat plan fees stand beside the cost, never in it: a column where the
   // grouping can hold them, else one line under the total.
   const fees = Number(data.seat_fees) !== 0;
+  // Provisioned throughput on a cloud bill is a fixed fee too (ADR 0043):
+  // with one, the column says "Fixed fees", as seat plans are not all.
+  const provisioned = data.seat_fee_plans.some((p) => p.contract_kind === "metered");
+  const feeTitle = provisioned ? "Fixed fees" : "Seat plan fees";
   const feeColumn = fees && data.rows.some((r) => r.seat_fees !== null && r.seat_fees !== undefined);
   const shareText = (value: string) => `${(Number(value) * 100).toFixed(1)} %`;
   // What bills have that no message explains, such as a pay-as-you-go bill
@@ -149,14 +153,15 @@ function CostTab({ query }: { query: ReportQuery }) {
       </div>
       <ContractParts report={data} />
       {fees ? (
-        <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label="Seat plan fees">
-          Seat plan fees, not in the cost{" "}
+        <div className="flex flex-wrap items-baseline gap-x-2 px-5 pb-4 text-small text-muted" aria-label={feeTitle}>
+          {feeTitle}, not in the cost{" "}
           <span className="font-medium text-ink"><Amount value={data.seat_fees} currency={data.currency} /></span>
-          <Hint label="About seat plan fees">Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays on no client until it gets one of those.</Hint>
+          <Hint label={`About ${feeTitle.toLowerCase()}`}>Each month's fee of a seat plan, such as Claude Team or Copilot, goes to each row by its share of the cost of that plan's own messages that month, or as set on the contract under Bills: fixed shares, or all usage for a chat-only plan. A plan with no messages of its own that month, such as idle seats, stays on no client until it gets one of those. Provisioned throughput on a cloud bill is a fixed fee too: it goes to each row by its share of the cost of the messages under that contract, and to no client in a month without any.</Hint>
           <ul className="w-full" aria-label="Fee per plan">
             {data.seat_fee_plans.map((p) => (
               <li key={`${p.contract} ${p.split}`}>
                 <span className="font-mono">{p.contract}</span>{" "}
+                {p.contract_kind === "metered" ? <>provisioned throughput{" "}</> : null}
                 <span className="text-ink">{data.view === "share" ? shareText(p.fee) : <Amount value={p.fee} currency={data.currency} />}</span>
                 {" · "}
                 <FeeBase plan={p} currency={data.currency} />
@@ -205,7 +210,7 @@ function CostTab({ query }: { query: ReportQuery }) {
           { key: "messages", header: "Messages", align: "right", wide: true, cell: (r) => <span className="num">{r.messages}</span>, csv: (r) => r.messages },
           { key: "amount", header: data.view === "share" ? "Share" : "Cost", align: "right", cell: (r) => (data.view === "share" ? <span className="num">{shareText(r.amount)}</span> : <Amount value={r.amount} currency={data.currency} />), csv: (r) => (data.view === "share" ? r.amount : r.amount_exact) },
           ...(feeColumn
-            ? [{ key: "seat_fees", header: "Seat plan fees", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
+            ? [{ key: "seat_fees", header: feeTitle, align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.seat_fees ?? "0")}</span> : <Amount value={r.seat_fees ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.seat_fees ?? "" }]
             : []),
           ...(openColumn
             ? [{ key: "unexplained_bills", header: "No message explains", align: "right" as const, cell: (r: CostRow) => (data.view === "share" ? <span className="num">{shareText(r.unexplained_bills ?? "0")}</span> : <Amount value={r.unexplained_bills ?? "0"} currency={data.currency} />), csv: (r: CostRow) => r.unexplained_bills ?? "" }]

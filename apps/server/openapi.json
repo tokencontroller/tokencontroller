@@ -6243,7 +6243,7 @@
           },
           "seat_fees": {
             "type": "string",
-            "description": "The fees of flat contracts, such as seat plans, whose bill starts in\nthe range, spread over the filter by each value's share of the\nusage or by the contract's fixed shares (ADR 0033). Beside the\ntotal, never in it.",
+            "description": "Fixed fees whose bill starts in the range: the fees of flat\ncontracts, such as seat plans, and the fees metered bills give of\ntheir own, such as a cloud's provisioned throughput (ADR 0043),\nspread over the filter by each value's share of the contract's\nusage or by the contract's fixed shares (ADR 0033, ADR 0040).\nBeside the total, never in it.",
             "example": "270.00"
           },
           "to": {
@@ -6312,7 +6312,7 @@
               "string",
               "null"
             ],
-            "description": "The row's share of seat fees: the part of flat contracts' fees\nspread to this value, beside its cost and never in it. `null` when\nthe grouping cannot hold fees, such as model or day.",
+            "description": "The row's share of fixed fees: the part of seat plans' fees and of\nprovisioned throughput spread to this value, beside its cost and\nnever in it. `null` when\nthe grouping cannot hold fees, such as model or day.",
             "example": "90.00"
           },
           "share": {
@@ -9812,9 +9812,10 @@
       },
       "SeatFeePlan": {
         "type": "object",
-        "description": "One flat contract's fee in a cost report and how it was split.",
+        "description": "One contract's fixed fee in a cost report and how it was split: a seat\nplan's fee, or a metered bill's own fee such as provisioned throughput\n(ADR 0043).",
         "required": [
           "contract",
+          "contract_kind",
           "split",
           "fee"
         ],
@@ -9829,8 +9830,13 @@
           },
           "contract": {
             "type": "string",
-            "description": "The flat contract, such as `claude-team`.",
+            "description": "The contract, such as `claude-team` or `aws_bedrock`.",
             "example": "claude-team"
+          },
+          "contract_kind": {
+            "type": "string",
+            "description": "`flat` for a seat plan's fee; `metered` for a fee a metered bill\ngives of its own, such as a cloud's provisioned throughput.",
+            "example": "flat"
           },
           "fee": {
             "type": "string",
