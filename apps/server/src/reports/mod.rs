@@ -119,9 +119,10 @@ pub struct CostRow {
     /// it, such as model or day.
     #[schema(example = "20.00")]
     pub unexplained_bills: Option<String>,
-    /// The part of `amount` a plan's fee in this report already pays: the
+    /// The part of `amount` a fixed fee in this report already pays: the
     /// price-table cost of messages on a seat plan, less their part of the
-    /// plan's extra usage. Left out of `with_fees`, so plan usage counts
+    /// plan's extra usage, and of messages of the provisioned models a
+    /// cloud bill names. Left out of `with_fees`, so that usage counts
     /// once, inside the fee. `null` as `with_fees` is.
     #[schema(example = "400.00")]
     pub paid_by_fees: Option<String>,
@@ -201,8 +202,8 @@ pub struct CostReport {
     /// Each seat plan's fee in `seat_fees` and what it was spread over, so
     /// a reader can tell a fee that follows usage from fixed shares.
     pub seat_fee_plans: Vec<SeatFeePlan>,
-    /// The part of `total` the plans' fees already pay, the total of the
-    /// rows' `paid_by_fees`.
+    /// The part of `total` the fixed fees (seat plans, provisioned
+    /// throughput) already pay, the total of the rows' `paid_by_fees`.
     #[schema(example = "400.00")]
     pub paid_by_fees: String,
     /// `total` less `paid_by_fees`, plus `seat_fees` and
@@ -1026,8 +1027,8 @@ fn beside_cost(
     fees.add_rows(groups, setup.fold.currency());
     let unexplained = SeatFees::of_parts(setup, unexplained_parts(setup, rates)?)?;
     unexplained.add_rows(groups, setup.fold.currency());
-    let plan_bills = plan_usage::plan_bills(setup, rates)?;
-    let (paid, paid_total) = plan_usage::paid_by_fees(setup, lines, &plan_bills)?;
+    let fee_bills = plan_usage::fee_bills(setup, rates)?;
+    let (paid, paid_total) = plan_usage::paid_by_fees(setup, lines, &fee_bills)?;
     Ok(Beside {
         fees,
         unexplained,
