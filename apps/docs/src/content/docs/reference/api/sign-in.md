@@ -57,7 +57,7 @@ POST /api/v1/sign-up
 
 `person` is the member as [`GET /members`](/reference/api/organization#members) shows them. `credential` is `session` for a person, in the browser or through `tc connect`, and `read` for a read token. `org_manager_notice` is a sentence for org managers to show on every page, such as an Enterprise plan renewal, and `null` otherwise. `mail_server` is `false` on a self-hosted service without `TC_SMTP_URL`: no email goes out, and invites show their link instead.
 
-`GET /invites/{code}` takes the part after `/i/` in an invite link and answers `{"organization_name": "Kestrel Digital", "email": "mara@kestrel.example", "no_mail_server": false}`, so the sign-in page can fill the address in. With `no_mail_server` `true`, no sign-in link can be mailed: the page sends the person to whoever runs the service for a link from `tokencontroller sign-in-link`.
+`GET /invites/{code}` takes the part after `/i/` in an invite link and answers `{"organization_name": "Kestrel Digital", "email": "mara@kestrel.example", "no_mail_server": false}`, so the sign-in page can fill the address in. With `no_mail_server` `true`, no sign-in link can be mailed: the page asks the person for the link whoever invited them was shown.
 
 ## Health and status {#status}
 
