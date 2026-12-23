@@ -434,6 +434,11 @@ pub(super) async fn revoke(
         if ended.rows_affected() == 0 {
             return Err(ApiError::NotFound);
         }
+    } else {
+        // A person whose own token is revoked may be named by the shared
+        // token again: what waited on no person for them moves now, so
+        // People and the Overview never count it as staying (ADR 0046).
+        crate::ingest::no_person::claim(&state, member.organization_id, &member.person()?).await?;
     }
     organizations::record_audit_event(
         &state,

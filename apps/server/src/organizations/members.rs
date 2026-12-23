@@ -157,6 +157,9 @@ const fn agent_manager() -> Role {
 pub struct Invited {
     pub member: MemberView,
     /// Opens sign-in with the email filled in; `tc connect` takes it too.
+    /// On a service with no mail server, a sign-in link instead: it signs
+    /// the person in, once, within 7 days, and showing it again makes a
+    /// new one.
     pub invite_url: String,
     /// Whether this service has no mail server (`TC_SMTP_URL`), so no
     /// mail was sent and the link has to be passed on by hand.
@@ -188,6 +191,9 @@ pub struct InviteView {
     pub organization_name: String,
     /// The address the invite went to; sign in with it.
     pub email: String,
+    /// Whether this service has no mail server, so it cannot mail a
+    /// sign-in link: the person asks whoever invited them for theirs.
+    pub no_mail_server: bool,
 }
 
 pub(super) async fn list(
@@ -515,11 +521,12 @@ pub(super) async fn invite_member(
     send_invite(&state, member.person_id, person_id, &code, request.setup).await?;
     link_shown(&state, &code).await?;
     let invited = super::member(&state, member.organization_id, person_id).await?;
+    let invite_url = shown_url(&state, &code, &invited.email).await?;
     Ok((
         StatusCode::CREATED,
         Json(Invited {
             member: invited,
-            invite_url: invite_url(&state.config, &code),
+            invite_url,
             no_mail_server: state.config.smtp_url.is_none(),
         }),
     ))
@@ -563,7 +570,7 @@ pub(super) async fn resend_invite(
     link_shown(&state, &code).await?;
     Ok(Json(Invited {
         member: super::member(&state, member.organization_id, id).await?,
-        invite_url: invite_url(&state.config, &code),
+        invite_url: shown_url(&state, &code, &invited.email).await?,
         no_mail_server: state.config.smtp_url.is_none(),
     }))
 }
@@ -582,6 +589,17 @@ async fn link_shown(state: &AppState, code: &str) -> Result<(), ApiError> {
     .execute(&state.db)
     .await?;
     Ok(())
+}
+
+/// The link an invite's answer shows: the invite's own, as its mail
+/// carries it, or on a service with no mail server a sign-in link for the
+/// person that the org manager passes on by hand, so it signs them in
+/// rather than asking for a mail that never comes.
+async fn shown_url(state: &AppState, code: &str, email: &str) -> Result<String, ApiError> {
+    if state.config.smtp_url.is_some() {
+        return Ok(invite_url(&state.config, code));
+    }
+    crate::sign_in::links::invite_link(&state.db, &state.config, email).await
 }
 
 /// The role as an invite names it, with what it lets the person do.
@@ -1068,8 +1086,7 @@ pub(super) async fn show_invite(
     State(state): State<AppState>,
     Path(code): Path<String>,
 ) -> Result<Json<InviteView>, ApiError> {
-    sqlx::query_as!(
-        InviteView,
+    let row = sqlx::query!(
         r#"SELECT o.name AS organization_name, p.email
            FROM invites i
            JOIN people p ON p.id = i.person_id AND p.removed_at IS NULL
@@ -1079,8 +1096,12 @@ pub(super) async fn show_invite(
     )
     .fetch_optional(&state.db)
     .await?
-    .map(Json)
-    .ok_or(ApiError::NotFound)
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(InviteView {
+        organization_name: row.organization_name,
+        email: row.email,
+        no_mail_server: state.config.smtp_url.is_none(),
+    }))
 }
 
 /// The member with this email as the log names them.

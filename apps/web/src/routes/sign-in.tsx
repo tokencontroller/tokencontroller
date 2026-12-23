@@ -182,7 +182,7 @@ export function InvitePage(): ReactNode {
   }
   if (signIn.isSuccess) {
     return (
-      <CheckYourEmail onBack={() => signIn.reset()} lead={<>We sent a sign-in link to <b className="text-ink">{signIn.variables}</b>. It works once, for 15 minutes.</>} />
+      <CheckYourEmail onBack={() => signIn.reset()} noMailServer={signIn.data.no_mail_server === true} lead={<>We sent a sign-in link to <b className="text-ink">{signIn.variables}</b>. It works once, for 15 minutes.</>} />
     );
   }
   if (invite.isError) {
@@ -193,6 +193,14 @@ export function InvitePage(): ReactNode {
         <Link to="/sign-in" className="mt-3 inline-block text-small font-medium text-accent hover:underline">
           Sign in
         </Link>
+      </Frame>
+    );
+  }
+  // Without a mail server nothing can be emailed: the person's own link, which whoever invited them shows on People, signs them in (onboarding round 9).
+  if (invite.data.no_mail_server) {
+    return (
+      <Frame title={`Join ${invite.data.organization_name}`} lead={<>You were invited as <b className="text-ink">{invite.data.email}</b>.</>}>
+        <Note>This service has no mail server, so it cannot email you a sign-in link. Ask whoever invited you for your link: they show it on People with Show link, and it signs you in.</Note>
       </Frame>
     );
   }

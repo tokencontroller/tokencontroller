@@ -13,7 +13,7 @@ import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { additions } from "@/lib/additions";
 import { describeFilter, displayName, formatDate, counted } from "@/lib/format";
-import { refreshAll, useMe, usePeople, usePersonName } from "@/lib/queries";
+import { refreshAll, useAttributes, useMe, usePeople, usePersonName } from "@/lib/queries";
 import { hasRole, roleHint, roleLabel } from "@/lib/roles";
 import { FileDrop } from "@/routes/bills-upload";
 
@@ -161,7 +161,7 @@ function SetupField({ setup, onChange, sendsTelemetry }: { setup: InviteSetup; o
 /** A person's invite link on a service with no mail server, to pass on by hand. */
 function InviteLinkDialog({ email, url, onClose }: { email: string; url: string; onClose: () => void }) {
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite link" description={`No email sent: this service has no mail server. Send ${email} this link yourself; it signs them in.`}>
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite link" description={`No email sent: this service has no mail server. Send ${email} this link yourself; it signs them in, once, within 7 days. Showing it again makes a new one.`}>
       <div className="flex flex-col gap-3">
         <code className="break-all rounded bg-hover p-3 font-mono text-caption">{url}</code>
         <div className="flex justify-end gap-2">
@@ -244,7 +244,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They join as an agent manager: they send their own agents' usage and see what it costs, nothing more. You can change the role later under Grants and roles.">
       {link ? (
         <div className="flex flex-col gap-3 text-body">
-          <p>{noMail ? "Invited. No email sent: this service has no mail server. Send them this link yourself:" : "Invited. They got an email; this is the same link:"}</p>
+          <p>{noMail ? "Invited. No email sent: this service has no mail server. Send them this link yourself; it signs them in, once, within 7 days:" : "Invited. They got an email; this is the same link:"}</p>
           <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
           <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
         </div>
@@ -269,24 +269,31 @@ const outcomeText: Record<string, string> = { invite: "invite", update: "change"
 // Docs: People, import from a file. The file is checked first; nothing is
 // written while a row has an error.
 function ImportDialog({ onClose }: { onClose: () => void }) {
+  const me = useMe();
+  // Without a mail server nothing is emailed: People shows each person's link instead.
+  const noMail = !me.mail_server;
   const [file, setFile] = useState<File | null>(null);
-  const [sendInvites, setSendInvites] = useState(true);
+  const [wantInvites, setSendInvites] = useState(true);
+  const sendInvites = wantInvites && !noMail;
   const [setup, setSetup, sendsTelemetry] = useSetup();
+  // Columns of a directory's export read as an attribute, such as Org Unit Path as team.
+  const [columns, setColumns] = useState<Record<string, string>>({});
   const preview = useQuery({
-    queryKey: ["people-import-preview", file?.name, file?.size, file?.lastModified],
+    queryKey: ["people-import-preview", file?.name, file?.size, file?.lastModified, columns],
     enabled: file !== null,
     staleTime: Infinity,
     retry: false,
+    placeholderData: (previous) => previous,
     queryFn: async () => {
       if (!file) throw new Error("Choose a file first.");
       const csv = await file.text();
-      return { csv, read: await api.importPeople({ csv, preview: true, send_invites: false }) };
+      return { csv, read: await api.importPeople({ csv, preview: true, send_invites: false, columns }) };
     },
   });
   const save = useMutation({
     mutationFn: () => {
       if (!preview.data) throw new Error("Choose a file first.");
-      return api.importPeople({ csv: preview.data.csv, preview: false, send_invites: sendInvites, setup });
+      return api.importPeople({ csv: preview.data.csv, preview: false, send_invites: sendInvites, setup, columns });
     },
     onSuccess: async (done) => {
       await refreshAll();
@@ -296,6 +303,8 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     },
   });
   const read = preview.data?.read;
+  // The invites an import sends: the new people's and those in the file never sent one.
+  const invites = read ? read.invited + read.uninvited : 0;
   return (
     <Dialog wide open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department. A directory's user export works too, such as Google Workspace's or Microsoft Entra's.">
       <div className="flex flex-col gap-4">
@@ -303,20 +312,27 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,role,team,department,other_ids\nmei@example.com,Mei Lin,,data,product,mei-gh\narjun@example.com,Arjun Rao,org manager,web,product,arjun-gh"}</pre>
         {preview.isFetching ? <Loading /> : null}
         <FormError error={preview.error} />
-        {read ? <ImportPreview read={read} sendInvites={sendInvites} /> : null}
-        <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label={read?.uninvited ? "Email an invite to each new person and to everyone in the file not invited yet" : "Email each new person an invite"} />
-        {sendInvites ? <SetupField setup={setup} onChange={setSetup} sendsTelemetry={sendsTelemetry} /> : null}
+        {read ? <ImportPreview read={read} sendInvites={sendInvites} columns={columns} onColumns={setColumns} /> : null}
+        {noMail ? (
+          <p className="text-small text-ink-soft">No email goes out: this service has no mail server. Once imported, show each new person their link from People with Show link.</p>
+        ) : (
+          <>
+            <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label={read?.uninvited ? "Email an invite to each new person and to everyone in the file not invited yet" : "Email each new person an invite"} />
+            {sendInvites ? <SetupField setup={setup} onChange={setSetup} sendsTelemetry={sendsTelemetry} /> : null}
+          </>
+        )}
         <FormError error={save.error} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!read || read.errors > 0 || save.isPending} onClick={() => save.mutate()}>Import</Button>
+          {/* The count of mails is on the button, as Invite all asks "Send 200 invites" (onboarding round 9). */}
+          <Button variant="primary" disabled={!read || read.errors > 0 || save.isPending || preview.isFetching} onClick={() => save.mutate()}>{sendInvites && invites ? `Import and send ${counted(invites, "invite")}` : "Import"}</Button>
         </div>
       </div>
     </Dialog>
   );
 }
 
-function ImportPreview({ read, sendInvites }: { read: PeopleImported; sendInvites: boolean }) {
+function ImportPreview({ read, sendInvites, columns, onColumns }: { read: PeopleImported; sendInvites: boolean; columns: Record<string, string>; onColumns: (columns: Record<string, string>) => void }) {
   const messages = (n: number) => counted(n, "message");
   return (
     <div className="flex flex-col gap-3">
@@ -329,7 +345,7 @@ function ImportPreview({ read, sendInvites }: { read: PeopleImported; sendInvite
         {read.stay_claimed ? ` ${messages(read.stay_claimed)} claimed through the shared token ${read.stay_claimed === 1 ? "stays" : "stay"} on no person: whoever ${read.stay_claimed === 1 ? "it names has" : "they name have"} a token of their own.` : ""}
         {read.stay_before_cutoff ? ` ${messages(read.stay_before_cutoff)} dated before the cutoff ${read.stay_before_cutoff === 1 ? "stays" : "stay"} on no person.` : ""}
       </p>
-      {read.left_out_columns.length ? <p className="text-small text-ink-soft">{`Left out, no attribute names: ${read.left_out_columns.join(", ")}. To import one, add it under Attributes first.`}</p> : null}
+      {read.left_out_columns.length || Object.keys(columns).length ? <ColumnsReadAs left={read.left_out_columns} columns={columns} onColumns={onColumns} /> : null}
       {read.errors ? <Note tone="exception">{`${String(read.errors)} ${read.errors === 1 ? "row has" : "rows have"} an error. Fix the file and choose it again; nothing is imported until then.`}</Note> : null}
       <div className="max-h-72 overflow-y-auto rounded-md ring-1 ring-inset ring-line [&_.tc-table-wrap]:mx-0">
         <DataTable
@@ -356,6 +372,36 @@ function ImportPreview({ read, sendInvites }: { read: PeopleImported; sendInvite
             { key: "outcome", header: "", align: "right", cell: (r) => <Badge tone={r.outcome === "error" ? "exception" : r.outcome === "invite" ? "accent" : "neutral"}>{r.outcome === "invite" && !sendInvites ? "add" : (outcomeText[r.outcome] ?? r.outcome)}</Badge> },
           ]}
         />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The columns of a directory's export that are no attribute name: each can
+ * be read as one, such as Org Unit Path as team, whose /Engineering/Data is
+ * read as Data. The preview runs again with the choice.
+ */
+function ColumnsReadAs({ left, columns, onColumns }: { left: string[]; columns: Record<string, string>; onColumns: (columns: Record<string, string>) => void }) {
+  const names = useAttributes();
+  const attributes = (names.data ?? []).map((n) => n.name);
+  const shown = [...new Set([...Object.keys(columns), ...left])];
+  const set = (column: string, attribute: string) => {
+    const others = Object.entries(columns).filter(([c]) => c !== column);
+    onColumns(Object.fromEntries(attribute ? [...others, [column, attribute]] : others));
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-small text-ink-soft">{left.length ? `Left out, no attribute names: ${left.join(", ")}. Read one as an attribute below, or add its name under Attributes first.` : "Columns read as an attribute:"}</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {shown.map((column) => (
+          <Field key={column} label={`Read ${column} as`} hint={column === "org unit path" ? "A path such as /Engineering/Data is read as its last part, Data." : undefined}>
+            <Select value={columns[column] ?? ""} onChange={(e) => set(column, e.target.value)}>
+              <option value="">Leave it out</option>
+              {attributes.map((a) => <option key={a} value={a}>{a}</option>)}
+            </Select>
+          </Field>
+        ))}
       </div>
     </div>
   );
@@ -403,7 +449,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
       title="Spend on no person"
       flush
       badge={data.no_person_messages ? <Badge tone="exception">{counted(data.no_person_messages, "message")}</Badge> : undefined}
-      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them. An id claimed through the shared token names someone with a token of their own, which the shared token cannot name: it stays here. So does an id a gateway relays that its sign-in did not set, such as enduser.id. Check that machine for their token file, or relay a Claude apps gateway with a gateway token."
+      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them, also to someone with a token of their own: that is your choice, which the shared token cannot make. An id claimed through the shared token that names someone with a token of their own stays here until you say so. So does an id a gateway relays that its sign-in did not set, such as enduser.id. Check that machine for their token file, or relay a Claude apps gateway with a gateway token."
     >
       {data.no_person_messages ? (
         <p className="px-5 pb-3 text-small text-ink-soft">
@@ -421,13 +467,25 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
           rows={data.no_person}
           rowKey={(u) => `${u.attribute}=${u.id}`}
           columns={[
-            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}{u.claims_token_holder ? <Badge tone="exception">{u.claim_through_gateway ? "claimed through the gateway token, not its sign-in" : "claimed through the shared token"}</Badge> : null}</span> },
+            // "Whose is it?" sits under the id, so the table fits its card at 1280 px (onboarding round 9).
+            {
+              key: "id",
+              header: "Id",
+              cell: (u) => (
+                <span className="inline-flex min-w-0 flex-col items-end gap-1 sm:items-start">
+                  <span className="font-medium [overflow-wrap:anywhere]">{u.id}</span>
+                  <span className="text-caption text-muted">{u.attribute}</span>
+                  {u.also.length ? <span className="text-caption text-muted [overflow-wrap:anywhere]">{`also sent ${u.also.join(", ")}`}</span> : null}
+                  {u.claims_token_holder ? <Badge tone="exception">{u.claim_through_gateway ? "claimed through the gateway token, not its sign-in" : "claimed through the shared token"}</Badge> : null}
+                  {u.claims_token_holder ? <span className="text-caption text-muted">{`${personName(u.claims_token_holder)} has a token of their own, so only you can say these are theirs.`}</span> : null}
+                  <ThisIs unmatched={u} />
+                </span>
+              ),
+            },
             { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
             { key: "cost", header: "Cost", align: "right", cell: (u) => <SpendCost cost={u.cost} messages={u.messages} notPriced={u.not_priced} currency={data.currency} /> },
-            { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },
+            { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft [overflow-wrap:anywhere]">{u.hosts.join(", ") || "not named"}</span> },
             { key: "last", header: "Last", wide: true, cell: (u) => <span className="text-muted">{formatDate(u.last_at)}</span> },
-            // A member with a token of their own is named by it alone, or by a gateway token's sign-in: no id moves these to them.
-            { key: "act", header: "", align: "right", cell: (u) => (u.claims_token_holder ? <span className="text-caption text-muted">{`${personName(u.claims_token_holder)} has a token of their own`}</span> : <ThisIs unmatched={u} />) },
           ]}
         />
       ) : null}
@@ -477,23 +535,29 @@ function MemberList() {
   );
 }
 
-/** Picks the member an id belongs to, by typing a name or email, and adds the id to their other ids. */
+/**
+ * Picks the member an id belongs to, by typing a name or email: the messages
+ * that carry it move to them, also to someone with a token of their own, and
+ * the id joins their other ids. The toast counts what moved.
+ */
 function ThisIs({ unmatched }: { unmatched: UnmatchedId }) {
   const people = usePeople();
-  const [typed, setTyped] = useState("");
+  const [typed, setTyped] = useState(unmatched.claims_token_holder ?? "");
   const chosen = pick((people.data ?? []).filter((p) => p.status !== "removed"), typed);
   const save = useMutation({
     mutationFn: () => {
       if (!chosen) throw new Error("Type a member's name or email first.");
-      return api.updateMember(chosen.id, { other_ids: [...chosen.other_ids, unmatched.id] });
+      return api.thisIs({ attribute: unmatched.attribute, id: unmatched.id, person_id: chosen.id });
     },
-    onSuccess: async (member) => {
+    onSuccess: async (done) => {
       await refreshAll();
-      notify(`Moved to ${displayName(member)}`);
+      const name = chosen ? displayName(chosen) : done.person;
+      const stay = done.before_cutoff ? ` ${counted(done.before_cutoff, "message")} dated before the cutoff ${done.before_cutoff === 1 ? "stays" : "stay"}.` : "";
+      notify(done.moved ? `${counted(done.moved, "message")} moved to ${name}` : `Nothing moved to ${name}`, stay.trim() || undefined);
     },
   });
   return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-2">
+    <span className="inline-flex flex-wrap items-center justify-end gap-2 sm:justify-start">
       <Input type="search" list="people-list" aria-label={`Whose is ${unmatched.id}`} placeholder="Whose is it?" className="w-48" value={typed} onChange={(e) => setTyped(e.target.value)} />
       <Button size="sm" variant="primary" disabled={!chosen || save.isPending} onClick={() => save.mutate()}>{chosen ? `This is ${displayName(chosen)}` : "This is…"}</Button>
       {save.error ? <FormError error={save.error} /> : null}

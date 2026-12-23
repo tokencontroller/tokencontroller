@@ -28,6 +28,10 @@ use crate::{AppState, Config};
 
 /// How long a sign-in link works.
 pub const LINK_MINUTES: i64 = 15;
+/// How long the sign-in link an invite shows works, on a service with no
+/// mail server: the org manager passes it on by hand, which takes longer
+/// than a mail.
+pub const INVITE_LINK_DAYS: i64 = 7;
 /// How many links one address may ask for within [`LINK_MINUTES`].
 const LINKS_PER_WINDOW: i64 = 5;
 /// How many mails the service sends per hour to addresses that belong to no
@@ -247,6 +251,17 @@ async fn new_link(
     sign_up: Option<&SignUp>,
     local_tool: bool,
 ) -> Result<NewLink, ApiError> {
+    new_link_for(db, config, email, (sign_up, local_tool), LINK_MINUTES).await
+}
+
+/// [`new_link`] that works for `minutes`.
+async fn new_link_for(
+    db: &PgPool,
+    config: &Config,
+    email: &str,
+    (sign_up, local_tool): (Option<&SignUp>, bool),
+    minutes: i64,
+) -> Result<NewLink, ApiError> {
     let secret = new_secret(secret::LINK, config)?;
     let poll = if local_tool {
         Some(new_secret(secret::POLL, config)?)
@@ -269,11 +284,28 @@ async fn new_link(
             .and_then(|sign_up| sign_up.manages)
             .map(Manages::as_str),
         poll.as_ref().map(|poll| poll.hash.clone()),
-        LINK_MINUTES
+        minutes
     )
     .execute(db)
     .await?;
     Ok(NewLink { secret, poll })
+}
+
+/// The link an invite shows on a service with no mail server, which the
+/// org manager passes on by hand: a sign-in link for the invited member
+/// that works once, for [`INVITE_LINK_DAYS`] days. Opening it shows the
+/// Sign in button, like every link; pressing it signs them in. Showing the
+/// link again makes a new one.
+///
+/// # Errors
+///
+/// A database error, or no randomness for the secret.
+pub async fn invite_link(db: &PgPool, config: &Config, email: &str) -> Result<String, ApiError> {
+    let minutes = INVITE_LINK_DAYS
+        .checked_mul(24 * 60)
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("invite link lifetime overflows")))?;
+    let link = new_link_for(db, config, email, (None, false), minutes).await?;
+    Ok(link_url(config, &link.secret.token))
 }
 
 /// A sign-in link for a member, as `tokencontroller sign-in-link` prints it:
@@ -1088,7 +1120,7 @@ fn new_secret(prefix: &str, config: &Config) -> Result<secret::Secret, ApiError>
 
 fn expired_text(config: &Config) -> String {
     format!(
-        r#"<p>The link was already used, or it is older than {LINK_MINUTES} minutes. <a href="{}/">Ask for a new one</a>.</p>"#,
+        r#"<p>The link was already used, or it has expired: a sign-in link works for {LINK_MINUTES} minutes, one an invite shows for {INVITE_LINK_DAYS} days. <a href="{}/">Ask for a new one</a>.</p>"#,
         escape_html(&config.public_url)
     )
 }

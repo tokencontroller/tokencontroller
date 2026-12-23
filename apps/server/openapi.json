@@ -5206,6 +5206,63 @@
         }
       }
     },
+    "/api/v1/telemetry-people/this-is": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Says whose an id on _no person_ is. Every message on _no person_ that\ncarries the id under its attribute moves to the member, also when the\nmember holds a token of their own: an org manager's explicit choice,\nwhich no shared token can make (ADR 0046). Messages dated before the\ncutoff move only for a caller who holds adjust. The id is saved among\nthe member's other ids when no member has it; telemetry that sends it\nlater follows the usual rule. Org managers only.",
+        "operationId": "this_is",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThisIs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThisIsDone"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/token-entries": {
       "post": {
         "tags": [
@@ -7459,12 +7516,17 @@
         "description": "What an invite link shows before sign-in.",
         "required": [
           "organization_name",
-          "email"
+          "email",
+          "no_mail_server"
         ],
         "properties": {
           "email": {
             "type": "string",
             "description": "The address the invite went to; sign in with it."
+          },
+          "no_mail_server": {
+            "type": "boolean",
+            "description": "Whether this service has no mail server, so it cannot mail a\nsign-in link: the person asks whoever invited them for theirs."
           },
           "organization_name": {
             "type": "string"
@@ -7482,7 +7544,7 @@
         "properties": {
           "invite_url": {
             "type": "string",
-            "description": "Opens sign-in with the email filled in; `tc connect` takes it too."
+            "description": "Opens sign-in with the email filled in; `tc connect` takes it too.\nOn a service with no mail server, a sign-in link instead: it signs\nthe person in, once, within 7 days, and showing it again makes a\nnew one."
           },
           "member": {
             "$ref": "#/components/schemas/MemberView"
@@ -9277,6 +9339,10 @@
           "csv"
         ],
         "properties": {
+          "columns": {
+            "$ref": "#/components/schemas/Tags",
+            "description": "Columns to read as an attribute of another name: the column as\n`left_out_columns` names it, to the attribute name, such as\n`{\"org unit path\": \"team\"}`. A value that is a path, such as\nGoogle Workspace's `/Engineering/Data`, is read as its last part,\n`Data`."
+          },
           "csv": {
             "type": "string",
             "description": "The file's text. A header row names the columns: `email` (needed),\n`name`, `role` (`agent manager` or `org manager`), `other_ids`\n(separated by spaces or semicolons), and any attribute name of the\norganization, such as `team` or `department`."
@@ -9363,7 +9429,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Attribute values added because a row named them, such as `team: data`."
+            "description": "Attribute values added because a row named them, such as `team: data`.\nA value on record, or one an earlier row names, that differs only\nin case is taken as it is: `Data` is `data`."
           },
           "rows": {
             "type": "array",
@@ -10037,7 +10103,8 @@
           "message_count",
           "not_priced_messages",
           "thin_base",
-          "fee_models_no_contract"
+          "fee_models_no_contract",
+          "priced_models_no_contract"
         ],
         "properties": {
           "a_message_is_wrong": {
@@ -10142,6 +10209,13 @@
               "type": "string"
             },
             "description": "Models in the range with no price row, as `provider/model`."
+          },
+          "priced_models_no_contract": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeeModelNoContract"
+            },
+            "description": "Models that the price table prices under the bill's provider and no\nother, whose messages in the bill's range name no provider and have\nno contract, such as an on-demand Azure deployment Codex calls.\nThe provider is never guessed: a rule on the signal `model` gives\nthem the bill's contract. A model the fee names is in\n`fee_models_no_contract` instead."
           },
           "same_provider_no_contract": {
             "type": "string",
@@ -11304,6 +11378,62 @@
               "$ref": "#/components/schemas/TokenMismatch"
             },
             "description": "Messages sent with an organization token for one person whose agent\nnamed another member, by person, attribute and id. They stay on the\ntoken's person."
+          }
+        }
+      },
+      "ThisIs": {
+        "type": "object",
+        "description": "An org manager's answer to \"Whose is it?\" for an id on _no person_.",
+        "required": [
+          "attribute",
+          "id",
+          "person_id"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "Where the agent sent the id, such as `user.email`.",
+            "example": "user.email"
+          },
+          "id": {
+            "type": "string",
+            "description": "The id as the agent sent it; case does not matter.",
+            "example": "pat.k@gmail.example"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member it belongs to."
+          }
+        }
+      },
+      "ThisIsDone": {
+        "type": "object",
+        "description": "What [`this_is`] did.",
+        "required": [
+          "person",
+          "moved",
+          "before_cutoff",
+          "id_saved"
+        ],
+        "properties": {
+          "before_cutoff": {
+            "type": "integer",
+            "description": "Messages with the id that stay on _no person_ because they are\ndated before the cutoff and the caller holds no adjust.",
+            "minimum": 0
+          },
+          "id_saved": {
+            "type": "boolean",
+            "description": "Whether the id is now among the member's other ids, so telemetry\nthat names it from now on is theirs by the usual rule. False when\nit names another member already, or the member has the most other\nids."
+          },
+          "moved": {
+            "type": "integer",
+            "description": "Messages moved from _no person_ to them.",
+            "minimum": 0
+          },
+          "person": {
+            "type": "string",
+            "description": "The member's email."
           }
         }
       },

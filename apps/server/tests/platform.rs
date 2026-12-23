@@ -1018,8 +1018,16 @@ async fn an_org_manager_invites_and_the_invitee_joins(pool: PgPool) {
     assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
     assert_eq!(invited.json["member"]["role"], "agent_manager");
     assert_eq!(invited.json["member"]["status"], "invited");
+    // No mail server here: the answer shows a sign-in link to pass on, and
+    // the invite's own code stays for its page.
     let url = invited.json["invite_url"].as_str().unwrap();
-    let code = url.strip_prefix("http://localhost:8080/i/").unwrap();
+    assert!(url.starts_with("http://localhost:8080/api/v1/sign-in/link?token="));
+    let code: String =
+        sqlx::query_scalar("SELECT code FROM invites ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let code = code.as_str();
     assert!(code.starts_with("kestrel-digital-"));
 
     let invite = send(
@@ -1034,7 +1042,7 @@ async fn an_org_manager_invites_and_the_invitee_joins(pool: PgPool) {
     assert_eq!(invite.status, StatusCode::OK);
     assert_eq!(
         invite.json,
-        json!({"organization_name": "Kestrel Digital", "email": "m.ortner@kestrel.example"})
+        json!({"organization_name": "Kestrel Digital", "email": "m.ortner@kestrel.example", "no_mail_server": true})
     );
 
     let twice = send(

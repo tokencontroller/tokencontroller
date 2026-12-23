@@ -1833,6 +1833,188 @@ async fn the_shared_token_cannot_name_a_member_who_has_a_token_of_their_own(pool
     assert_eq!(moved, (Some("user.email".to_owned()), None));
 }
 
+/// Whom a session's newest message event is on.
+async fn person_of_session(
+    pool: &PgPool,
+    organization: uuid::Uuid,
+    session: &str,
+) -> TestResult<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT e.payload->'message'->>'person' FROM events e
+         WHERE e.organization_id = $1 AND e.kind = 'message'
+         AND e.payload->'message'->>'session_id' = $2
+         ORDER BY e.recorded_at DESC LIMIT 1",
+    )
+    .bind(organization)
+    .bind(session)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn this_is_moves_an_ids_messages_to_a_member_with_a_token_of_their_own(pool: PgPool) {
+    // Onboarding round 9 (platform admin, 200 people): Omar's own token
+    // came after shared-token usage under a personal address nobody knew.
+    // Saving that address on him moved nothing, while the toast said it
+    // had, and the Overview and the import preview counted the message
+    // differently. An org manager's "This is…" is an explicit choice that
+    // the shared token cannot make: it moves the messages (ADR 0046).
+    let kestrel = kestrel(&pool).await.unwrap();
+    let shared = |session: &str, email: &str| {
+        serde_json::to_vec(&export_with(session, &[("user.email", email)])).unwrap()
+    };
+    let answer = send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        &kestrel.organization_token,
+        "application/json",
+        shared("s-pat", "Pat.K@gmail.example"),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, StatusCode::OK);
+    let (status, invited) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members",
+        &kestrel.session,
+        Some(json!({"email": "omar@acme.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let omar = invited["member"]["id"].as_str().unwrap().to_owned();
+    let (status, own) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        &kestrel.session,
+        Some(json!({"kind": "organization", "name": "Omar's laptop", "person_id": omar})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{own}");
+    // Saving the address on Omar by hand moves nothing, as the shared
+    // token cannot name him; People, the Overview and the import preview
+    // all count it as naming a member with a token of their own.
+    let (status, _) = call(
+        &kestrel.app,
+        Method::PATCH,
+        &format!("/api/v1/members/{omar}"),
+        &kestrel.session,
+        Some(json!({"other_ids": ["pat.k@gmail.example"]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        person_of_session(&pool, kestrel.organization_id, "s-pat")
+            .await
+            .unwrap(),
+        "no person"
+    );
+    let (_, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(people["no_person_messages"], 1, "{people}");
+    assert_eq!(people["no_person_claims_refused"], 1, "{people}");
+    assert_eq!(
+        people["no_person"][0]["claims_token_holder"],
+        "omar@acme.example"
+    );
+    let (status, preview) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/members/import",
+        &kestrel.session,
+        Some(json!({"csv": "email\nomar@acme.example\n", "preview": true, "send_invites": false})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["stay_claimed"], 1, "{preview}");
+    assert_eq!(preview["moves"], 0, "{preview}");
+    // "This is Omar" moves it, case aside, and keeps the id on him.
+    let (status, done) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/telemetry-people/this-is",
+        &kestrel.session,
+        Some(json!({"attribute": "user.email", "id": "pat.k@gmail.example", "person_id": omar})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done,
+        json!({"person": "omar@acme.example", "moved": 1, "before_cutoff": 0, "id_saved": true})
+    );
+    assert_eq!(
+        person_of_session(&pool, kestrel.organization_id, "s-pat")
+            .await
+            .unwrap(),
+        "omar@acme.example"
+    );
+    let (_, people) = call(
+        &kestrel.app,
+        Method::GET,
+        "/api/v1/telemetry-people",
+        &kestrel.session,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(people["no_person_messages"], 0, "{people}");
+    assert_eq!(people["no_person_claims_refused"], 0, "{people}");
+    // Later shared-token usage under the address still cannot name him:
+    // only another explicit choice moves it.
+    send(
+        &kestrel.app,
+        "/api/v1/ingest/otlp/v1/logs",
+        &kestrel.organization_token,
+        "application/json",
+        shared("s-pat-2", "pat.k@gmail.example"),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        person_of_session(&pool, kestrel.organization_id, "s-pat-2")
+            .await
+            .unwrap(),
+        "no person"
+    );
+    // An attribute telemetry does not name people by is refused, and so is
+    // a member who is not in the organization.
+    let (status, done) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/telemetry-people/this-is",
+        &kestrel.session,
+        Some(json!({"attribute": "host.name", "id": "x", "person_id": omar})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{done}");
+    let (status, done) = call(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/telemetry-people/this-is",
+        &kestrel.session,
+        Some(json!({"attribute": "user.email", "id": "pat.k@gmail.example", "person_id": uuid::Uuid::nil()})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{done}");
+}
+
 /// A message's session, person, `person_by`, `claim_refused` and
 /// `sent_with`.
 type SignalRow = (

@@ -1713,6 +1713,16 @@ fn received_cases(b: &Bravo) -> Vec<Case> {
             ],
         ),
         case(
+            "POST",
+            "/api/v1/telemetry-people/this-is",
+            vec![
+                // Bravo's member is no one Alpha can move messages to.
+                post("/api/v1/telemetry-people/this-is")
+                    .json(json!({"attribute": "user.email", "id": "bruno@bravo.example", "person_id": b.bruno}))
+                    .expect(NOT_FOUND),
+            ],
+        ),
+        case(
             "GET",
             "/api/v1/received-records",
             vec![get("/api/v1/received-records").expect(OK)],
@@ -2513,7 +2523,7 @@ async fn every_route_is_called_across_tenants(pool: PgPool) {
         "cases for routes the API does not have: {unknown:?}"
     );
     // The committed OpenAPI file is the same document (api.rs checks it).
-    assert_eq!(documented.len(), 110, "{documented:?}");
+    assert_eq!(documented.len(), 111, "{documented:?}");
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

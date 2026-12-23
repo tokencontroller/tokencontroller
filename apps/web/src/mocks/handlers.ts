@@ -570,6 +570,7 @@ function reconciliationOf(db: Db, original: Db["bills"][number]) {
     not_priced_messages: notPriced.size,
     fee_base: feeBase === null ? null : out(feeBase),
     thin_base: fee !== null && feeBase !== null && thinBase(fee, feeBase),
+    priced_models_no_contract: [],
     fee_models_no_contract: [...withoutContract.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, found]) => ({ model: found.model, messages: found.keys.size, not_priced: found.notPriced.size, cost: out(found.cost) })),
     currency: usdPer[reporting] === undefined ? "USD" : reporting,
     invoiced: dec(original.amount),
@@ -685,7 +686,7 @@ export const handlers = [
     const invite = db.invites.find((i) => i.code === params.code);
     const person = db.people.find((p) => p.id === invite?.person && p.status === "invited");
     if (!person) return error(404, "not_found", "This invite link does not work any more. Ask for a new one.");
-    return HttpResponse.json({ email: person.email, organization_name: db.organization.name });
+    return HttpResponse.json({ email: person.email, organization_name: db.organization.name, no_mail_server: db.noMailServer ?? false });
   }),
   http.get(`${API}/health`, () => HttpResponse.json({ status: "ok", database: "ok", version: "1.0.0", edition: mockEdition() })),
   http.get(`${API}/__mock/last-link`, () => HttpResponse.json(load().pendingLink)),
@@ -738,11 +739,32 @@ export const handlers = [
     }, "people_manager"),
   ),
   http.get(`${API}/telemetry-people`, member(({ db }) => HttpResponse.json(db.telemetryPeople), "org_manager")),
+  // Mirrors POST /telemetry-people/this-is: the org manager's choice moves
+  // every message with the id, also to someone with a token of their own,
+  // and saves the id on them when nobody has it.
+  http.post(`${API}/telemetry-people/this-is`, member(async ({ db, request }) => {
+    const body = (await request.json()) as { attribute: string; id: string; person_id: string };
+    const person = db.people.find((p) => p.id === body.person_id && p.status !== "removed");
+    if (!person) return error(404, "not_found", "Not found.");
+    const id = body.id.trim().toLowerCase();
+    const holder = db.people.find((p) => p.email === id || p.other_ids.includes(id));
+    if (!holder) person.other_ids = [...person.other_ids, id].sort();
+    const t = db.telemetryPeople;
+    const rows = t.no_person.filter((u) => u.attribute === body.attribute && u.id.toLowerCase() === id);
+    const moved = rows.reduce((sum, u) => sum + u.messages, 0);
+    t.no_person = t.no_person.filter((u) => !rows.includes(u));
+    t.no_person_messages -= moved;
+    t.no_person_claims_refused -= rows.filter((u) => u.claims_token_holder).reduce((sum, u) => sum + u.messages, 0);
+    t.no_person_not_priced -= rows.reduce((sum, u) => sum + u.not_priced, 0);
+    t.no_person_cost = dec(rows.reduce((left, u) => left - Number(u.cost) * 1e9, Number(t.no_person_cost) * 1e9));
+    save(db);
+    return HttpResponse.json({ person: person.email, moved, before_cutoff: 0, id_saved: !holder || holder.id === person.id });
+  }, "org_manager")),
   // Mirrors POST /members/import: a header row with email and any of name,
   // role, other_ids and attribute names; nothing is written while a row has
   // an error.
   http.post(`${API}/members/import`, member(async ({ db, request }) => {
-    const body = (await request.json()) as { csv: string; preview?: boolean; send_invites?: boolean };
+    const body = (await request.json()) as { csv: string; preview?: boolean; send_invites?: boolean; columns?: Record<string, string> };
     const sendInvites = body.send_invites ?? true;
     const lines = body.csv.replace(/^\uFEFF/, "").split(/\r?\n/);
     const separator = (lines[0] ?? "").split(";").length > (lines[0] ?? "").split(",").length ? ";" : ",";
@@ -762,6 +784,21 @@ export const handlers = [
       return h;
     });
     if (!headers.includes("email") && headers.includes("userprincipalname")) { exported = true; headers[headers.indexOf("userprincipalname")] = "email"; }
+    // Columns read as another attribute; an org unit path is read as its last part.
+    const paths = new Set<string>();
+    for (const [rawColumn, rawAttribute] of Object.entries(body.columns ?? {})) {
+      const column = rawColumn.trim().toLowerCase();
+      const attribute = rawAttribute.trim().toLowerCase();
+      if (!attribute || attribute === column) continue;
+      if (headers.includes(attribute)) return error(400, "bad_request", `The file has a column "${attribute}" already: read "${column}" as another attribute, or leave it out.`);
+      const at = headers.indexOf(column);
+      if (at < 0) return error(400, "bad_request", `The file has no column "${column}".`);
+      headers[at] = attribute;
+      if (column === "org unit path") paths.add(attribute);
+    }
+    const lastPart = (path: string) => path.trim().replace(/\/+$/, "").split("/").pop()?.trim() ?? "";
+    // Values match those on record, and earlier rows', without regard to case.
+    const byCase = new Map(db.attributeValues.map((v) => [`${v.name}\u0000${v.key.toLowerCase()}`, v.key]));
     if (!headers.includes("email")) return error(400, "bad_request", "The file needs an email column, such as: email,name,team. A directory's export works too, such as Google Workspace's user download (Email Address [Required]) or Microsoft Entra's (mail).");
     const isStatus = (h: string) => h === "accountenabled" || (exported && (h === "status" || h === "new status"));
     const candidates = headers.filter((h) => h && !["email", "name", "role", "other_ids", "other ids", "first name", "last name", "userprincipalname"].includes(h) && !isStatus(h));
@@ -779,7 +816,11 @@ export const handlers = [
     }).map(({ line, cells }) => {
       const email = (cells.email || cells.userprincipalname || "").toLowerCase();
       const found = db.people.find((p) => p.email === email && p.status !== "removed");
-      const attributes = Object.fromEntries(columns.filter((c) => cells[c]).map((c) => [c, cells[c] ?? ""]));
+      const attributes = Object.fromEntries(columns.map((c) => [c, paths.has(c) ? lastPart(cells[c] ?? "") : (cells[c] ?? "")] as const).filter(([, v]) => v).map(([c, v]) => {
+        const keyed = `${c}\u0000${v.toLowerCase()}`;
+        if (!byCase.has(keyed)) byCase.set(keyed, v);
+        return [c, byCase.get(keyed) ?? v];
+      }));
       for (const [name, key] of Object.entries(attributes)) if (!db.attributeValues.some((v) => v.name === name && v.key === key)) newValues.add(`${name}: ${key}`);
       const otherIds = [...new Set([...(found?.other_ids ?? []), ...(cells.other_ids ?? cells["other ids"] ?? "").split(/[\s,;]+/).map((id) => id.toLowerCase()).filter((id) => id && id !== email)])].sort();
       const role = (cells.role ?? "").toLowerCase().replace(/[_-]/g, " ");

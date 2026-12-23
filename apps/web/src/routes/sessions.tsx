@@ -57,7 +57,7 @@ export function SessionsPage(): ReactNode {
         title="Check and submit"
         actions={
           <Button variant={mustSubmit ? "primary" : "secondary"} onClick={() => submit.mutate()} disabled={submit.isPending || !open.length}>
-            Submit {open.length ? `${String(open.length)} sessions` : ""}
+            Submit {open.length ? counted(open.length, "session") : ""}
           </Button>
         }
       />

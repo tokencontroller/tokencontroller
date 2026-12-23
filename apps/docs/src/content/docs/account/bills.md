@@ -50,6 +50,8 @@ One cloud account often holds on-demand calls and calls of other models too, so 
 
 The fee reaches only messages under the bill's contract. An agent that names no provider, such as Codex on an Azure deployment, sends messages that get no contract by themselves, because Token Controller never guesses the provider. When a named model has such messages in the bill's days, the card says how many and what they cost, and _Put them on_ adds an organization [rule](/attribute/rules#rule) after you confirm it: the signal `model` _is exactly_ the name, giving the bill's contract. The rule runs back over earlier messages too, and stays under _Rules_.
 
+The same goes for on-demand deployments that bought no capacity, such as Codex on an Azure Data Zone deployment `gpt51-dz`, on any pay-as-you-go bill: when you priced the name under the bill's provider alone ([a name a cloud gives a model](/account/price-table#names)), the card names its messages with no contract and offers _Put them on_ as well. Until then, their cost is in no contract's row of the report, and Cost and fees comes out above your bills.
+
 To see what the provisioned capacity was worth, price the provisioned model's name as the model it serves; see [Names a cloud gives a model](/account/price-table#names).
 
 ### By hand {#manual}

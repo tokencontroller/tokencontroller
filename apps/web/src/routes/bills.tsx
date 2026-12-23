@@ -337,6 +337,11 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
           )}
         </div>
         {provisioned && bill ? <FeeModels bill={bill} row={r} title={title} /> : null}
+        {r.priced_models_no_contract.length ? (
+          <div className="mt-4 flex flex-col gap-2 border-t border-line pt-3 text-small">
+            {r.priced_models_no_contract.map((found) => <ModelWithoutContract key={found.model} found={found} contract={r.contract} title={title} currency={r.currency} onDemand />)}
+          </div>
+        ) : null}
         {r.thin_base && provisioned ? (
           <div className="mt-4 [&>*]:mb-0">
             <Note tone="exception">
@@ -440,18 +445,20 @@ function FeeModels({ bill, row, title }: { bill: Bill; row: Reconciliation; titl
 }
 
 /**
- * Messages of a named model that have no contract, so the fixed fee cannot
- * reach them: their agent names no provider, as Codex does on an Azure
- * deployment. The provider is never guessed (ADR 0028); the card offers the
- * rule that puts the model on the bill's contract, and the org manager adds it.
+ * Messages of a model that have no contract: a provisioned model the bill
+ * names, so the fixed fee cannot reach them, or (`onDemand`) a model the
+ * price table prices under this bill's provider alone, such as an on-demand
+ * Azure deployment. Their agent names no provider, as Codex does on Azure.
+ * The provider is never guessed (ADR 0028); the card offers the rule that
+ * puts the model on the bill's contract, and the org manager adds it.
  */
-function ModelWithoutContract({ found, contract, title, currency }: { found: Reconciliation["fee_models_no_contract"][number]; contract: string; title: string; currency: string }) {
+function ModelWithoutContract({ found, contract, title, currency, onDemand = false }: { found: Reconciliation["fee_models_no_contract"][number]; contract: string; title: string; currency: string; onDemand?: boolean }) {
   const [open, setOpen] = useState(false);
   const them = found.messages === 1 ? "it" : "them";
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 text-exception">
       <span>
-        {counted(found.messages, "message")} of <span className="font-mono text-caption">{found.model}</span> (<SpendCost cost={found.cost} messages={found.messages} notPriced={found.not_priced} currency={currency} inline />) {found.messages === 1 ? "has" : "have"} no contract, so the fixed fee and this check leave {them} out. That happens when the agent names no provider, such as Codex on Azure.
+        {counted(found.messages, "message")} of <span className="font-mono text-caption">{found.model}</span> (<SpendCost cost={found.cost} messages={found.messages} notPriced={found.not_priced} currency={currency} inline />) {found.messages === 1 ? "has" : "have"} no contract, so {onDemand ? `this check and reports by contract leave ${them} out. The price table prices ${found.model} under this bill's provider alone, but the agent named no provider` : `the fixed fee and this check leave ${them} out. That happens when the agent names no provider`}, such as Codex on Azure.
       </span>
       <Button size="sm" onClick={() => setOpen(true)}>Put {them} on {title}</Button>
       {open ? <ModelRuleDialog model={found.model} contract={contract} title={title} onClose={() => setOpen(false)} /> : null}

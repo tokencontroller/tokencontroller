@@ -12,7 +12,7 @@ import { DataTable } from "@/components/ui/table";
 import { notify } from "@/components/ui/toast";
 import { downloadFile, toCsv } from "@/lib/csv";
 import { formatRange } from "@/lib/format";
-import { refreshAll } from "@/lib/queries";
+import { refreshAll, useMe } from "@/lib/queries";
 
 // Docs: Bills and reconciliation > CSV. Any bill can be uploaded as CSV: our
 // own columns (the bill schema), or the cost export of Bedrock, Vertex or
@@ -127,6 +127,8 @@ function formatSize(bytes: number): string {
 
 export function UploadCsvDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }): ReactNode {
   const [kind, setKind] = useState<Kind>("");
+  // A bill in another currency than the reporting one takes the day's rate when the file gives none; until rates load, none is known (onboarding round 9).
+  const reporting = useMe().organization.reporting_currency;
   const [month, setMonth] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const options: BillCsvFile = kind ? { cloud: kind, month } : {};
@@ -216,7 +218,7 @@ export function UploadCsvDialog({ open, onOpenChange }: { open: boolean; onOpenC
               { key: "contract", header: "Contract", cell: (b) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{b.contract}</span><span className="text-caption text-muted">{b.provider}</span></span> },
               { key: "range", header: "Range", cell: (b) => formatRange(b.from, b.to) },
               { key: "amount", header: "Amount", align: "right", cell: (b) => <Amount value={b.amount} currency={b.currency} /> },
-              { key: "rate", header: "Exchange rate", align: "right", cell: (b) => (b.exchange_rate ? <span className="num">{b.exchange_rate}</span> : <span className="text-muted">filled in</span>) },
+              { key: "rate", header: "Exchange rate", align: "right", cell: (b) => (b.exchange_rate ? <span className="num">{b.exchange_rate}</span> : <span className="text-muted">{b.currency === reporting ? "none needed" : "the day's rate, once known"}</span>) },
               ...(kind ? [{ key: "lines", header: "Usage lines", align: "right" as const, cell: (b: BillCsvBill) => <span className="num">{String(b.lines)}</span> }] : []),
               ...(kind && bills.some((b) => b.fee) ? [{ key: "fee", header: "Provisioned throughput", align: "right" as const, cell: (b: BillCsvBill) => (b.fee ? <Amount value={b.fee} currency={b.currency} /> : <span className="text-muted">none</span>) }] : []),
               { key: "standing", header: "Against the bill in force", cell: (b) => <StandingCell standing={standingOf(b)} /> },
