@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT email, sign_up_organization_name, sign_up_person_name,\n                  sign_up_reporting_currency, sign_up_manages,\n                  poll_hash IS NOT NULL AS \"local_tool!\", invite_person_id\n           FROM sign_in_links\n           WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()\n           FOR UPDATE",
+  "query": "SELECT email, sign_up_organization_name, sign_up_person_name,\n                  sign_up_reporting_currency, sign_up_manages,\n                  poll_hash IS NOT NULL AS \"local_tool!\"\n           FROM sign_in_links\n           WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()\n           FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -63,17 +63,6 @@
         "name": "local_tool!",
         "type_info": "Bool",
         "origin": "Expression"
-      },
-      {
-        "ordinal": 6,
-        "name": "invite_person_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "sign_in_links",
-            "name": "invite_person_id"
-          }
-        }
       }
     ],
     "parameters": {
@@ -87,9 +76,8 @@
       true,
       true,
       true,
-      null,
-      true
+      null
     ]
   },
-  "hash": "b9ec6bfbebb48a5af0aaa045a79a09c6e153686f2b5485d4120198cfaccd362d"
+  "hash": "cad57f76629b292f4ec4f805ed08477caced22813d7760a1d3cf7b9db4127be7"
 }

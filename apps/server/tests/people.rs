@@ -678,24 +678,11 @@ async fn without_a_mail_server_a_shown_link_counts_as_invited(pool: PgPool) {
     assert_ne!(invited.json["member"]["invite_link_shown_at"], Value::Null);
 }
 
-/// Posts the Sign in button's form for a link token, as a browser does.
-async fn press_sign_in(app: &Router, token: &str) -> TestResult<(StatusCode, bool)> {
-    let request = Request::builder()
-        .method(Method::POST)
-        .uri("/api/v1/sign-in/link")
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(format!("token={token}")))?;
-    let response = app.clone().oneshot(request).await?;
-    let cookie = response.headers().get(header::SET_COOKIE).is_some();
-    Ok((response.status(), cookie))
-}
-
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
-async fn without_a_mail_server_the_shown_link_signs_the_person_in_once(pool: PgPool) {
-    // Self-hosting without TC_SMTP_URL (onboarding round 9): the shown
-    // link only asked for a mail that never came, then said it was sent.
-    // Now it is a sign-in link: the Sign in button signs them in, once,
-    // and it works for 7 days.
+async fn without_a_mail_server_the_invite_page_says_so(pool: PgPool) {
+    // Self-hosting without TC_SMTP_URL (onboarding round 9): the invite
+    // page offered to email a sign-in link that never came. Now it says
+    // that no mail can go out.
     let app = app(&pool);
     let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
         .await
@@ -712,46 +699,7 @@ async fn without_a_mail_server_the_shown_link_signs_the_person_in_once(pool: PgP
     assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
     assert_eq!(invited.json["no_mail_server"], true);
     let url = invited.json["invite_url"].as_str().unwrap();
-    let token = url
-        .strip_prefix("http://localhost:8080/api/v1/sign-in/link?token=")
-        .unwrap();
-    let hours: i64 = sqlx::query_scalar(
-        "SELECT round(extract(epoch FROM expires_at - created_at) / 3600)::int8 FROM sign_in_links WHERE email = 'anna@fernhill.example'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(hours, 7 * 24);
-    // Opening it uses nothing: a mail scanner may open it first.
-    let page = send(
-        &app,
-        Method::GET,
-        &format!("/api/v1/sign-in/link?token={token}"),
-        "",
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(page.status, StatusCode::OK);
-    assert!(page.text.contains("anna@fernhill.example"), "{}", page.text);
-    assert_eq!(
-        press_sign_in(&app, token).await.unwrap(),
-        (StatusCode::SEE_OTHER, true)
-    );
-    assert_eq!(
-        press_sign_in(&app, token).await.unwrap(),
-        (StatusCode::GONE, false)
-    );
-    let members = send(&app, Method::GET, "/api/v1/members", &priya, None)
-        .await
-        .unwrap();
-    let anna = member(&members.json, "anna@fernhill.example").unwrap();
-    assert_eq!(anna["status"], "joined", "{anna}");
-    // The invite's own page says it cannot mail a link here.
-    let code: String = sqlx::query_scalar("SELECT code FROM invites LIMIT 1")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let code = url.strip_prefix("http://localhost:8080/i/").unwrap();
     let invite = send(
         &app,
         Method::GET,
@@ -762,116 +710,5 @@ async fn without_a_mail_server_the_shown_link_signs_the_person_in_once(pool: PgP
     .await
     .unwrap();
     assert_eq!(invite.json["no_mail_server"], true, "{}", invite.text);
-}
-
-/// The token in a link an invite showed.
-fn link_token(invited: &Value) -> TestResult<String> {
-    let url = invited["invite_url"].as_str().ok_or("no invite_url")?;
-    let token = url
-        .split_once("?token=")
-        .ok_or_else(|| format!("not a sign-in link: {url}"))?
-        .1;
-    Ok(token.to_owned())
-}
-
-#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
-async fn a_shown_invite_link_signs_in_only_its_member_and_ends_with_them(pool: PgPool) {
-    // Review of the round-9 fix: a shown link lasts 7 days, so it must not
-    // outlive the member it was shown for, nor sign the same address into
-    // another organization on the instance.
-    let app = app(&pool);
-    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
-        .await
-        .unwrap();
-    let first = send(
-        &app,
-        Method::POST,
-        "/api/v1/members",
-        &priya,
-        Some(json!({"email": "sam@shared.example"})),
-    )
-    .await
-    .unwrap();
-    assert_eq!(first.status, StatusCode::CREATED, "{}", first.text);
-    let first_token = link_token(&first.json).unwrap();
-    let sam = first.json["member"]["id"].as_str().unwrap().to_owned();
-    // Showing the link again replaces the first one.
-    let again = send(
-        &app,
-        Method::POST,
-        &format!("/api/v1/members/{sam}/invite"),
-        &priya,
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
-    let kept_token = link_token(&again.json).unwrap();
-    assert_eq!(
-        press_sign_in(&app, &first_token).await.unwrap(),
-        (StatusCode::GONE, false)
-    );
-    // Removed without the service's own removal, so the link survives and
-    // only its tie to Sam of Fernhill stands between it and Oakridge.
-    sqlx::query("UPDATE people SET removed_at = now() WHERE email = 'sam@shared.example'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let omar = organization(&pool, "Oakridge Tools", "omar@oakridge.example")
-        .await
-        .unwrap();
-    let joined = send(
-        &app,
-        Method::POST,
-        "/api/v1/members",
-        &omar,
-        Some(json!({"email": "sam@shared.example"})),
-    )
-    .await
-    .unwrap();
-    assert_eq!(joined.status, StatusCode::CREATED, "{}", joined.text);
-    assert_eq!(
-        press_sign_in(&app, &kept_token).await.unwrap(),
-        (StatusCode::GONE, false)
-    );
-    // Oakridge's own link works, once, and signing in drops any other.
-    let oakridge_token = link_token(&joined.json).unwrap();
-    assert_eq!(
-        press_sign_in(&app, &oakridge_token).await.unwrap(),
-        (StatusCode::SEE_OTHER, true)
-    );
-    // Removing a member deletes the links shown for them.
-    let lea = send(
-        &app,
-        Method::POST,
-        "/api/v1/members",
-        &omar,
-        Some(json!({"email": "lea@oakridge.example"})),
-    )
-    .await
-    .unwrap();
-    let lea_id = lea.json["member"]["id"].as_str().unwrap().to_owned();
-    let removed = send(
-        &app,
-        Method::DELETE,
-        &format!("/api/v1/members/{lea_id}"),
-        &omar,
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(removed.status.is_success(), "{}", removed.text);
-    let left: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sign_in_links WHERE email = 'lea@oakridge.example'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(left, 0);
-    assert_eq!(
-        press_sign_in(&app, &link_token(&lea.json).unwrap())
-            .await
-            .unwrap(),
-        (StatusCode::GONE, false)
-    );
+    assert_eq!(invite.json["email"], "anna@fernhill.example");
 }

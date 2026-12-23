@@ -28,10 +28,6 @@ use crate::{AppState, Config};
 
 /// How long a sign-in link works.
 pub const LINK_MINUTES: i64 = 15;
-/// How long the sign-in link an invite shows works, on a service with no
-/// mail server: the org manager passes it on by hand, which takes longer
-/// than a mail.
-pub const INVITE_LINK_DAYS: i64 = 7;
 /// How many links one address may ask for within [`LINK_MINUTES`].
 const LINKS_PER_WINDOW: i64 = 5;
 /// How many mails the service sends per hour to addresses that belong to no
@@ -278,61 +274,6 @@ async fn new_link(
     .execute(db)
     .await?;
     Ok(NewLink { secret, poll })
-}
-
-/// The link an invite shows on a service with no mail server, which the
-/// org manager passes on by hand: a sign-in link for the invited member
-/// that works once, for [`INVITE_LINK_DAYS`] days. Opening it shows the
-/// Sign in button, like every link; pressing it signs them in.
-///
-/// The link is tied to the member: it signs in only that person of that
-/// organization, so a link kept after they were removed never signs the
-/// same address in elsewhere. Showing the link again deletes the earlier
-/// one; so do signing in and being removed ([`drop_invite_links`]).
-///
-/// # Errors
-///
-/// A database error, or no randomness for the secret.
-pub async fn invite_link(
-    db: &PgPool,
-    config: &Config,
-    person_id: Uuid,
-    email: &str,
-) -> Result<String, ApiError> {
-    let minutes = INVITE_LINK_DAYS
-        .checked_mul(24 * 60)
-        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("invite link lifetime overflows")))?;
-    let mut tx = db.begin().await?;
-    drop_invite_links(&mut tx, person_id).await?;
-    let secret = new_secret(secret::LINK, config)?;
-    sqlx::query!(
-        r#"INSERT INTO sign_in_links (token_hash, email, invite_person_id, expires_at)
-           VALUES ($1, $2, $3, now() + make_interval(mins => $4::bigint::int))"#,
-        secret.hash,
-        email,
-        person_id,
-        minutes
-    )
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(link_url(config, &secret.token))
-}
-
-/// Deletes the unused links invites showed for a member: when they are
-/// removed, sign in, or are shown a new link.
-///
-/// # Errors
-///
-/// A database error.
-pub async fn drop_invite_links(tx: &mut PgConnection, person_id: Uuid) -> Result<(), ApiError> {
-    sqlx::query!(
-        "DELETE FROM sign_in_links WHERE invite_person_id = $1 AND used_at IS NULL",
-        person_id
-    )
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
 }
 
 /// A sign-in link for a member, as `tokencontroller sign-in-link` prints it:
@@ -764,7 +705,7 @@ async fn consume_link(
     let Some(link) = sqlx::query!(
         r#"SELECT email, sign_up_organization_name, sign_up_person_name,
                   sign_up_reporting_currency, sign_up_manages,
-                  poll_hash IS NOT NULL AS "local_tool!", invite_person_id
+                  poll_hash IS NOT NULL AS "local_tool!"
            FROM sign_in_links
            WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
            FOR UPDATE"#,
@@ -795,14 +736,6 @@ async fn consume_link(
     )
     .fetch_optional(&mut *tx)
     .await?;
-    // An invite's link signs in only the member it was shown for.
-    let member = member.filter(|member| {
-        link.invite_person_id
-            .is_none_or(|invited| invited == member.id)
-    });
-    if link.invite_person_id.is_some() && member.is_none() {
-        return Ok(Used::Gone);
-    }
     let signed_in = match (member, stored, how) {
         (Some(member), _, Use::AsSent) => {
             sqlx::query!(
@@ -834,7 +767,6 @@ async fn consume_link(
     )
     .execute(&mut *tx)
     .await?;
-    drop_invite_links(&mut *tx, signed_in.person_id).await?;
     Ok(if link.local_tool {
         Used::LocalTool(signed_in)
     } else {
@@ -1156,7 +1088,7 @@ fn new_secret(prefix: &str, config: &Config) -> Result<secret::Secret, ApiError>
 
 fn expired_text(config: &Config) -> String {
     format!(
-        r#"<p>The link was already used, or it has expired: a sign-in link works for {LINK_MINUTES} minutes, one an invite shows for {INVITE_LINK_DAYS} days. <a href="{}/">Ask for a new one</a>.</p>"#,
+        r#"<p>The link was already used, or it is older than {LINK_MINUTES} minutes. <a href="{}/">Ask for a new one</a>.</p>"#,
         escape_html(&config.public_url)
     )
 }

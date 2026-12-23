@@ -7526,7 +7526,7 @@
           },
           "no_mail_server": {
             "type": "boolean",
-            "description": "Whether this service has no mail server, so it cannot mail a\nsign-in link: the person asks whoever invited them for theirs."
+            "description": "Whether this service has no mail server (`TC_SMTP_URL`), so it\ncannot mail a sign-in link: whoever runs it prints one with\n`tokencontroller sign-in-link`."
           },
           "organization_name": {
             "type": "string"
@@ -7544,7 +7544,7 @@
         "properties": {
           "invite_url": {
             "type": "string",
-            "description": "Opens sign-in with the email filled in; `tc connect` takes it too.\nOn a service with no mail server, a sign-in link instead: it signs\nthe person in, once, within 7 days, and showing it again makes a\nnew one."
+            "description": "Opens sign-in with the email filled in; `tc connect` takes it too."
           },
           "member": {
             "$ref": "#/components/schemas/MemberView"
