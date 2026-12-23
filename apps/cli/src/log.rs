@@ -681,6 +681,9 @@ pub struct SessionView {
     pub cost: Option<Money>,
     pub count_errors: usize,
     pub not_priced_models: Vec<String>,
+    /// Messages under no contract: the web app's Check and submit asks
+    /// which contract they are under.
+    pub no_contract: usize,
     pub reported_cost: Option<Money>,
     pub summary: Option<String>,
     pub facts: SessionFacts,
@@ -721,6 +724,8 @@ struct Folded<'a> {
     currency: Currency,
     lines: BTreeMap<(SessionId, MessageId), Vec<&'a tokencontroller_core::state::Line>>,
     costs: BTreeMap<(SessionId, MessageId), tokencontroller_core::MessageCost>,
+    /// The messages the fold gave no contract.
+    uncontracted: BTreeSet<(SessionId, MessageId)>,
     splits: BTreeMap<&'a SplitTarget, &'a Split>,
     rules: Vec<&'a Rule>,
 }
@@ -745,6 +750,12 @@ impl<'a> Folded<'a> {
                 .push(line);
         }
         Ok(Self {
+            uncontracted: state
+                .message_costs()
+                .iter()
+                .filter(|line| line.contract.is_none())
+                .map(|line| (line.session_id.clone(), line.message_id.clone()))
+                .collect(),
             state,
             person: TagValue::new(PERSON)?,
             currency: state.currency(),
@@ -833,6 +844,14 @@ impl<'a> Folded<'a> {
             }
         }
         rejected.map_or(Status::Submitted, Status::Rejected)
+    }
+
+    /// How many of the messages the fold gave no contract.
+    fn no_contract(&self, messages: &[&tokencontroller_core::state::Recorded<Message>]) -> usize {
+        messages
+            .iter()
+            .filter(|message| self.uncontracted.contains(&message.value.key()))
+            .count()
     }
 
     fn view(
@@ -925,6 +944,7 @@ impl<'a> Folded<'a> {
             cost,
             count_errors,
             not_priced_models,
+            no_contract: self.no_contract(messages),
             reported_cost: reported,
             summary: first.value.session.summary.clone(),
             facts: first.value.session.clone(),
@@ -1013,6 +1033,16 @@ fn describe_assignment(
                 state.values(),
             );
             let mut names: Vec<&str> = given.values().map(|(rule, _)| rule.name.as_str()).collect();
+            // A feature no rule of the organization's or the person's gave
+            // came from a shipped rule on the feature key.
+            if line.assigned.contains(&TagName::feature())
+                && !given.contains_key(&TagName::feature())
+                && !message.tags.contains(&TagName::feature())
+                && let Some((shipped, _)) =
+                    tokencontroller_core::rules::shipped_feature(message, state.values())
+            {
+                names.push(shipped);
+            }
             names.dedup();
             if names.is_empty() {
                 "rule".to_owned()

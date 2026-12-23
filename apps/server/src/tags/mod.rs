@@ -612,6 +612,60 @@ pub fn contract_terms_view(
     views
 }
 
+/// The values of `names` that `person` may not view, with only what
+/// splitting needs: the key and the defaults, with the values those
+/// defaults bring in turn. A rule that sets "the key found", and the
+/// shipped rules on a feature key, give a value only when it is on record,
+/// so a local tool needs every key a rule may find to split the person's
+/// own messages as the service does (ADR 0049); their titles,
+/// descriptions and sources stay hidden. Also returns the contracts those
+/// defaults bring, for [`contract_terms_view`].
+#[must_use]
+pub fn rule_values_view(
+    log: &Log,
+    fold: &Fold,
+    person: &TagValue,
+    names: &[TagName],
+) -> (Vec<TagValueView>, Vec<TagValue>) {
+    let contract = TagName::contract();
+    let mut wanted: std::collections::BTreeSet<(TagName, TagValue)> =
+        std::collections::BTreeSet::new();
+    for record in fold.values().tag_values() {
+        if !names.contains(&record.name)
+            || may_view(fold, person, &record.name, &record.key, &record.defaults)
+        {
+            continue;
+        }
+        for (name, key) in closed(fold, &record.name, &record.key, &record.defaults).iter() {
+            wanted.insert((name.clone(), key.clone()));
+        }
+    }
+    let mut views = Vec::new();
+    let mut contracts = Vec::new();
+    for (name, key) in wanted {
+        if name == contract {
+            contracts.push(key);
+            continue;
+        }
+        let Some(record) = fold.values().tag_value(&name, &key) else {
+            continue;
+        };
+        if may_view(fold, person, &record.name, &record.key, &record.defaults) {
+            continue;
+        }
+        if let Some(event) = live_value_event(log, &record.name, &record.key) {
+            let mut view = TagValueView::of(event, record);
+            view.title = None;
+            view.description = None;
+            view.source_id = None;
+            view.source_status = None;
+            view.contract = None;
+            views.push(view);
+        }
+    }
+    (views, contracts)
+}
+
 /// Tag names with their values. Values are those the caller may view.
 #[utoipa::path(
     get,

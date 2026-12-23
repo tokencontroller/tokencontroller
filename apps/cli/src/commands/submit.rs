@@ -275,9 +275,24 @@ pub fn run(app: &mut App<'_>, tags: &[String], signals: &[String]) -> Result<()>
         for (session, answer) in part.iter().zip(&saved) {
             if !answer.unknown_tags.is_empty() {
                 eprintln!(
-                    "tc: session {}: no tag value yet for {}; someone with assign can add it",
+                    "tc: session {}: {} {} new, and counted as sent; someone with assign can add {} under Tags to give {} defaults",
                     session.number,
-                    answer.unknown_tags.join(", ")
+                    answer.unknown_tags.join(", "),
+                    if answer.unknown_tags.len() == 1 {
+                        "is"
+                    } else {
+                        "are"
+                    },
+                    if answer.unknown_tags.len() == 1 {
+                        "it"
+                    } else {
+                        "them"
+                    },
+                    if answer.unknown_tags.len() == 1 {
+                        "it"
+                    } else {
+                        "them"
+                    },
                 );
             }
         }
@@ -327,11 +342,10 @@ pub fn run(app: &mut App<'_>, tags: &[String], signals: &[String]) -> Result<()>
             }),
         );
     }
-    let count = open.len();
-    let noun = if count == 1 { "session" } else { "sessions" };
     writeln!(
         app.out,
-        "{what} · {count} {noun} · {} · {share}% on features",
+        "{what} · {} · {} · {share}% on features",
+        output::counted(u64::try_from(open.len()).unwrap_or(u64::MAX), "session"),
         output::display(total)
     )?;
     Ok(())

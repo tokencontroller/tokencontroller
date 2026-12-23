@@ -254,7 +254,7 @@ fn looks_like_regex(value: &str) -> bool {
 pub fn describe(rule: &Rule) -> String {
     match &rule.then {
         Then::Tag { name, key } => format!("{} → {name}={key}", rule.name),
-        Then::KeyOf { name } => format!("{} → {name}=$1", rule.name),
+        Then::KeyOf { name } => format!("{} → {name}: the key found", rule.name),
     }
 }
 
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(captured.pattern.key_in("KD-12-x"), Some("KD-12"));
         assert_eq!(
             describe(&captured),
-            r"branch matches ^(KD-\d+) → feature=$1"
+            r"branch matches ^(KD-\d+) → feature: the key found"
         );
         let config = parse_words(&context, &words("config:client is acme client=acme")).unwrap();
         assert_eq!(config.signal, Signal::Config("client".into()));
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(title.signal, Signal::PullRequestTitle);
         assert_eq!(
             describe(&title),
-            r"pull-request matches (KD-\d+) → feature=$1"
+            r"pull-request matches (KD-\d+) → feature: the key found"
         );
         let prompts = parse_words(&context, &words("feature is KD-1 purpose=spike")).unwrap();
         assert_eq!(prompts.signal, Signal::PromptKeys);

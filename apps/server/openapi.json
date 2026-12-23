@@ -6288,7 +6288,7 @@
             "items": {
               "$ref": "#/components/schemas/TagValueView"
             },
-            "description": "The tag values you may view, and the contracts your rules set with\ntheir provider and kind only, so a local tool prices them as the\nservice does."
+            "description": "The tag values you may view; the values a rule may find that you may\nnot view, with their key and defaults only, so a local tool splits as\nthe service does; and the contracts your rules or those defaults set,\nwith their provider and kind only, so it prices them alike."
           }
         }
       },

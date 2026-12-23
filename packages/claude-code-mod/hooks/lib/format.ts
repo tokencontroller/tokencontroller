@@ -2,14 +2,21 @@ import type { Report, ReportRow, ReviewRow, Status, Submitted } from './tc.ts'
 
 const SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', GBP: '£' }
 
-/** `$212`, `$41.87`: whole units from 100 up, cents below. */
+/**
+ * `$212`, `$41.87`: whole units from 100 up, cents below. A cost under half
+ * a cent keeps two significant digits, such as `$0.00017`, as the web app
+ * and `tc` show it, so a small cost never reads as no cost.
+ */
 export function money(amount: number, currency: string, exact = false): string {
   const symbol = SYMBOLS[currency]
   const digits = exact || Math.abs(amount) < 100 ? 2 : 0
-  const text = amount.toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })
+  const small = amount !== 0 && Math.abs(amount) < 0.005
+  const text = small
+    ? amount.toLocaleString('en-US', { maximumSignificantDigits: 2, maximumFractionDigits: 20 })
+    : amount.toLocaleString('en-US', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      })
   return symbol === undefined ? `${text} ${currency}` : `${symbol}${text}`
 }
 
@@ -106,6 +113,8 @@ export function assignedLine(row: ReviewRow): string {
   const parts: string[] = []
   if (row.assignedBy !== null) parts.push(row.assignedBy)
   if (row.label !== null) parts.push(row.label)
+  if ((row.noContract ?? 0) > 0)
+    parts.push('no contract: say which in the web app, Check and submit')
   return parts.join(' · ') || 'no rule matched'
 }
 

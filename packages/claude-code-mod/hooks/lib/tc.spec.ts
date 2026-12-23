@@ -82,6 +82,7 @@ test('reads the review list', () => {
       rejectedReason: null,
       assignedBy: 'rule: key in branch',
       label: 'direct',
+      noContract: 0,
       splits: [{ fraction: 1, tags: { feature: 'KD-214', team: 'web' } }],
     },
   ])
