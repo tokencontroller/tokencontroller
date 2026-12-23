@@ -241,6 +241,13 @@ pub struct ReconciliationView {
     /// Codex on an Azure deployment; a rule on the signal `model` gives
     /// them the bill's contract. Empty otherwise.
     pub fee_models_no_contract: Vec<FeeModelNoContract>,
+    /// Models that the price table prices under the bill's provider and no
+    /// other, whose messages in the bill's range name no provider and have
+    /// no contract, such as an on-demand Azure deployment Codex calls.
+    /// The provider is never guessed: a rule on the signal `model` gives
+    /// them the bill's contract. A model the fee names is in
+    /// `fee_models_no_contract` instead.
+    pub priced_models_no_contract: Vec<FeeModelNoContract>,
 }
 
 /// The messages of one provisioned model a bill names that have no
@@ -745,19 +752,27 @@ async fn reconcile(
     let fee_base = fold
         .fee_base(&in_core)
         .map_err(|error| ApiError::Internal(error.into()))?;
-    let fee_models_no_contract = fold
-        .fee_models_without_contract(&in_core)
-        .map_err(|error| ApiError::Internal(error.into()))?
-        .into_iter()
-        .map(|found| {
-            Ok(FeeModelNoContract {
-                model: found.model,
-                messages: found.messages,
-                not_priced: found.not_priced,
-                cost: out(found.cost)?,
+    let views = |found: Vec<tokencontroller_core::ModelWithoutContract>| {
+        found
+            .into_iter()
+            .map(|found| {
+                Ok(FeeModelNoContract {
+                    model: found.model,
+                    messages: found.messages,
+                    not_priced: found.not_priced,
+                    cost: out(found.cost)?,
+                })
             })
-        })
-        .collect::<Result<Vec<_>, ApiError>>()?;
+            .collect::<Result<Vec<_>, ApiError>>()
+    };
+    let fee_models_no_contract = views(
+        fold.fee_models_without_contract(&in_core)
+            .map_err(|error| ApiError::Internal(error.into()))?,
+    )?;
+    let priced_models_no_contract = views(
+        fold.priced_models_without_contract(&in_core)
+            .map_err(|error| ApiError::Internal(error.into()))?,
+    )?;
     let (message_count, not_priced_messages) =
         message_counts(fold, &reconciliation.contract, bill.range);
     let thin_base = match (reconciliation.fee, fee_base) {
@@ -791,6 +806,7 @@ async fn reconcile(
         fee_base: fee_base.map(out).transpose()?,
         thin_base,
         fee_models_no_contract,
+        priced_models_no_contract,
         message_count,
         not_priced_messages,
     }))

@@ -144,7 +144,7 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
   // A typeahead, not a list of every member: type part of a name.
   await row.getByLabel("Whose is tom-lindqvist").filter({ visible: true }).fill("lindqvist");
   await row.getByRole("button", { name: "This is Tom Lindqvist" }).filter({ visible: true }).click();
-  await expect(page.getByText("Moved to Tom Lindqvist")).toBeVisible();
+  await expect(page.getByText("2 messages moved to Tom Lindqvist")).toBeVisible();
   await expect(ids.getByText("tom-lindqvist")).toHaveCount(0);
   const claims = page.getByRole("table", { name: "Ids that named someone" });
   // One machine sent it: shown plainly, with no warning (onboarding round 8).
@@ -160,14 +160,30 @@ test("an org manager says whose a no-person id is", async ({ page }) => {
 });
 
 // Docs: Telemetry push, the helper script. The shared token cannot name a
-// member with a token of their own: the claim stays on no person, flagged.
-test("a claim through the shared token on someone with their own token stays on no person", async ({ page }) => {
+// member with a token of their own: the claim stays on no person, flagged,
+// until an org manager says whose it is (onboarding round 9).
+test("a claim through the shared token on someone with their own token stays until an org manager moves it", async ({ page }) => {
   await signIn(page, "nadia");
   await openFromMenu(page, "People");
-  const row = page.getByRole("table", { name: "Ids on no person" }).locator("tr").filter({ hasText: "p.raman@kestrel.example" });
+  const ids = page.getByRole("table", { name: "Ids on no person" });
+  const row = ids.locator("tr").filter({ hasText: "p.raman@kestrel.example" });
   await expect(row.getByText("claimed through the shared token").filter({ visible: true })).toBeVisible();
-  await expect(row.getByText("Priya Raman has a token of their own").filter({ visible: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: /^This is/ })).toHaveCount(0);
+  await expect(row.getByText("Priya Raman has a token of their own, so only you can say these are theirs.").filter({ visible: true })).toBeVisible();
+  await row.getByRole("button", { name: "This is Priya Raman" }).filter({ visible: true }).click();
+  await expect(page.getByText("1 message moved to Priya Raman")).toBeVisible();
+  await expect(ids.getByText("p.raman@kestrel.example")).toHaveCount(0);
+});
+
+// Docs: People, import from a file. The import button counts the invites it sends.
+test("an import says how many invites it sends", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "People");
+  await page.getByRole("button", { name: "Import people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import people" });
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("email,team\nzoe@kestrel.example,web\nomar@kestrel.example,web\n") });
+  await expect(dialog.getByRole("button", { name: "Import and send 2 invites" })).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Email each new person an invite" }).click();
+  await expect(dialog.getByRole("button", { name: "Import", exact: true })).toBeVisible();
 });
 
 // Docs: Telemetry push, a gateway token. A Claude apps gateway's sign-in

@@ -870,13 +870,15 @@ async fn a_provisioned_deployments_messages_without_a_contract_are_named_until_a
             .ok(StatusCode::CREATED)?;
         let contract = text(&bill, "contract").to_owned();
         assert_eq!(bill["reconciliation"]["fee_models_no_contract"], json!([]));
+        // Before the deployment is named, the card offers the rule all the
+        // same: the name is priced under Azure alone.
+        let ptu = json!([{"model": "gpt51-ptu", "messages": 1, "not_priced": 0, "cost": "1.26"}]);
+        assert_eq!(bill["reconciliation"]["priced_models_no_contract"], ptu);
         let named = name_ptu(&k, text(&bill, "id")).await?;
         let check = &named["reconciliation"];
         assert_eq!(check["covered"], "0.00");
-        assert_eq!(
-            check["fee_models_no_contract"],
-            json!([{"model": "gpt51-ptu", "messages": 1, "not_priced": 0, "cost": "1.26"}])
-        );
+        assert_eq!(check["fee_models_no_contract"], ptu);
+        assert_eq!(check["priced_models_no_contract"], json!([]));
         // The rule the card offers: every message of the deployment on the
         // bill's contract.
         k.post(
@@ -893,6 +895,84 @@ async fn a_provisioned_deployments_messages_without_a_contract_are_named_until_a
         let check = &named["reconciliation"];
         assert_eq!(check["covered"], "1.26");
         assert_eq!(check["fee_models_no_contract"], json!([]));
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_on_demand_deployment_priced_under_the_bills_provider_is_named_until_a_rule(
+    pool: PgPool,
+) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        // Onboarding round 9 (EU enterprise on Azure): Codex on the
+        // on-demand Data Zone deployment gpt51-dz names no provider, so its
+        // message has no contract and Cost and fees overshot the bills by
+        // its cost. Priced under azure_foundry alone, the bill's card names
+        // it and offers the same rule as for a provisioned deployment.
+        k.post(
+            &k.nadia,
+            "/price-table/rows",
+            json!({
+                "provider": "azure_foundry", "model": "gpt51-dz", "kind": "input",
+                "price_per_million": "1.375", "valid_from": "2026-01-01"
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        k.post(
+            &k.mara,
+            "/token-entries",
+            json!({
+                "agent_harness": "codex", "session_id": "codex-dz", "model": "gpt51-dz",
+                "started_at": "2026-03-20T09:00:00Z", "ended_at": "2026-03-20T09:05:00Z",
+                "tokens": {"input": 1_000_000},
+                "messages": [{
+                    "message_id": "codex-dz-m1", "at": "2026-03-20T09:00:00Z",
+                    "tokens": {"input": 1_000_000}
+                }]
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let bill = k
+            .post(
+                &k.nadia,
+                "/bills",
+                json!({
+                    "provider": "azure_foundry", "from": "2026-03-01", "to": "2026-03-31",
+                    "amount": "1.38", "currency": "USD"
+                }),
+            )
+            .await?
+            .ok(StatusCode::CREATED)?;
+        let contract = text(&bill, "contract").to_owned();
+        let check = &bill["reconciliation"];
+        assert_eq!(check["messages"], "0.00");
+        assert_eq!(
+            check["priced_models_no_contract"],
+            json!([{"model": "gpt51-dz", "messages": 1, "not_priced": 0, "cost": "1.38"}])
+        );
+        k.post(
+            &k.nadia,
+            "/rules",
+            json!({
+                "name": "gpt51-dz on the Azure bill", "signal": "model",
+                "pattern": "^gpt51-dz$", "tag_name": "contract", "key": contract
+            }),
+        )
+        .await?
+        .ok(StatusCode::CREATED)?;
+        let bills = k.get(&k.nadia, "/bills").await?.ok(StatusCode::OK)?;
+        let check = bills
+            .as_array()
+            .and_then(|bills| bills.iter().find(|b| b["id"] == bill["id"]))
+            .map(|b| &b["reconciliation"])
+            .ok_or("bill")?;
+        assert_eq!(check["messages"], "1.38");
+        assert_eq!(check["priced_models_no_contract"], json!([]));
         Ok(())
     }
     .await;

@@ -407,6 +407,51 @@ impl State {
         let contract = self.contract_of_bill(bill);
         let terms = self.contracts().get(&contract);
         let models = provisioned_models(bill, terms).unwrap_or_default();
+        self.without_contract(bill, |_, name| models.iter().any(|model| model == name))
+    }
+
+    /// The messages in a bill's range that have no contract and no
+    /// provider, of each model the price table prices under the bill's
+    /// provider and no other, one entry per model: an on-demand cloud
+    /// deployment such as Codex on an Azure deployment priced under
+    /// `azure_foundry`. The provider is never guessed (ADR 0028): the
+    /// bill's card names these and offers a rule, as for a provisioned
+    /// model. A model the bill's fee names is left out: its own list has
+    /// it. Empty for a flat contract's bill: a seat plan never takes
+    /// metered usage (ADR 0045).
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] if a sum does not fit.
+    pub fn priced_models_without_contract(
+        &self,
+        bill: &Bill,
+    ) -> Result<Vec<ModelWithoutContract>, MoneyError> {
+        let contract = self.contract_of_bill(bill);
+        let terms = self.contracts().get(&contract);
+        // A seat plan never pays for usage the price table prices (ADR 0045).
+        let Some(provisioned) = provisioned_models(bill, terms) else {
+            return Ok(Vec::new());
+        };
+        let provider = bill.provider.as_str();
+        self.without_contract(bill, |line, name| {
+            if line.model.provider.is_some() || provisioned.iter().any(|model| model == name) {
+                return false;
+            }
+            let providers = self
+                .prices()
+                .providers_of(&line.model.model, crate::price::date_of(line.at));
+            providers.len() == 1 && providers.contains(provider)
+        })
+    }
+
+    /// The messages with no contract in a bill's range that `keep` takes,
+    /// given the line and its model in lower case, one entry per model.
+    fn without_contract(
+        &self,
+        bill: &Bill,
+        keep: impl Fn(&Line, &str) -> bool,
+    ) -> Result<Vec<ModelWithoutContract>, MoneyError> {
         let mut found: BTreeMap<String, ModelWithoutContract> = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
         for line in self
@@ -415,7 +460,7 @@ impl State {
             .filter(|line| line.contract().is_none() && bill.range.contains_moment(line.at))
         {
             let name = line.model.model.to_lowercase();
-            if !models.contains(&name) {
+            if !keep(line, &name) {
                 continue;
             }
             let entry = found.entry(name).or_insert_with(|| ModelWithoutContract {
@@ -1376,6 +1421,108 @@ mod tests {
                 not_priced: 1,
                 cost: usd("0"),
             }]
+        );
+    }
+
+    /// A row of the organization's own pricing `model` under `provider`
+    /// at 10 a million.
+    fn own_price(id: &str, provider: &str, model: &str) -> Event {
+        Event::new(
+            id,
+            JANUARY,
+            Record::PriceRow(PriceRow {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                kind: TokenKind::INPUT,
+                per_million: usd("10"),
+                valid_from: date!(2026 - 01 - 01),
+                source: PriceSource::Organization,
+                contract: None,
+                attribute: None,
+            }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_on_demand_model_priced_under_the_bills_provider_alone_is_named() {
+        // Two contracts of anthropic, so no message falls back onto one.
+        // gpt51-dz is priced under anthropic only, gpt-shared under
+        // anthropic and openai, gpt51-ptu is the provisioned model the
+        // bill names, other-model has no price.
+        let mut events = world(Some(flat(None, None)));
+        for (id, at, model, millions) in [
+            ("c1", datetime!(2026-03-05 10:00 UTC), "gpt51-dz", 1),
+            ("c2", datetime!(2026-03-06 10:00 UTC), "GPT51-DZ", 2),
+            ("c3", datetime!(2026-04-02 10:00 UTC), "gpt51-dz", 4),
+            ("c4", datetime!(2026-03-07 10:00 UTC), "gpt51-ptu", 8),
+            ("c5", datetime!(2026-03-08 10:00 UTC), "gpt-shared", 16),
+            ("c6", datetime!(2026-03-09 10:00 UTC), "other-model", 32),
+        ] {
+            events.push(no_provider(id, at, model, millions));
+        }
+        // The same name sent with a provider is not a guess to make.
+        let mut named = message("c7", "bob", datetime!(2026-03-10 10:00 UTC), 64, &[]);
+        if let Record::Message(sent) = &mut named.record {
+            sent.model = ModelRef::new("anthropic", "gpt51-dz");
+        }
+        events.push(named);
+        events.push(own_price("p3", "anthropic", "gpt51-dz"));
+        events.push(own_price("p4", "anthropic", "GPT51-DZ"));
+        events.push(own_price("p5", "anthropic", "gpt51-ptu"));
+        events.push(own_price("p6", "anthropic", "gpt-shared"));
+        events.push(own_price("p7", "openai", "gpt-shared"));
+        events.push(provisioned("b1", march(), "40", &["gpt51-ptu"]));
+        let state = fold(&events);
+        let Some(Record::Bill(b1)) = events.last().map(|event| &event.record) else {
+            panic!("no bill");
+        };
+        assert_eq!(
+            state.priced_models_without_contract(b1).unwrap(),
+            vec![ModelWithoutContract {
+                model: "gpt51-dz".to_owned(),
+                messages: 2,
+                not_priced: 0,
+                cost: usd("30"),
+            }]
+        );
+        // The provisioned model keeps its own list.
+        assert_eq!(
+            state.fee_models_without_contract(b1).unwrap(),
+            vec![ModelWithoutContract {
+                model: "gpt51-ptu".to_owned(),
+                messages: 1,
+                not_priced: 0,
+                cost: usd("80"),
+            }]
+        );
+        // A bill of another provider names none of them; one with no fee
+        // still names the on-demand model.
+        let mut openai = b1.clone();
+        openai.provider = "openai".to_owned();
+        assert!(
+            state
+                .priced_models_without_contract(&openai)
+                .unwrap()
+                .is_empty()
+        );
+        let mut plain = b1.clone();
+        plain.fee = None;
+        plain.fee_models = Vec::new();
+        let models: Vec<String> = state
+            .priced_models_without_contract(&plain)
+            .unwrap()
+            .into_iter()
+            .map(|found| found.model)
+            .collect();
+        assert_eq!(models, vec!["gpt51-dz".to_owned(), "gpt51-ptu".to_owned()]);
+        let mut seats = b1.clone();
+        seats.contract = Some(key("team"));
+        assert!(
+            state
+                .priced_models_without_contract(&seats)
+                .unwrap()
+                .is_empty()
         );
     }
 

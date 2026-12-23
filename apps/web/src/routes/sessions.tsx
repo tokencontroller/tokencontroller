@@ -61,7 +61,7 @@ export function SessionsPage(): ReactNode {
           <>
             <Button onClick={() => setImporting(true)}>Import CSV</Button>
             <Button variant={mustSubmit ? "primary" : "secondary"} onClick={() => submit.mutate()} disabled={submit.isPending || !open.length}>
-              Submit {open.length ? `${String(open.length)} sessions` : ""}
+              Submit {open.length ? counted(open.length, "session") : ""}
             </Button>
           </>
         }

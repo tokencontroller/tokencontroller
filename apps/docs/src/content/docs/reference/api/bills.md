@@ -89,7 +89,8 @@ Authorization: Bearer tc_svc_…
     "not_priced_messages": 0,
     "fee_base": "400.00",
     "thin_base": false,
-    "fee_models_no_contract": []
+    "fee_models_no_contract": [],
+    "priced_models_no_contract": []
   }
 }
 ```
@@ -134,7 +135,7 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
     "fee": null, "extra_usage": null, "covered": null,
     "same_provider_no_contract": "0.00", "contract_from_fallback": "0.00",
     "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": [],
-    "message_count": 2, "not_priced_messages": 0, "fee_base": null, "thin_base": false, "fee_models_no_contract": []
+    "message_count": 2, "not_priced_messages": 0, "fee_base": null, "thin_base": false, "fee_models_no_contract": [], "priced_models_no_contract": []
   },
   {
     "bill_id": "bil_b20c…", "provider": "openai", "from": "2026-03-01", "to": "2026-03-31", "final": true,
@@ -143,7 +144,7 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
     "fee": null, "extra_usage": null, "covered": null,
     "same_provider_no_contract": "0.00", "contract_from_fallback": "300.00",
     "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": [],
-    "message_count": 1, "not_priced_messages": 0, "fee_base": null, "thin_base": false, "fee_models_no_contract": []
+    "message_count": 1, "not_priced_messages": 0, "fee_base": null, "thin_base": false, "fee_models_no_contract": [], "priced_models_no_contract": []
   },
   {
     "bill_id": "bil_9d2f…", "provider": "anthropic", "from": "2026-03-01", "to": "2026-03-31", "final": true,
@@ -152,14 +153,14 @@ One row per bill in force, with the bill's `bill_id`, `provider`, `from`, `to` a
     "fee": "200.00", "extra_usage": "50.00", "covered": "350.00",
     "same_provider_no_contract": "0.00", "contract_from_fallback": "0.00",
     "a_message_is_wrong": false, "count_errors": 0, "not_priced_models": [],
-    "message_count": 1, "not_priced_messages": 0, "fee_base": "400.00", "thin_base": false, "fee_models_no_contract": []
+    "message_count": 1, "not_priced_messages": 0, "fee_base": "400.00", "thin_base": false, "fee_models_no_contract": [], "priced_models_no_contract": []
   }
 ]
 ```
 
 For a metered contract, `bill` = `messages` + `unexplained`: 270 = 250 + 20. A negative `unexplained` sets `a_message_is_wrong`: a wrong count, a wrong model, a price row too high, or a message under the wrong contract. For a flat contract, `bill` = `fee` + `extra_usage` + `unexplained`, and `covered` = `messages` − `extra_usage` is what the plan was worth: 400 − 50 = 350. `fee` comes from the bill, or from the contract for a whole month; `extra_usage` from the bill, or as the bill less the fee; `covered` is `null` while the fee is not known. A flat check says a message is wrong when `covered` is below zero. A metered contract's bill that gives a `fee`, such as a cloud's [provisioned throughput](/account/bills#provisioned), is checked as `fee` plus on-demand usage in `extra_usage` and keeps `contract_kind` `metered`: `covered` is `messages` − `extra_usage` and never below zero, and on-demand usage beyond every message is `unexplained`, not a wrong message.
 
-Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `fee_base` is, for a flat contract whose fee follows usage, the cost reports spread the fee over: its own messages, or all messages in the range when it follows all usage, and for a metered bill with a fixed fee, the messages of the models in its `fee_models`; `null` for fixed shares and a bill with no fee. `thin_base` is `true` when `fee_base` is above zero but under 5 % of `fee` ([Seat plans and clients](/account/bills#seat-fees)). `fee_models_no_contract` lists, for a metered bill with a fixed fee, each model in its `fee_models` whose messages in the range have no contract, such as `{"model": "gpt51-ptu", "messages": 2, "not_priced": 0, "cost": "2.52"}` (`not_priced` counts those with no cost figure yet, which add nothing to `cost`): neither the fee nor the check reaches them, usually because their agent names no provider, as Codex on Azure does. A [rule](/reference/api/tags#rules) on the signal `model` gives them the bill's contract; it is empty otherwise. `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `message_count` is how many messages have the bill's contract in its range, priced or not, and `not_priced_messages` how many of them are not priced yet, so their cost is not in `messages`. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
+Beside every check: `same_provider_no_contract`, the cost of the messages of the bill's provider in its range with no contract, and `contract_from_fallback`, the part of `messages` whose contract came only from the provider having one contract. A check cannot look right by leaving messages out. `fee_base` is, for a flat contract whose fee follows usage, the cost reports spread the fee over: its own messages, or all messages in the range when it follows all usage, and for a metered bill with a fixed fee, the messages of the models in its `fee_models`; `null` for fixed shares and a bill with no fee. `thin_base` is `true` when `fee_base` is above zero but under 5 % of `fee` ([Seat plans and clients](/account/bills#seat-fees)). `fee_models_no_contract` lists, for a metered bill with a fixed fee, each model in its `fee_models` whose messages in the range have no contract, such as `{"model": "gpt51-ptu", "messages": 2, "not_priced": 0, "cost": "2.52"}` (`not_priced` counts those with no cost figure yet, which add nothing to `cost`): neither the fee nor the check reaches them, usually because their agent names no provider, as Codex on Azure does. A [rule](/reference/api/tags#rules) on the signal `model` gives them the bill's contract; it is empty otherwise. `priced_models_no_contract` lists the same for any metered bill, for each model the [price table](/account/price-table) prices under the bill's provider and no other whose messages in the range name no provider and have no contract, such as an on-demand Azure deployment `gpt51-dz` that Codex calls; a model in `fee_models` is in the other list instead. The provider is never guessed: the same rule gives them the contract. `count_errors` are messages in the range with no counts; `not_priced_models` are the models of messages not priced yet, as `provider/model`, or the model alone when the provider is not known. `message_count` is how many messages have the bill's contract in its range, priced or not, and `not_priced_messages` how many of them are not priced yet, so their cost is not in `messages`. `provider=anthropic` keeps one provider's bills; `format=csv` gives the table as a file. See [Reconciliation](/account/bills#reconciliation).
 
 ### Put messages with no contract on a bill's contract {#take-no-contract}
 

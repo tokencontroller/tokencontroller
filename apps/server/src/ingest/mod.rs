@@ -46,5 +46,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(received::delete_received))
         .routes(routes!(no_person::telemetry_people))
+        .routes(routes!(no_person::this_is))
         .layer(DefaultBodyLimit::max(http::MAX_REQUEST_BYTES))
 }
