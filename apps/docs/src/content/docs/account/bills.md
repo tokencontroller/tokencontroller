@@ -10,7 +10,7 @@ When you use AI agents, you may get bills from more than one provider, or two bi
 | Provider | How to connect | The bill is | Figures are final |
 | --- | --- | --- | --- |
 | [Anthropic, Enterprise plan](#anthropic-enterprise), usage at API rates | Enterprise Analytics API key | The cost report at list price | About 30 days after the month ends |
-| [Anthropic Console](#anthropic-console) or API keys | Console Admin API key | The Usage and Cost report, per workspace and day | When the month ends |
+| [Anthropic Console](#anthropic-console) or API keys | Console Admin API key, or the Console's [cost export](#console-export) as CSV | The Usage and Cost report, per workspace and day | When the month ends, or on upload |
 | [OpenAI](#openai) API | OpenAI Admin key | The Costs API, per day, project and API key | When the month ends |
 | Bedrock, Agent Platform, Foundry | The cloud's export as [CSV](#csv), or a connector on an Enterprise plan contract | The cloud's export | On upload |
 | Anything else | [CSV](#csv), typed in by hand, or the [bills endpoint](/reference/api/bills#send) | That bill | On upload |
@@ -26,7 +26,7 @@ For organizations on Anthropic's Enterprise plan, billed for usage at API rates.
 
 ### Anthropic Console {#anthropic-console}
 
-For organizations that pay Anthropic per token through the Console or API keys. An organization admin creates an Admin API key (it starts with `sk-ant-admin`) in the Claude Console. Token Controller reads the Usage and Cost report, per workspace and day.
+For organizations that pay Anthropic per token through the Console or API keys. An organization admin creates an Admin API key (it starts with `sk-ant-admin`) in the Claude Console. Token Controller reads the Usage and Cost report, per workspace and day. Without an Admin key, upload the Console's [cost export](#console-export) instead.
 
 ### OpenAI {#openai}
 
@@ -34,7 +34,11 @@ For organizations that pay OpenAI for API usage. An organization owner creates a
 
 ### CSV {#csv}
 
-Any bill can be uploaded as CSV, and this is the way for Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the cloud's own cost export. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and whether it is new, restates the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
+Any bill can be uploaded as CSV, and this is the way for Bedrock, Google Cloud's Agent Platform (formerly Vertex AI) and Foundry. Under _Bills_, choose _Upload CSV_ and give the provider, the contract, first and last day, amount and currency (see the [bill fields](/reference/bill)), or upload the Anthropic Console's or a cloud's own cost export and the month it bills. You choose which kind of file it is; Token Controller never guesses the provider from the file. The upload shows what it read before anything is saved: each bill in the file, the contract it goes to, and, compared with what is there, whether it is a new bill, replaces the bill in force for that contract, or has the same figures. A file with a problem names the row and column and saves nothing.
+
+#### The Anthropic Console's cost export {#console-export}
+
+On the Claude Console's _Cost_ page, _Export_ downloads a CSV of the costs shown, by day, model, workspace and kind of usage. Under _Upload CSV_, choose _Anthropic Console cost export_ and the month, and upload the file as it is. Every cost in that month is the bill, in US dollars: tokens, web search, code execution and any kind the Console adds later. The list price beside it and a total row are left out, and credits come off. The bill goes to Anthropic's only pay-as-you-go contract, such as `anthropic-api`, else to a new one named `anthropic`; a seat plan never gets it. The _Usage_ page's export counts tokens and holds no money, so it is refused with that reason. Uploading the next export for the same month replaces the bill, and the same figures change nothing.
 
 #### Claude bought through a cloud {#ccu}
 

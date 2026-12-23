@@ -39,8 +39,10 @@ test("the org manager's overview is the worked month", async ({ page }) => {
   // The 20 no message explains: no card offers Put these on, so the hint says it stays internal (onboarding round 8).
   await expect(page.getByText(/No agent reported the usage behind it, so it stays internal/)).toBeVisible();
   await expect(page.getByText(/Put these on/)).toHaveCount(0);
-  // All the lines add up to the three bills: 270 + 300 + 250.
-  await expect(page.getByText("All, as billed plus usage no bill covers yet").locator("..").getByText("$820.00")).toBeVisible();
+  // All the lines add up to the three bills: 270 + 300 + 250. Every
+  // message is billed, so the total says nothing of uncovered usage (onboarding round 9).
+  await expect(page.getByText("All, as billed", { exact: true }).locator("..").getByText("$820.00")).toBeVisible();
+  await expect(page.getByText(/plus usage no bill covers yet/)).toHaveCount(0);
 });
 
 test("an agent manager's overview is her own cost", async ({ page }) => {
@@ -157,11 +159,16 @@ test("first steps say they are done until hidden", async ({ page }) => {
 test("the overview asks to name a Claude sign-in's contract with usage", async ({ page }) => {
   await signIn(page, "nadia");
   await expect(page.getByText("Claude Code usage with no bill yet:")).toHaveCount(0);
-  // An April session lands on the sign-in's contract.
+  // An April session lands on the sign-in's contract, seen by someone who saw the first steps unfinished.
   await page.evaluate(async () => {
     await fetch("/api/v1/contract-assignments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contract: "anthropic-6f1e2a3b", sessions: ["apr-s6"] }) });
+    const organization = (await (await fetch("/api/v1/organization")).json()) as { id: string };
+    localStorage.setItem(`tc-first-steps-seen-${organization.id}`, "1");
   });
   await page.reload();
+  // The next step is the orange note, not To invoice (onboarding round 9).
+  await expect(page.getByText(/Next: say what your Claude sign-in is/)).toBeVisible();
+  await expect(page.getByText(/Next is To invoice below/)).toHaveCount(0);
   const note = page.getByText("Claude Code usage with no bill yet:").locator("..");
   await expect(note).toBeVisible();
   await expect(note.getByText("anthropic-6f1e2a3b")).toBeVisible();
@@ -174,6 +181,12 @@ test("the overview asks to name a Claude sign-in's contract with usage", async (
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Claude Code usage with no bill yet:")).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Checks" }).getByText("anthropic-6f1e2a3b")).toHaveCount(0);
+  await expect(page.getByText(/Next is To invoice below/)).toBeVisible();
+  // The rule it added reads in words, not as a regular expression.
+  await openFromMenu(page, "Rules");
+  const rules = page.getByRole("table", { name: "Organization rules" });
+  await expect(rules.getByText("Claude sign-in starts with 6f1e2a3b (any case)").filter({ visible: true })).toBeVisible();
+  await expect(rules.getByText(/\(\?i\)/)).toHaveCount(0);
 });
 
 // Docs: Reports, what to invoice. Where a bill's card offers Put these on,

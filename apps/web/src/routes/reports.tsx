@@ -327,7 +327,7 @@ function CostTab({ query }: { query: ReportQuery }) {
       />
       {rowsMissTotal ? (
         <p className="px-5 pb-4 text-small text-muted">
-          Each row is rounded to the cent, so the rows can differ from the total by a few cents. The total adds up the exact costs. The CSV has the figures as shown here; the API's <code>amount_exact</code> has every digit.
+          Each row is rounded to the cent, so the rows can differ from the total by a few cents. The total adds up the exact costs. The CSV has the figures as shown here.
         </p>
       ) : null}
     </Section>
