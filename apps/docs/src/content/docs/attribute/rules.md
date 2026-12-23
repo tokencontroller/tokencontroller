@@ -40,11 +40,13 @@ A rule writes a [split](#splits) on arrival. A new or changed rule also runs bac
 
 | Rule | Sets |
 | --- | --- |
-| Key matching a feature in the branch | That feature |
-| Key matching a feature in the pull request title | That feature |
+| Key of a feature in the branch, such as `KD-12` in `kd-12-login` | That feature |
+| Key of a feature in the pull request title | That feature |
 | Key matching a feature in the prompts or the session title | That feature |
 | Repository that a rule maps to a project | That project, as project work |
 | The Anthropic organization an agent was signed in to (`organization.id`) | The contract `anthropic-` followed by the first eight characters of the organization's id, created as a metered contract the first time the rule matches. It runs after your organization's own rules, so a rule of yours on `contract` wins. An API key names no organization, so those messages get their contract from the [other steps](/reference/data-model#contract), and the fallback never puts them on a sign-in's own contract or on a seat plan: beside Claude Team, they land on your only metered Anthropic contract, such as `anthropic-api`. Under _Bills_, an org manager gives such a contract a name, or says which contract the sign-in really is, such as the Claude Team plan typed in there; that adds an organization rule on `organization.id`, which wins. |
+
+The rules on a feature key read keys of features on record, where the key stands on its own and in any case: `kd-12-login` names KD-12, never KD-1. They run after your organization's and your own rules on the feature, so a rule of yours wins, and only on messages since the [cutoff](/account/cutoff). `tc` and the service apply the same rules, so `tc review` and the web app agree; `tc review` names them `rule: key in branch` and `rule: key in PR title`.
 
 The web app lists the shipped sign-in rule under _Rules_ > _Shipped rules_, with the contracts it brought.
 

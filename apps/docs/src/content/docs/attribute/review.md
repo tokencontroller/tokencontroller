@@ -31,7 +31,7 @@ The project and the client follow from the feature as default tags. Every fix is
 
 ## Which contract {#contract}
 
-Some messages may reach no contract: the agent did not report its sign-in, no rule matched, and the provider has more than one contract or none. Others may come without their provider. In the web app, the review list asks once per agent which contract those sessions were paid under, such as `claude-team` or `anthropic-api`, or lets you add a new one with its provider and whether it is metered or flat. The answer goes on every message of those sessions. With _Remember_ on, it also becomes a rule of yours, so that agent's sessions go under the same contract from then on, earlier ones too. How a message gets its contract otherwise is under [Which contract a message gets](/reference/data-model#contract).
+Some messages may reach no contract: the agent did not report its sign-in, no rule matched, and the provider has more than one contract or none. Others may come without their provider. In the web app, the review list asks once per agent which contract those sessions were paid under, such as `claude-team` or `anthropic-api`, or lets you add a new one with its provider and whether it is metered or flat. The answer goes on every message of those sessions. `tc review` lists the sessions that wait for this answer and links to the web app's _Check and submit_, and the mod's pane says so under each one. With _Remember_ on, it also becomes a rule of yours, so that agent's sessions go under the same contract from then on, earlier ones too. How a message gets its contract otherwise is under [Which contract a message gets](/reference/data-model#contract).
 
 ## Submit {#submit}
 

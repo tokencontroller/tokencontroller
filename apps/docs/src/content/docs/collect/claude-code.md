@@ -13,6 +13,8 @@ If you work in Claude Code, you may want to see what a session costs and where i
 /plugin install token-controller
 ```
 
+`claude plugin details token-controller` lists _Hooks (0)_: it counts hooks configured in settings files, and the mod's hooks are a hooks module (`hooks/hooks.json` names `register.tsx`), which `claude plugin validate` lists. They run all the same.
+
 The mod keeps its messages through the CLI, so [install `tc`](/collect/cli#install) too. Then [connect it](/collect/cli#connect) to your organization, or leave it local. Until `tc` is installed, the mod keeps the session's summary and tags on the machine, and the band says how to install it.
 
 ## Where it runs {#where}
