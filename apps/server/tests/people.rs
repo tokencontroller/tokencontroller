@@ -763,3 +763,115 @@ async fn without_a_mail_server_the_shown_link_signs_the_person_in_once(pool: PgP
     .unwrap();
     assert_eq!(invite.json["no_mail_server"], true, "{}", invite.text);
 }
+
+/// The token in a link an invite showed.
+fn link_token(invited: &Value) -> TestResult<String> {
+    let url = invited["invite_url"].as_str().ok_or("no invite_url")?;
+    let token = url
+        .split_once("?token=")
+        .ok_or_else(|| format!("not a sign-in link: {url}"))?
+        .1;
+    Ok(token.to_owned())
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_shown_invite_link_signs_in_only_its_member_and_ends_with_them(pool: PgPool) {
+    // Review of the round-9 fix: a shown link lasts 7 days, so it must not
+    // outlive the member it was shown for, nor sign the same address into
+    // another organization on the instance.
+    let app = app(&pool);
+    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
+        .await
+        .unwrap();
+    let first = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        &priya,
+        Some(json!({"email": "sam@shared.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.text);
+    let first_token = link_token(&first.json).unwrap();
+    let sam = first.json["member"]["id"].as_str().unwrap().to_owned();
+    // Showing the link again replaces the first one.
+    let again = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/members/{sam}/invite"),
+        &priya,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
+    let kept_token = link_token(&again.json).unwrap();
+    assert_eq!(
+        press_sign_in(&app, &first_token).await.unwrap(),
+        (StatusCode::GONE, false)
+    );
+    // Removed without the service's own removal, so the link survives and
+    // only its tie to Sam of Fernhill stands between it and Oakridge.
+    sqlx::query("UPDATE people SET removed_at = now() WHERE email = 'sam@shared.example'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let omar = organization(&pool, "Oakridge Tools", "omar@oakridge.example")
+        .await
+        .unwrap();
+    let joined = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        &omar,
+        Some(json!({"email": "sam@shared.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(joined.status, StatusCode::CREATED, "{}", joined.text);
+    assert_eq!(
+        press_sign_in(&app, &kept_token).await.unwrap(),
+        (StatusCode::GONE, false)
+    );
+    // Oakridge's own link works, once, and signing in drops any other.
+    let oakridge_token = link_token(&joined.json).unwrap();
+    assert_eq!(
+        press_sign_in(&app, &oakridge_token).await.unwrap(),
+        (StatusCode::SEE_OTHER, true)
+    );
+    // Removing a member deletes the links shown for them.
+    let lea = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        &omar,
+        Some(json!({"email": "lea@oakridge.example"})),
+    )
+    .await
+    .unwrap();
+    let lea_id = lea.json["member"]["id"].as_str().unwrap().to_owned();
+    let removed = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/members/{lea_id}"),
+        &omar,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(removed.status.is_success(), "{}", removed.text);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sign_in_links WHERE email = 'lea@oakridge.example'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(
+        press_sign_in(&app, &link_token(&lea.json).unwrap())
+            .await
+            .unwrap(),
+        (StatusCode::GONE, false)
+    );
+}

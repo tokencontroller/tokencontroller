@@ -17,7 +17,7 @@ _How they send usage_ decides what the email asks of them. Pick **telemetry from
 | 2 | `tc connect` with the invite link, which signs the CLI in. |
 | 3 | In Claude Code, add the mod with `/plugin marketplace add` and `/plugin install`. |
 
-The choice starts at telemetry once you have an organization token or telemetry has arrived, and at the install steps before that, so you may pick telemetry even when you invite before your settings go out. An invite that was not used yet can be sent again from the list, with the same steps. A self-hosted service without a [mail server](/self-hosting/configuration#sign-in-without-mail) sends no email: the web app says so and shows the person's link to pass on yourself, which signs them in, once, within 7 days.
+The choice starts at telemetry once you have an organization token or telemetry has arrived, and at the install steps before that, so you may pick telemetry even when you invite before your settings go out. An invite that was not used yet can be sent again from the list, with the same steps. A self-hosted service without a [mail server](/self-hosting/configuration#sign-in-without-mail) sends no email: the web app says so and shows the person's link to pass on yourself, which signs them in, once, within 7 days. The link signs in only that person in your organization; showing it again, their signing in, or removing them ends it.
 
 ## Import from a CSV file {#import}
 

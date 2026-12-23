@@ -251,17 +251,6 @@ async fn new_link(
     sign_up: Option<&SignUp>,
     local_tool: bool,
 ) -> Result<NewLink, ApiError> {
-    new_link_for(db, config, email, (sign_up, local_tool), LINK_MINUTES).await
-}
-
-/// [`new_link`] that works for `minutes`.
-async fn new_link_for(
-    db: &PgPool,
-    config: &Config,
-    email: &str,
-    (sign_up, local_tool): (Option<&SignUp>, bool),
-    minutes: i64,
-) -> Result<NewLink, ApiError> {
     let secret = new_secret(secret::LINK, config)?;
     let poll = if local_tool {
         Some(new_secret(secret::POLL, config)?)
@@ -284,7 +273,7 @@ async fn new_link_for(
             .and_then(|sign_up| sign_up.manages)
             .map(Manages::as_str),
         poll.as_ref().map(|poll| poll.hash.clone()),
-        minutes
+        LINK_MINUTES
     )
     .execute(db)
     .await?;
@@ -294,18 +283,56 @@ async fn new_link_for(
 /// The link an invite shows on a service with no mail server, which the
 /// org manager passes on by hand: a sign-in link for the invited member
 /// that works once, for [`INVITE_LINK_DAYS`] days. Opening it shows the
-/// Sign in button, like every link; pressing it signs them in. Showing the
-/// link again makes a new one.
+/// Sign in button, like every link; pressing it signs them in.
+///
+/// The link is tied to the member: it signs in only that person of that
+/// organization, so a link kept after they were removed never signs the
+/// same address in elsewhere. Showing the link again deletes the earlier
+/// one; so do signing in and being removed ([`drop_invite_links`]).
 ///
 /// # Errors
 ///
 /// A database error, or no randomness for the secret.
-pub async fn invite_link(db: &PgPool, config: &Config, email: &str) -> Result<String, ApiError> {
+pub async fn invite_link(
+    db: &PgPool,
+    config: &Config,
+    person_id: Uuid,
+    email: &str,
+) -> Result<String, ApiError> {
     let minutes = INVITE_LINK_DAYS
         .checked_mul(24 * 60)
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("invite link lifetime overflows")))?;
-    let link = new_link_for(db, config, email, (None, false), minutes).await?;
-    Ok(link_url(config, &link.secret.token))
+    let mut tx = db.begin().await?;
+    drop_invite_links(&mut tx, person_id).await?;
+    let secret = new_secret(secret::LINK, config)?;
+    sqlx::query!(
+        r#"INSERT INTO sign_in_links (token_hash, email, invite_person_id, expires_at)
+           VALUES ($1, $2, $3, now() + make_interval(mins => $4::bigint::int))"#,
+        secret.hash,
+        email,
+        person_id,
+        minutes
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(link_url(config, &secret.token))
+}
+
+/// Deletes the unused links invites showed for a member: when they are
+/// removed, sign in, or are shown a new link.
+///
+/// # Errors
+///
+/// A database error.
+pub async fn drop_invite_links(tx: &mut PgConnection, person_id: Uuid) -> Result<(), ApiError> {
+    sqlx::query!(
+        "DELETE FROM sign_in_links WHERE invite_person_id = $1 AND used_at IS NULL",
+        person_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 /// A sign-in link for a member, as `tokencontroller sign-in-link` prints it:
@@ -737,7 +764,7 @@ async fn consume_link(
     let Some(link) = sqlx::query!(
         r#"SELECT email, sign_up_organization_name, sign_up_person_name,
                   sign_up_reporting_currency, sign_up_manages,
-                  poll_hash IS NOT NULL AS "local_tool!"
+                  poll_hash IS NOT NULL AS "local_tool!", invite_person_id
            FROM sign_in_links
            WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
            FOR UPDATE"#,
@@ -768,6 +795,14 @@ async fn consume_link(
     )
     .fetch_optional(&mut *tx)
     .await?;
+    // An invite's link signs in only the member it was shown for.
+    let member = member.filter(|member| {
+        link.invite_person_id
+            .is_none_or(|invited| invited == member.id)
+    });
+    if link.invite_person_id.is_some() && member.is_none() {
+        return Ok(Used::Gone);
+    }
     let signed_in = match (member, stored, how) {
         (Some(member), _, Use::AsSent) => {
             sqlx::query!(
@@ -799,6 +834,7 @@ async fn consume_link(
     )
     .execute(&mut *tx)
     .await?;
+    drop_invite_links(&mut *tx, signed_in.person_id).await?;
     Ok(if link.local_tool {
         Used::LocalTool(signed_in)
     } else {
