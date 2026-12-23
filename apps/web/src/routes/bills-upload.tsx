@@ -15,14 +15,16 @@ import { formatRange } from "@/lib/format";
 import { refreshAll } from "@/lib/queries";
 
 // Docs: Bills and reconciliation > CSV. Any bill can be uploaded as CSV: our
-// own columns (the bill schema), or the cost export of Bedrock, Vertex or
-// Foundry as one month's bill. The upload shows what it read before anything
+// own columns (the bill schema), or the cost export of the Anthropic Console,
+// Bedrock, Vertex or Foundry as one month's bill. The kind of file is the
+// person's choice, never guessed from the file. The upload shows what it read before anything
 // is saved; a file with a problem saves nothing.
 
 type Kind = "" | BillCloud;
 
 const kinds: { value: Kind; label: string; hint: string }[] = [
   { value: "", label: "Bills in the bill schema's columns", hint: "A header naming provider, from, to, amount and currency, optionally exchange_rate, contract, contract_kind, fee and extra_usage, then one row per bill." },
+  { value: "anthropic_console", label: "Anthropic Console cost export, for the Claude API", hint: "The file the Export button on the Console's Cost page downloads, as it is. Its costs inside the month, in US dollars, are the bill of your Anthropic pay-as-you-go contract." },
   { value: "bedrock", label: "AWS Cost and Usage Report, for Bedrock", hint: "The report as AWS exports it. Amazon Bedrock usage and Claude Platform on AWS (CCU) usage inside the month, with their credits, are the bill." },
   { value: "vertex", label: "Google Cloud billing export, for Agent Platform (Vertex AI)", hint: "The cost table download or a BigQuery export saved as CSV. Agent Platform usage inside the month is the bill." },
   { value: "foundry", label: "Azure cost export, for Foundry", hint: "The export from Cost Management. Foundry usage inside the month is the bill." },
@@ -36,9 +38,10 @@ function downloadTemplate(): void {
 }
 
 /**
- * How a bill in the file stands against the bill in force for the same
- * provider, contract and range. The service works it out: the contract is
- * the one the file names, else the provider's only contract of its kind.
+ * How a bill in the file compares with the bill already there for the same
+ * provider, contract and range (the bill in force). The service works it
+ * out: the contract is the one the file names, else the provider's only
+ * contract of its kind.
  */
 type Standing = { kind: "new" } | { kind: "same" } | { kind: "restates"; amount: string; currency: string };
 
@@ -53,7 +56,7 @@ function StandingCell({ standing }: { standing: Standing }) {
   if (standing.kind === "same") return <Badge>same figures, nothing changes</Badge>;
   return (
     <span className="flex flex-wrap items-center gap-1.5">
-      <Badge tone="ink">restates</Badge>
+      <Badge tone="ink">replaces</Badge>
       <span className="text-muted line-through"><Amount value={standing.amount} currency={standing.currency} /></span>
     </span>
   );
@@ -219,7 +222,7 @@ export function UploadCsvDialog({ open, onOpenChange }: { open: boolean; onOpenC
               { key: "rate", header: "Exchange rate", align: "right", cell: (b) => (b.exchange_rate ? <span className="num">{b.exchange_rate}</span> : <span className="text-muted">filled in</span>) },
               ...(kind ? [{ key: "lines", header: "Usage lines", align: "right" as const, cell: (b: BillCsvBill) => <span className="num">{String(b.lines)}</span> }] : []),
               ...(kind && bills.some((b) => b.fee) ? [{ key: "fee", header: "Provisioned throughput", align: "right" as const, cell: (b: BillCsvBill) => (b.fee ? <Amount value={b.fee} currency={b.currency} /> : <span className="text-muted">none</span>) }] : []),
-              { key: "standing", header: "Against the bill in force", cell: (b) => <StandingCell standing={standingOf(b)} /> },
+              { key: "standing", header: "Compared with what's there", cell: (b) => <StandingCell standing={standingOf(b)} /> },
             ]}
           />
         ) : null}

@@ -16,7 +16,9 @@ The columns are the fields of the [token entry schema](/reference/token-entry), 
 
 `tc export --csv` writes the same format, one row per message, and the import takes its file as it is. A `message_id` column makes each row one message of the session in `session_id`, so sending the file again counts nothing twice. When `tc` split a message, it writes a row per part with its `fraction`; the parts of one message, adding up to 1, come in as one message split that way. The columns `tc` adds for you to read, `cost`, `currency`, `label`, `status` and `assigned_by`, are read past: the service prices each message itself.
 
-Send the file signed in as yourself, first to `POST /api/v1/token-entries/csv/preview`, which shows what it read, with the problem in each row it could not read, and saves nothing. Then send it to `POST /api/v1/token-entries/csv`. If any row cannot be read, nothing is saved. The web app has no screen for this. The calls are on the [API page](/reference/api/messages#csv).
+In the web app, choose _Import CSV_ on _Check and submit_ and drop the file; _Download a template_ gives the columns with one example row. It shows how many rows it can read and the problem in each row it could not read, and saves nothing until you choose _Import_. The imported sessions are yours, under _Check and submit_. If any row cannot be read, nothing is saved.
+
+Through the API, send the file signed in as yourself, first to `POST /api/v1/token-entries/csv/preview`, which answers the same, then to `POST /api/v1/token-entries/csv`. The calls are on the [API page](/reference/api/messages#csv).
 
 The file is stored as it arrived, as a received record, like everything a usage endpoint takes in; see [What the usage endpoints keep](/collect#received).
 

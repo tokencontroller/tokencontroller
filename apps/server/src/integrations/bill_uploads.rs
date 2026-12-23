@@ -1,6 +1,6 @@
 //! Bills uploaded as CSV (docs: Account > Bills > CSV): our own format,
 //! one bill per row in the bill schema's columns, or the cost export of
-//! Bedrock, Vertex or Foundry as one month's bill. The preview shows what
+//! Bedrock, Vertex, Foundry or the Anthropic Console as one month's bill. The preview shows what
 //! the file holds before anything is saved; the upload hands each bill to
 //! the bills area.
 
@@ -35,8 +35,9 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct BillCsvQuery {
-    /// The cloud whose own cost export this is: `bedrock`, `vertex` or
-    /// `foundry`. Left out, the file is in the bill schema's columns.
+    /// Whose own cost export this is: `bedrock`, `vertex`, `foundry` or
+    /// `anthropic_console` (the Console's Cost page export, for the Claude
+    /// API). Left out, the file is in the bill schema's columns.
     #[param(value_type = Option<String>, example = "bedrock")]
     pub cloud: Option<Cloud>,
     /// The month a cloud's export is the bill for, such as `2026-03`.

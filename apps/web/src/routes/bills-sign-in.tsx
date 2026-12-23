@@ -46,7 +46,7 @@ function SignInDialog({ contract: c, contracts, onClose }: { contract: Contract;
     },
     onSuccess: async () => {
       await refreshAll();
-      notify(mode === "send" ? `Its messages are under ${to} now` : "Contract named", mode === "send" ? "A rule on organization.id under Rules does it; remove the rule to undo." : (title.trim() || c.key));
+      notify(mode === "send" ? `Its messages are under ${to} now` : "Contract named", mode === "send" ? "A rule on this Claude sign-in under Rules does it; remove the rule to undo." : (title.trim() || c.key));
       onClose();
     },
   });

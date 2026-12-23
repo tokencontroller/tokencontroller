@@ -29,7 +29,7 @@ const providerName: Record<BillApi, string> = {
 /** Where each provider's key comes from (docs: Bills, connect a provider). */
 const keyHint: Record<BillApi, string> = {
   anthropic_enterprise: "An Enterprise Analytics API key with the read:analytics scope. The primary owner makes it in claude.ai under Organization settings, API.",
-  anthropic_console: "An Admin API key, which starts with sk-ant-admin. A Console admin makes it in the Claude Console under Settings, Admin keys; ask yours.",
+  anthropic_console: "An Admin API key, which starts with sk-ant-admin. A Console admin makes it in the Claude Console under Settings, Admin keys; ask yours. Without one, upload the export of the Console's Cost page under Upload CSV.",
   openai: "An Admin key, which starts with sk-admin-. An organization owner makes it in OpenAI under Organization settings, Admin keys.",
 };
 
@@ -38,7 +38,8 @@ const keyHint: Record<BillApi, string> = {
 // explains, zero or more. Flat: bill = fee + extra usage, and the plan
 // covered the cost of its messages less the extra usage. Beside each check
 // stands what it could hide: the provider's messages with no contract, and
-// the part whose contract came only from the provider having one.
+// the part placed here by default (the fallback: the provider has only this
+// contract), in plain words (onboarding round 9).
 export function BillsPage(): ReactNode {
   const reconciliation = useQuery({ queryKey: ["reconciliation"], queryFn: api.reconciliation });
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: api.contracts });
@@ -280,7 +281,7 @@ const termHelp = {
   unexplained: "The part of the bill no message accounts for, such as use of the provider's own chat app or a job that sends no usage. Below zero, a message is wrong.",
   extra: "What the provider billed on top of the fee.",
   noContract: "Messages of this provider in these days that have no contract yet, such as a script that reports only its provider. On a pay-as-you-go bill, put them on its contract below; otherwise give them one with a rule. Until then this check leaves them out.",
-  fallback: "Messages that got this contract only because the provider has no other they fit. Claude Code with an API key comes here beside a seat plan, which never pays for API-key usage. With a second account, add a rule.",
+  fallback: "Messages that came to this contract only because it is your one contract with their provider: nothing else said where they belong. Claude Code with an API key comes here beside a seat plan, which never pays for API-key usage. If you have a second account with this provider, add a rule.",
 };
 
 /** A word of a check with its short help beside it. */
@@ -370,7 +371,7 @@ function Check({ row: r, bill, title, allUsage }: { row: Reconciliation; bill: B
           {!flat && Number(r.same_provider_no_contract) > 0 ? <TakeNoContract billId={r.bill_id} title={title} /> : null}
           {Number(r.contract_from_fallback) === 0 ? null : (
             <li className="flex justify-between gap-3 text-muted">
-              <Term text="Contract only from the provider" help={termHelp.fallback} />
+              <Term text="Placed here by default" help={termHelp.fallback} />
               {money(r.contract_from_fallback)}
             </li>
           )}

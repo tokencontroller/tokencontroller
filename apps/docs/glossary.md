@@ -157,7 +157,7 @@ A contract with a fixed fee, such as a seat plan, that may add extra usage on to
 _Also known as_: Subscription, seat plan, fixed price
 
 **Fallback**:
-The last way a message gets a contract: its provider has exactly one contract. The fallback never chooses between two contracts of one provider, and every check shows the messages it placed.
+The last way a message gets a contract: its provider has exactly one contract. The fallback never chooses between two contracts of one provider, and every check shows the messages it placed, as _placed here by default_.
 
 **Default tags**:
 The tags a tag value brings with it: a feature brings its project, a project brings its client. The same for attributes: a team brings its department. Defaults are applied when a figure is computed, so a filter on `client: acme` finds every message on a feature of one of Acme's projects.
