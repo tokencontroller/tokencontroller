@@ -20,6 +20,7 @@ pub mod json;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use futures_util::TryStreamExt as _;
 use sha2::{Digest as _, Sha256};
 use sqlx::PgConnection;
 use time::OffsetDateTime;
@@ -55,9 +56,11 @@ pub struct Log {
 }
 
 impl Log {
-    /// Reads an organization's whole log and the managed price table rows:
-    /// from the database only what was added since this server last read
-    /// it ([`cache`]).
+    /// Reads an organization's log and the managed price table rows: from
+    /// the database only what was added since this server last read it
+    /// ([`cache`]). Activities are left out: no figure is made from them,
+    /// and a log holds several to each message. Read them with
+    /// [`activities`] and [`activity`].
     ///
     /// # Errors
     ///
@@ -65,7 +68,7 @@ impl Log {
     pub async fn load(state: &AppState, organization_id: Uuid) -> Result<Self, ApiError> {
         Ok(Self {
             organization_id,
-            events: cache::load(state, organization_id, cache::Scope::Whole).await?,
+            events: cache::load(state, organization_id, cache::Scope::Figures).await?,
         })
     }
 
@@ -260,6 +263,77 @@ async fn read_grants(db: &sqlx::PgPool, organization_id: Uuid) -> Result<Vec<Eve
         .transpose()
     })
     .collect()
+}
+
+/// The newest `limit` activities of an organization recorded up to `as_of`,
+/// in the order recorded: every person's, or only what `person` did or
+/// recorded.
+///
+/// # Errors
+///
+/// Fails if the query fails or a stored event cannot be read back.
+pub async fn activities(
+    db: &sqlx::PgPool,
+    organization_id: Uuid,
+    person: Option<&TagValue>,
+    as_of: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<Event>, ApiError> {
+    let mut rows = sqlx::query!(
+        "SELECT id, recorded_at, recorded_by, supersedes, payload
+         FROM events
+         WHERE organization_id = $1 AND kind = 'activity' AND recorded_at <= $2
+           AND ($3::text IS NULL OR recorded_by = $3 OR payload->'activity'->>'person' = $3)
+         ORDER BY recorded_at DESC, id DESC
+         LIMIT $4",
+        organization_id,
+        as_of,
+        person.map(TagValue::as_str),
+        limit
+    )
+    .fetch(db);
+    let mut events = Vec::new();
+    while let Some(row) = rows.try_next().await? {
+        events.extend(stored_event(
+            &row.id,
+            row.recorded_at,
+            row.recorded_by.as_deref(),
+            row.supersedes.as_deref(),
+            row.payload,
+        )?);
+    }
+    events.reverse();
+    Ok(events)
+}
+
+/// The activity with this id, if it is in an organization's log.
+///
+/// # Errors
+///
+/// As [`activities`].
+pub async fn activity(
+    db: &sqlx::PgPool,
+    organization_id: Uuid,
+    id: &str,
+) -> Result<Option<Event>, ApiError> {
+    let row = sqlx::query!(
+        "SELECT id, recorded_at, recorded_by, supersedes, payload
+         FROM events
+         WHERE organization_id = $1 AND id = $2 AND kind = 'activity'",
+        organization_id,
+        id
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map_or(Ok(None), |row| {
+        stored_event(
+            &row.id,
+            row.recorded_at,
+            row.recorded_by.as_deref(),
+            row.supersedes.as_deref(),
+            row.payload,
+        )
+    })
 }
 
 /// An event as a row of `events` holds it, or `None` for a kind of

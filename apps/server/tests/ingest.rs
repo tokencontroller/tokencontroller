@@ -13,6 +13,7 @@ use tokencontroller_core::{
     Currency, DateRange, Filter, Money, NoExtension, PriceRow, Record, TagName, TagValue,
     TagValueRecord, Tags, TokenCounts, TokenKind,
 };
+use tokencontroller_server::events::cache::WHOLE_READ_EVERY;
 use tokencontroller_server::events::{self, Log};
 use tokencontroller_server::ingest::entry::NewTokenEntry;
 use tokencontroller_server::ingest::model::{PersonId, TelemetryHarness, TelemetryMessage};
@@ -959,6 +960,60 @@ async fn a_kept_log_reads_only_the_rows_added_since(pool: PgPool) {
             .count(),
         0
     );
+}
+
+/// The memory a log takes is bounded: requests that need it at once share
+/// one read, the activities stay in the database, and a log nobody asked
+/// for in a while is let go of.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn a_log_is_read_once_and_let_go_of(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO events (organization_id, id, recorded_at, kind, payload)
+         VALUES ($1, 'act_1', now(), 'activity', $2)",
+    )
+    .bind(kestrel.organization_id)
+    .bind(serde_json::json!({"activity": {
+        "kind": "claude_code.tool_result", "person": "mara@kestrel.example",
+        "at": "2026-10-05T09:00:00Z", "agent_harness": "claude-code"
+    }}))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let logs = &kestrel.state.logs;
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let state = kestrel.state.clone();
+        let organization_id = kestrel.organization_id;
+        requests.spawn(async move {
+            Log::load(&state, organization_id)
+                .await
+                .map(|log| log.events)
+                .map_err(|error| error.to_string())
+        });
+    }
+    let mut lists = Vec::new();
+    while let Some(list) = requests.join_next().await {
+        lists.push(list.unwrap().unwrap());
+    }
+    assert_eq!(logs.whole_reads(), 1);
+    let first = lists.first().unwrap();
+    assert!(lists.iter().all(|list| Arc::ptr_eq(list, first)));
+    assert!(
+        first
+            .iter()
+            .all(|event| !matches!(event.record, Record::Activity(_)))
+    );
+
+    let now = std::time::Instant::now();
+    logs.let_go_of_old(now);
+    assert_eq!(logs.kept(), 1);
+    logs.let_go_of_old(now.checked_add(WHOLE_READ_EVERY).unwrap());
+    assert_eq!(logs.kept(), 0);
+    Log::load(&kestrel.state, kestrel.organization_id)
+        .await
+        .unwrap();
+    assert_eq!(logs.whole_reads(), 2);
 }
 
 /// A managed price that changes reaches a log the server kept.

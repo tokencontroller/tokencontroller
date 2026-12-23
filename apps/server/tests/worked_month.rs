@@ -6567,3 +6567,77 @@ async fn a_sign_ins_contract_can_be_sent_to_the_seat_plan(pool: PgPool) {
     .await;
     result.unwrap();
 }
+
+// ---- Activities beside the kept log ----------------------------------------
+
+/// Activities are not kept in memory with the log the figures come from, and
+/// still show in the event list, to the right people, and can be reversed.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn activities_list_and_reverse_without_being_kept(pool: PgPool) {
+    let k = Kestrel::load(&pool).await.unwrap();
+    let result: TestResult<()> = async {
+        for (id, person) in [
+            ("act_1", emails::MARA),
+            ("act_2", emails::TOM),
+            ("act_3", emails::MARA),
+        ] {
+            record_raw(
+                &pool,
+                id,
+                "activity",
+                json!({"activity": {
+                    "kind": "claude_code.tool_result", "session_id": "s-act", "person": person,
+                    "at": "2026-03-10T09:00:00Z", "agent_harness": "claude-code"
+                }}),
+            )
+            .await?;
+        }
+        let ids = |events: &Value| -> Vec<String> {
+            events
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|event| text(event, "id").to_owned())
+                .collect()
+        };
+        let all = k
+            .get(&k.nadia, "/events?kind=activity")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(ids(&all), ["act_1", "act_2", "act_3"]);
+        let latest = k
+            .get(&k.nadia, "/events?kind=activity&limit=2")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(ids(&latest), ["act_2", "act_3"]);
+        // In the whole list they stand among the other events by time.
+        let mixed = k.get(&k.nadia, "/events").await?.ok(StatusCode::OK)?;
+        assert_eq!(
+            ids(&mixed)
+                .iter()
+                .filter(|id| id.starts_with("act_"))
+                .count(),
+            3
+        );
+        // Mara sees her own only.
+        let own = k
+            .get(&k.mara, "/events?kind=activity")
+            .await?
+            .ok(StatusCode::OK)?;
+        assert_eq!(ids(&own), ["act_1", "act_3"]);
+
+        let reversal = json!({"event_id": "act_2"});
+        k.post(&k.nadia, "/reversals", reversal.clone())
+            .await?
+            .ok(StatusCode::CREATED)?;
+        k.post(&k.nadia, "/reversals", reversal)
+            .await?
+            .ok(StatusCode::CONFLICT)?;
+        k.post(&k.nadia, "/reversals", json!({"event_id": "act_none"}))
+            .await?
+            .ok(StatusCode::NOT_FOUND)?;
+        Ok(())
+    }
+    .await;
+    result.unwrap();
+}
