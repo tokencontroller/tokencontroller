@@ -301,6 +301,13 @@ pub const BUILT_ID_PREFIX: &str = "otel:";
 /// nobody in particular: two messages on it may be anyone's.
 pub const NO_PERSON: &str = "no person";
 
+/// The resource signal that names who sent a message: the credential it
+/// came with, such as `token:<id>` for an organization or service token or
+/// `person:<email>` for a signed-in person. Only the service writes it; a
+/// sender's own value is dropped. A side call on _no person_ follows its
+/// session only from the same sender (ADR 0049).
+pub const SENT_BY: &str = "sent_by";
+
 /// The signal that names the region a model call ran in, such as
 /// `europe-west1` on Vertex or `eu` for an Azure EU data zone deployment.
 /// `OpenTelemetry`'s name for it, so a resource attribute and a token

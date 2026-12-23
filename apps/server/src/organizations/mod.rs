@@ -61,6 +61,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(rules::list_rules, rules::add_rule))
         .routes(routes!(rules::get_my_rules, rules::set_my_rules))
         .routes(routes!(context::context))
+        .routes(routes!(context::rule_match))
 }
 
 /// An organization's name and short name.

@@ -32,7 +32,7 @@ use crate::bill::{Bill, Reconciliation};
 use crate::contract::{ContractAssignment, ContractBy, ContractKind, ContractTerms};
 use crate::estimate::{DistributionError, Estimate};
 use crate::event::{DateRange, Event, EventId, Record};
-use crate::message::{Message, MessageId, ModelRef, NO_PERSON, SessionId};
+use crate::message::{Message, MessageId, ModelRef, NO_PERSON, SENT_BY, SessionId};
 use crate::money::{Currency, Money, MoneyError};
 use crate::plan::{Share, ShareSum, share_sums};
 use crate::price::{
@@ -418,28 +418,31 @@ impl State {
     /// Side calls follow their session (ADR 0049). One session is one
     /// person's: a message on _no person_ in a session whose other messages
     /// name exactly one person, such as the title, summary or quota calls
-    /// that only telemetry sees beside the calls `tc` submits, is that
-    /// person's. It takes the signals and the sender's tags it lacks from
-    /// that person's message closest before it that carries the session's
+    /// that telemetry sees beside the session's main calls, is that
+    /// person's when the same sender sent it and them ([`SENT_BY`]): a
+    /// stranger who knows a session id cannot move cost onto its person. It
+    /// takes the signals and the sender's tags it lacks from that sender's
+    /// message of the person closest before it that carries the session's
     /// place (branch or working directory), else the first after it, so
     /// rules split it with the session. That person's own messages without
-    /// a place, such as calls telemetry saw under their email, take it the
-    /// same way. A session whose messages name several people, or nobody,
-    /// is left as it is.
+    /// a place, such as calls telemetry saw under their email, take the
+    /// place the same way from any sender: they stay the person's. A
+    /// session whose messages name several people, or nobody, is left as
+    /// it is. To turn this off, drop the call in [`State::fold_all`].
     fn follow_sessions(&mut self) {
-        // Each session's named calls by time, as keys: only the sources
-        // that a side call takes from are copied.
-        let mut named: BTreeMap<&SessionId, Vec<(OffsetDateTime, MessageKey, &TagValue, bool)>> =
-            BTreeMap::new();
+        // Each session's named calls, as keys: only the sources that a side
+        // call takes from are copied.
+        let mut named: BTreeMap<&SessionId, Vec<Named<'_>>> = BTreeMap::new();
         for recorded in self.messages.values() {
             let message = &recorded.value;
             if message.person.as_str() != NO_PERSON {
-                named.entry(&message.session_id).or_default().push((
-                    message.at,
-                    message.key(),
-                    &message.person,
-                    carries_place(message),
-                ));
+                named.entry(&message.session_id).or_default().push(Named {
+                    at: message.at,
+                    key: message.key(),
+                    person: &message.person,
+                    carries_place: carries_place(message),
+                    sent_by: sent_by(message),
+                });
             }
         }
         let mut sources: Vec<(MessageKey, MessageKey)> = Vec::new();
@@ -448,38 +451,34 @@ impl State {
             let Some(session) = named.get(&side.session_id) else {
                 continue;
             };
-            let people: BTreeSet<&TagValue> =
-                session.iter().map(|(_, _, person, _)| *person).collect();
+            let people: BTreeSet<&TagValue> = session.iter().map(|named| named.person).collect();
             if people.len() != 1 {
                 continue;
             }
-            // The session's own calls carry its place; a call of its person
-            // that carries none, such as one telemetry alone saw under their
-            // email, takes it from them too.
-            let carried: Vec<&(OffsetDateTime, MessageKey, &TagValue, bool)> = session
-                .iter()
-                .filter(|(_, _, _, carries)| *carries)
-                .collect();
-            let from: Vec<&(OffsetDateTime, MessageKey, &TagValue, bool)> =
-                if side.person.as_str() == NO_PERSON {
-                    if carried.is_empty() {
-                        session.iter().collect()
-                    } else {
-                        carried
-                    }
-                } else if carries_place(side) {
+            let from: Vec<&Named<'_>> = if side.person.as_str() == NO_PERSON {
+                let Some(sender) = sent_by(side) else {
                     continue;
-                } else {
-                    carried
                 };
+                let same: Vec<&Named<'_>> = session
+                    .iter()
+                    .filter(|named| named.sent_by == Some(sender))
+                    .collect();
+                if same.iter().any(|named| named.carries_place) {
+                    same.into_iter().filter(|named| named.carries_place).collect()
+                } else {
+                    same
+                }
+            } else if carries_place(side) {
+                continue;
+            } else {
+                session.iter().filter(|named| named.carries_place).collect()
+            };
             let before = from
                 .iter()
-                .filter(|(at, _, _, _)| *at <= side.at)
-                .max_by_key(|(at, _, _, _)| *at);
-            if let Some((_, source, _, _)) =
-                before.or_else(|| from.iter().min_by_key(|(at, _, _, _)| *at))
-            {
-                sources.push((side.key(), source.clone()));
+                .filter(|named| named.at <= side.at)
+                .max_by_key(|named| named.at);
+            if let Some(source) = before.or_else(|| from.iter().min_by_key(|named| named.at)) {
+                sources.push((side.key(), source.key.clone()));
             }
         }
         for (side, source) in sources {
@@ -992,6 +991,42 @@ impl State {
         self.cutoff.map(|date| date.midnight().assume_utc())
     }
 
+    /// The feature the rules give `message` if it arrived now, as its
+    /// split would take it: the first rule of the organization's and its
+    /// person's on `feature`, else the shipped rules on a feature key; with
+    /// the contract that feature's defaults bring, and the rule's name.
+    /// `None` when no rule gives a feature. `GET /me/context` does not hold
+    /// the values a rule may find, so a local tool asks the service this
+    /// for its person's own sessions (ADR 0049).
+    #[must_use]
+    pub fn feature_match(&self, message: &Message) -> Option<FeatureMatch> {
+        let feature = TagName::feature();
+        let given = per_tag_name(
+            self.rules.iter().map(|rule| &rule.value),
+            message,
+            &self.values,
+        );
+        let (rule, key) = match given.get(&feature) {
+            Some((rule, key)) => (rule.name.clone(), key.clone()),
+            None => {
+                let (rule, key) = crate::rules::shipped_feature(message, &self.values)?;
+                (rule.to_owned(), key)
+            }
+        };
+        let mut tags = Tags::new();
+        tags.insert(feature, key.clone());
+        let contract = self
+            .values
+            .close_tags(&tags)
+            .get(&TagName::contract())
+            .cloned();
+        Some(FeatureMatch {
+            rule,
+            feature: key,
+            contract,
+        })
+    }
+
     #[must_use]
     pub const fn prices(&self) -> &PriceTable {
         &self.prices
@@ -1498,6 +1533,35 @@ impl State {
 /// an earlier event.
 /// Whether a message carries where its session ran: the branch or the
 /// working directory, which only a session file gives.
+/// What [`State::feature_match`] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureMatch {
+    /// The rule's name, such as `key in branch`.
+    pub rule: String,
+    pub feature: TagValue,
+    /// The contract the feature's defaults bring, if any.
+    pub contract: Option<TagValue>,
+}
+
+/// A message of a session with a person, as [`State::follow_sessions`]
+/// looks at it.
+struct Named<'a> {
+    at: OffsetDateTime,
+    key: MessageKey,
+    person: &'a TagValue,
+    carries_place: bool,
+    sent_by: Option<&'a str>,
+}
+
+/// Who sent a message, as the service wrote it ([`SENT_BY`]).
+fn sent_by(message: &Message) -> Option<&str> {
+    message
+        .signals
+        .resource
+        .get(SENT_BY)
+        .map(String::as_str)
+}
+
 fn carries_place(message: &Message) -> bool {
     message.signals.branch.is_some() || message.signals.working_directory.is_some()
 }
@@ -2802,6 +2866,19 @@ mod tests {
             1,
         );
         message.signals.branch = branch.map(str::to_owned);
+        // One telemetry token sends every call, but for a stranger's, and
+        // for an old message stored before the service wrote the sender.
+        if id != "unsent" {
+            let sender = match id.get(..2) {
+                Some("x-") => "token:2",
+                Some("y-") => "token:3",
+                _ => "token:1",
+            };
+            message
+                .signals
+                .resource
+                .insert(SENT_BY.to_owned(), sender.to_owned());
+        }
         let config = |team: &str| [("team".to_owned(), team.to_owned())].into_iter().collect();
         if person == "tom" {
             message.signals.repository = Some("kestrel/shop".to_owned());
@@ -2823,6 +2900,43 @@ mod tests {
             datetime!(2026-03-21 00:00 UTC),
             Record::Message(Box::new(message)),
         )
+    }
+
+    #[test]
+    fn a_feature_match_names_the_rule_the_feature_and_its_contract() {
+        let mut events = worked_month();
+        events.push(event(
+            "v7",
+            JANUARY,
+            tag_value("feature", "KD-7", &["contract=team"]),
+        ));
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let mut asked = message("Q", "1", "mara", APRIL, 1);
+        asked.signals.branch = Some("kd-7-search".to_owned());
+        assert_eq!(
+            state.feature_match(&asked),
+            Some(FeatureMatch {
+                rule: "key in branch".to_owned(),
+                feature: key("KD-7"),
+                contract: Some(key("team")),
+            })
+        );
+        asked.signals.branch = Some("main".to_owned());
+        assert_eq!(state.feature_match(&asked), None);
+        asked.signals.pull_request_title = Some("KD-2: cart".to_owned());
+        let by_title = state.feature_match(&asked).unwrap();
+        assert_eq!(
+            (by_title.rule.as_str(), by_title.contract),
+            ("key in PR title", None)
+        );
+        events.push(branch_rule("rule1", JANUARY));
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        asked.signals.branch = Some("KD-1-login".to_owned());
+        let by_rule = state.feature_match(&asked).unwrap();
+        assert_eq!(
+            (by_rule.rule.as_str(), by_rule.feature),
+            ("feature key in branch", key("KD-1"))
+        );
     }
 
     #[test]
@@ -2854,6 +2968,11 @@ mod tests {
         // A working directory alone is a place too.
         add("wd", "F5", "tom", 1, None);
         add("tel5", "F5", "tom", 2, None);
+        // Another sender's call, or one with no sender, stays on no person;
+        // Tom's own call from another sender still takes his place.
+        add("x-side", "F1", NO_PERSON, 5, None);
+        add("unsent", "F1", NO_PERSON, 5, None);
+        add("y-tel", "F1", "tom", 8, None);
         let state = State::fold(&events, APRIL, Currency::USD).unwrap();
         let person = |session: &str, id: &str| {
             state
@@ -2899,6 +3018,14 @@ mod tests {
             Some("/work/shop")
         );
         assert_eq!(person("F3", "alone").person.as_str(), NO_PERSON);
+        let stranger = person("F1", "x-side");
+        assert_eq!(stranger.person.as_str(), NO_PERSON);
+        assert_eq!(stranger.signals.branch, None);
+        assert_eq!(person("F1", "unsent").person.as_str(), NO_PERSON);
+        assert_eq!(
+            person("F1", "y-tel").signals.branch.as_deref(),
+            Some("KD-2-cart")
+        );
         assert_eq!(
             person("F1", "same").signals.branch.as_deref(),
             Some("KD-2-cart")

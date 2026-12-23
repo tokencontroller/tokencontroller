@@ -595,75 +595,29 @@ pub fn contract_terms_view(
         {
             continue;
         }
-        if let Some(event) = live_value_event(log, &record.name, &record.key) {
-            let mut view = TagValueView::of(event, record);
-            view.title = None;
-            view.description = None;
-            view.source_id = None;
-            view.source_status = None;
-            view.defaults = BTreeMap::new();
-            if let Some(terms) = &mut view.contract {
-                terms.fee = None;
-                terms.fee_shares = None;
-            }
-            views.push(view);
-        }
+        views.extend(contract_term_view(log, fold, &record.key));
     }
     views
 }
 
-/// The values of `names` that `person` may not view, with only what
-/// splitting needs: the key and the defaults, with the values those
-/// defaults bring in turn. A rule that sets "the key found", and the
-/// shipped rules on a feature key, give a value only when it is on record,
-/// so a local tool needs every key a rule may find to split the person's
-/// own messages as the service does (ADR 0049); their titles,
-/// descriptions and sources stay hidden. Also returns the contracts those
-/// defaults bring, for [`contract_terms_view`].
+/// A contract with its key, provider and kind only: no title, defaults or
+/// fee. Whether the caller may view it is for the caller to check.
 #[must_use]
-pub fn rule_values_view(
-    log: &Log,
-    fold: &Fold,
-    person: &TagValue,
-    names: &[TagName],
-) -> (Vec<TagValueView>, Vec<TagValue>) {
+pub fn contract_term_view(log: &Log, fold: &Fold, key: &TagValue) -> Option<TagValueView> {
     let contract = TagName::contract();
-    let mut wanted: std::collections::BTreeSet<(TagName, TagValue)> =
-        std::collections::BTreeSet::new();
-    for record in fold.values().tag_values() {
-        if !names.contains(&record.name)
-            || may_view(fold, person, &record.name, &record.key, &record.defaults)
-        {
-            continue;
-        }
-        for (name, key) in closed(fold, &record.name, &record.key, &record.defaults).iter() {
-            wanted.insert((name.clone(), key.clone()));
-        }
+    let record = fold.values().tag_value(&contract, key)?;
+    let event = live_value_event(log, &contract, key)?;
+    let mut view = TagValueView::of(event, record);
+    view.title = None;
+    view.description = None;
+    view.source_id = None;
+    view.source_status = None;
+    view.defaults = BTreeMap::new();
+    if let Some(terms) = &mut view.contract {
+        terms.fee = None;
+        terms.fee_shares = None;
     }
-    let mut views = Vec::new();
-    let mut contracts = Vec::new();
-    for (name, key) in wanted {
-        if name == contract {
-            contracts.push(key);
-            continue;
-        }
-        let Some(record) = fold.values().tag_value(&name, &key) else {
-            continue;
-        };
-        if may_view(fold, person, &record.name, &record.key, &record.defaults) {
-            continue;
-        }
-        if let Some(event) = live_value_event(log, &record.name, &record.key) {
-            let mut view = TagValueView::of(event, record);
-            view.title = None;
-            view.description = None;
-            view.source_id = None;
-            view.source_status = None;
-            view.contract = None;
-            views.push(view);
-        }
-    }
-    (views, contracts)
+    Some(view)
 }
 
 /// Tag names with their values. Values are those the caller may view.

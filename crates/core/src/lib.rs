@@ -100,7 +100,7 @@ pub use extension::{Extension, NoExtension};
 pub use fees::{FeePays, FeeShare, FeeSplitBy, ModelWithoutContract, THIN_BASE_PERCENT, thin_base};
 pub use message::{
     BUILT_ID_PREFIX, COMPLETION_WINDOW_SIGNAL, IdError, LITELLM_ROUTES, Message, MessageId,
-    ModelRef, NO_PERSON, REGION_SIGNAL, SERVICE_TIER_SIGNAL, SessionFacts, SessionId, Signals,
+    ModelRef, NO_PERSON, REGION_SIGNAL, SENT_BY, SERVICE_TIER_SIGNAL, SessionFacts, SessionId, Signals,
     litellm_route,
 };
 pub use money::{Currency, ExchangeRate, Money, MoneyError};
