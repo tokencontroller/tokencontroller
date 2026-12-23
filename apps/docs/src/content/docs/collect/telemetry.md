@@ -117,7 +117,7 @@ exporter = { otlp-http = {
 
 Codex sends the URL as written, so it ends in `/v1/logs`. Codex telemetry names no provider. The [CLI](/collect/cli) also reads Codex session files, which adds the provider Codex reports and the branch, and lets people check before they submit.
 
-Codex on Azure reports the deployment name as its model, and with no provider its messages get no contract by themselves, so the Azure bill's check and its provisioned throughput cannot reach them. Price the name as the model it serves ([Names a cloud gives a model](/account/price-table#names)), then give the messages the Azure contract with a [rule](/attribute/rules#rule) on the signal `model`, such as _is exactly_ `gpt51-ptu`. When the deployment is named on a bill with provisioned throughput, the bill's card lists its messages that have no contract and adds that rule for you ([Provisioned throughput](/account/bills#provisioned)).
+Codex on Azure reports the deployment name as its model, and with no provider its messages get no contract by themselves, so the Azure bill's check and its provisioned throughput cannot reach them. Price the name as the model it serves ([Names a cloud gives a model](/account/price-table#names)), then give the messages the Azure contract with a [rule](/attribute/rules#rule) on the signal `model`, such as _is exactly_ `gpt51-ptu`. Once the name is priced under Azure alone, the Azure bill's card lists its messages that have no contract and adds that rule for you, for an on-demand deployment such as `gpt51-dz` as for one with provisioned throughput ([Provisioned throughput](/account/bills#provisioned)).
 
 ## Gemini CLI {#gemini-cli}
 
@@ -131,7 +131,7 @@ GEMINI_TELEMETRY_LOG_PROMPTS=false
 
 The same settings go in `settings.json` under `telemetry`: `enabled`, `otlpEndpoint`, `otlpProtocol`, `otlpHeaders` and `logPrompts`. Gemini CLI sends gRPC unless told otherwise, so `http` is required. `logPrompts` set to `false` is optional and sends less data. Session files are not read.
 
-<div class="note"><b>Gemini CLI telemetry cannot be enforced.</b> Environment variables win over every settings file, the system one included (see Gemini CLI's <a href="https://geminicli.com/docs/reference/configuration/">configuration layers</a>). A person who sets <code>GEMINI_TELEMETRY_ENABLED=false</code> sends nothing, whatever the system file says, and their token sits in their own environment, where they can change it. On a laptop that only one person uses, you may put that person's own token in the system file's <code>otlpHeaders</code> instead; they can still switch telemetry off.</div>
+<div class="note"><b>Gemini CLI telemetry cannot be enforced.</b> Environment variables win over every settings file, the system one included (see Gemini CLI's <a href="https://geminicli.com/docs/reference/configuration/">configuration layers</a>). A person who sets <code>GEMINI_TELEMETRY_ENABLED=false</code> sends nothing Token Controller accepts, whatever the system file says: Gemini CLI 0.74 may still post to the ingest URL without the token, and then prints <code>OTLPExporterError: Unauthorized</code> with a stack trace, which costs nothing and can be ignored. Their token sits in their own environment, where they can change it. On a laptop that only one person uses, you may put that person's own token in the system file's <code>otlpHeaders</code> instead; they can still switch telemetry off.</div>
 
 On a machine where nobody has signed in to Gemini CLI yet, such as a fresh laptop or a CI runner, a run without a terminal needs two more things from Gemini CLI itself, or it stops before any model call:
 
@@ -224,7 +224,7 @@ The agents run it at start and again about every 29 minutes, as the person, so `
 
 On a machine the person's token has not reached yet, such as a new hire's laptop, the helper sends the shared token instead. That usage is not lost: it lands on the email the agent sends, or on _no person_, where _People_ shows the machine it came from. Under _Settings_ > _API tokens_, _Never used_ lists the people whose token has not sent anything yet. When the helper prints nothing, because neither file is there, the agent exports nothing: Codex says `OTel headers helper failed`, and Copilot only logs `OpenTelemetry headers provider is unavailable`.
 
-The shared token never names a member who has a token of their own. The person's file is in their home folder, so they can delete it, and the helper then sends the shared token with whatever email their agent claims, maybe a colleague's. So a message sent with the shared token whose id names a member with their own token (made for them and not revoked) lands on _no person_, marked _claimed through the shared token_ in _People_ with the machine it came from, and with the signal `claim_refused` naming the attribute ([Messages](/reference/api/messages#person-by)). Such a message never moves to them while their token stands; after it is revoked, the next change to members moves it. A [gateway token](#gateway-token) is the one exception: the gateway's sign-in names them. A member with no token of their own, such as a new hire before their token is made, is still named by their email. Make each person's token when their file goes out, not long before: until it arrives, their usage waits on _no person_ too.
+The shared token never names a member who has a token of their own. The person's file is in their home folder, so they can delete it, and the helper then sends the shared token with whatever email their agent claims, maybe a colleague's. So a message sent with the shared token whose id names a member with their own token (made for them and not revoked) lands on _no person_, marked _claimed through the shared token_ in _People_ with the machine it came from, and with the signal `claim_refused` naming the attribute ([Messages](/reference/api/messages#person-by)). Such a message moves to them while their token stands only when an org manager says so with _This is_ under _People_; once the token is revoked, it moves at once. A [gateway token](#gateway-token) is the one exception: the gateway's sign-in names them. A member with no token of their own, such as a new hire before their token is made, is still named by their email. Make each person's token when their file goes out, not long before: until it arrives, their usage waits on _no person_ too.
 
 A revoked token that a machine still sends is refused, and the agent may show nothing. _Settings_ > _API tokens_ lists it under _Revoked, still sent_ with the time of its last refused use, for 30 days, so you can find the machine whose file still holds it.
 
@@ -279,6 +279,28 @@ Where there is no server-managed policy, Copilot CLI reads the managed settings 
 On Linux and macOS the file must be a regular file owned by root, not a symbolic link, and not writable by group or others. Copilot CLI rejects any other file, and then **refuses to start** ("Copilot will not start until the managed policy can be resolved"), it does not skip it. See GitHub's [deploy managed settings](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/deploy-managed-settings).
 
 <div class="note"><b>One wrong mode stops Copilot on every machine.</b> A device management script that writes the file with mode <code>0664</code>, or as another user, takes Copilot CLI down everywhere it runs. Install the file in one step with the owner and mode set:<br><code>sudo install -D -o root -g root -m 0644 managed-settings.json /etc/github-copilot/managed-settings.json</code><br>On macOS, where root's group is <code>wheel</code>: <code>sudo mkdir -p "/Library/Application Support/GitHubCopilot" && sudo install -o root -g wheel -m 0644 managed-settings.json "/Library/Application Support/GitHubCopilot/managed-settings.json"</code>. To fix a file already in place: <code>sudo chown root:root /etc/github-copilot/managed-settings.json && sudo chmod 0644 /etc/github-copilot/managed-settings.json</code> (<code>root:wheel</code> on macOS). Check it with <code>ls -l</code>: <code>-rw-r--r-- root root</code>.</div>
+
+Device management can deliver the same settings without a file, on macOS and Windows (GitHub's [deploy managed settings](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/deploy-managed-settings)). Such values win over server-managed settings and the file. Every value is a string, and an object is written as JSON text:
+
+| System | Where |
+| --- | --- |
+| macOS | Forced managed preferences for the preference domain `com.github.copilot`, in a configuration profile |
+| Windows | String (`REG_SZ`) values under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\GitHubCopilot` |
+
+Since Copilot takes the whole `telemetry` block from one source, set one value named `telemetry` to the block above as JSON text. On Windows, an administrator's PowerShell can write the value, or the file, without device management. The helper above is a shell script: on Windows, point `path` at a program of your own that prints the same JSON.
+
+```powershell
+# As a value under the policy key
+$block = Get-Content -Raw .\telemetry.json   # the "telemetry" object alone, as JSON
+New-Item -Path 'HKLM:\SOFTWARE\Policies\GitHubCopilot' -Force | Out-Null
+New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\GitHubCopilot' -Name telemetry -PropertyType String -Value $block -Force
+
+# Or as the file
+New-Item -ItemType Directory -Force "$env:ProgramFiles\GitHubCopilot" | Out-Null
+Copy-Item .\managed-settings.json "$env:ProgramFiles\GitHubCopilot\managed-settings.json" -Force
+```
+
+Under `%ProgramFiles%` only administrators can change the file, so a person cannot edit it. Linux has no such values; use the file there.
 
 `path` is run directly, not through a shell, and a repository's settings never set it (see GitHub's [OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) and `copilot help monitoring`). Leave `OTEL_EXPORTER_OTLP_HEADERS` out; the helper's headers win over it anyway. On Copilot Business without a GitHub Enterprise account, server-managed settings are not available: deploy the same settings with your device management tool or as a file ([GitHub: managed settings for Copilot Business](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/copilot-business-only)).
 

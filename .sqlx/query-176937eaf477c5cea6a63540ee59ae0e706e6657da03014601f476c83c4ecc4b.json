@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email, ARRAY(SELECT other_id FROM person_other_ids o\n                               WHERE o.organization_id = p.organization_id AND o.person_id = p.id\n                               ORDER BY other_id) AS \"other_ids!\"\n           FROM people p WHERE p.organization_id = $1 AND p.id = $2 AND p.removed_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "other_ids!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "176937eaf477c5cea6a63540ee59ae0e706e6657da03014601f476c83c4ecc4b"
+}

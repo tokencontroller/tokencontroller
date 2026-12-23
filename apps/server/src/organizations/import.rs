@@ -32,6 +32,9 @@ const EMAIL: &str = "email";
 const NAME: &str = "name";
 const ROLE: &str = "role";
 const OTHER_IDS: [&str; 2] = ["other_ids", "other ids"];
+/// Google Workspace's column of each person's organizational unit, a path
+/// such as `/Engineering/Data`.
+const ORG_UNIT_PATH: &str = "org unit path";
 
 /// A CSV file of people to import.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -52,6 +55,14 @@ pub struct PeopleImport {
     /// when the organization sends telemetry, else `install`.
     #[serde(default)]
     pub setup: Option<InviteSetup>,
+    /// Columns to read as an attribute of another name: the column as
+    /// `left_out_columns` names it, to the attribute name, such as
+    /// `{"org unit path": "team"}`. A value that is a path, such as
+    /// Google Workspace's `/Engineering/Data`, is read as its last part,
+    /// `Data`.
+    #[serde(default)]
+    #[schema(value_type = TagsSchema)]
+    pub columns: BTreeMap<String, String>,
 }
 
 const fn yes() -> bool {
@@ -115,6 +126,8 @@ pub struct PeopleImported {
     /// members'. 0 in a preview or without `send_invites`.
     pub invites_sent: usize,
     /// Attribute values added because a row named them, such as `team: data`.
+    /// A value on record, or one an earlier row names, that differs only
+    /// in case is taken as it is: `Data` is `data`.
     pub new_values: Vec<String>,
     /// Rows with an error. An import with any is refused.
     pub errors: usize,
@@ -189,7 +202,8 @@ pub(super) async fn import_people(
     access::require_org_manager(&fold, &caller)?;
     let organization_id = member.organization_id;
 
-    let header = Header::read(&request.csv)?;
+    let mut header = Header::read(&request.csv)?;
+    header.read_as(&request.columns)?;
     let (columns, left_out_columns) = pick_columns(&state, organization_id, &header).await?;
     let (read, inactive) = read_rows(&request.csv, &header, &columns)?;
     let known = known_members(&state, organization_id).await?;
@@ -302,6 +316,39 @@ async fn check_against_record(
     ))
 }
 
+/// Each attribute's values on record by name and key in lower case, with
+/// the key as it is on record.
+fn values_by_case(fold: &tokencontroller_core::state::State) -> BTreeMap<(String, String), String> {
+    fold.values()
+        .attribute_values()
+        .map(|value| {
+            (
+                (
+                    value.name.as_str().to_owned(),
+                    value.key.as_str().to_lowercase(),
+                ),
+                value.key.as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Reads each of a row's attribute values as the one on record, or the one
+/// an earlier row named, that differs only in case, so `Data` is the
+/// `data` there is (onboarding round 9); a new value is remembered for the
+/// rows after it.
+fn same_case(
+    by_case: &mut BTreeMap<(String, String), String>,
+    attributes: &mut BTreeMap<String, String>,
+) {
+    for (name, key) in attributes {
+        let same = by_case
+            .entry((name.clone(), key.to_lowercase()))
+            .or_insert_with(|| key.clone());
+        same.clone_into(key);
+    }
+}
+
 /// The members on record in good rows who were invited and never sent the
 /// invite.
 fn uninvited_in(rows: &[ImportRow], known: &BTreeMap<String, Known>) -> Vec<Uuid> {
@@ -396,9 +443,11 @@ fn check_rows(
     } = *context;
     let mut rows = Vec::with_capacity(read.len());
     let mut new_values: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut by_case = values_by_case(fold);
     // Other ids named in this file so far, by the email of their row.
     let mut ids_in_file: BTreeMap<String, String> = BTreeMap::new();
-    for row in read {
+    for mut row in read {
+        same_case(&mut by_case, &mut row.attributes);
         let found = known.get(&row.email);
         let mut error = row.error.clone();
         if error.is_none() && found.is_none() {
@@ -682,6 +731,9 @@ struct Header {
     /// email column has another name, or its headers carry bracketed notes.
     /// Its columns that are no attribute name are left out, not refused.
     export: bool,
+    /// Columns read as an attribute of another name whose values are
+    /// paths, by the attribute name: each value is its last part.
+    paths: BTreeSet<String>,
 }
 
 impl Header {
@@ -756,7 +808,43 @@ impl Header {
             names,
             separator,
             export,
+            paths: BTreeSet::new(),
         })
+    }
+
+    /// Renames columns to the attribute names `columns` gives them, by
+    /// the column's name as the import names it. A Google Workspace org
+    /// unit path is read as its last part.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::BadRequest`] when the file has no such column, or the
+    /// attribute is a column of the file already.
+    fn read_as(&mut self, columns: &BTreeMap<String, String>) -> Result<(), ApiError> {
+        for (column, attribute) in columns {
+            let column = column.trim().to_lowercase();
+            let attribute = attribute.trim().to_lowercase();
+            if attribute.is_empty() || attribute == column {
+                continue;
+            }
+            if self.names.contains(&attribute) {
+                return Err(ApiError::BadRequest(format!(
+                    "The file has a column {attribute:?} already: read {column:?} as another attribute, or leave it out."
+                )));
+            }
+            let name = self
+                .names
+                .iter_mut()
+                .find(|name| **name == column)
+                .ok_or_else(|| {
+                    ApiError::BadRequest(format!("The file has no column {column:?}."))
+                })?;
+            attribute.clone_into(name);
+            if column == ORG_UNIT_PATH {
+                self.paths.insert(attribute);
+            }
+        }
+        Ok(())
     }
 
     /// The columns that may be attribute names: every one the import does
@@ -876,6 +964,12 @@ fn read_rows(
         }
         let line = record.position().map_or(0, csv::Position::line);
         let mut row = read_row(line, &cells, columns);
+        for (attribute, value) in &mut row.attributes {
+            if header.paths.contains(attribute) {
+                *value = last_part(value).to_owned();
+            }
+        }
+        row.attributes.retain(|_, value| !value.is_empty());
         if !emails.insert(row.email.clone()) && !row.email.is_empty() {
             row.error
                 .get_or_insert_with(|| format!("{} is in the file twice.", row.email));
@@ -891,6 +985,17 @@ fn read_rows(
         }));
     }
     Ok((rows, inactive))
+}
+
+/// The last part of a path such as `/Engineering/Data`: `Data`. The root,
+/// `/`, has none.
+fn last_part(path: &str) -> &str {
+    path.trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim()
 }
 
 /// Whether a directory's status cell says the account is not in use.
@@ -1101,6 +1206,40 @@ mod tests {
         );
         assert_eq!(rows[1].line, 5);
         assert!(rows.iter().all(|row| row.error.is_none()));
+    }
+
+    #[test]
+    fn a_path_reads_as_its_last_part() {
+        assert_eq!(last_part("/Engineering/Data"), "Data");
+        assert_eq!(last_part(" /Engineering/Web/ "), "Web");
+        assert_eq!(last_part("data"), "data");
+        assert_eq!(last_part("/"), "");
+    }
+
+    #[test]
+    fn a_column_reads_as_another_attribute() {
+        let text = "Email Address [Required],Org Unit Path [Required]\nmei@fernhill.example,/Engineering/Data\nli@fernhill.example,/\n";
+        let mut header = Header::read(text).unwrap();
+        header
+            .read_as(&BTreeMap::from([(
+                " Org Unit Path ".to_owned(),
+                "Team".to_owned(),
+            )]))
+            .unwrap();
+        assert_eq!(header.attribute_columns(), vec!["team"]);
+        let (rows, _) = read_rows(text, &header, &["team".to_owned()]).unwrap();
+        assert_eq!(
+            rows[0].attributes.get("team").map(String::as_str),
+            Some("Data")
+        );
+        assert!(rows[1].attributes.is_empty());
+        let read_as = |text: &str, column: &str| {
+            Header::read(text)
+                .unwrap()
+                .read_as(&BTreeMap::from([(column.to_owned(), "team".to_owned())]))
+        };
+        assert!(read_as("email,team,department\n", "department").is_err());
+        assert!(read_as(text, "nope").is_err());
     }
 
     #[test]

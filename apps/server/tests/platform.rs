@@ -1034,7 +1034,7 @@ async fn an_org_manager_invites_and_the_invitee_joins(pool: PgPool) {
     assert_eq!(invite.status, StatusCode::OK);
     assert_eq!(
         invite.json,
-        json!({"organization_name": "Kestrel Digital", "email": "m.ortner@kestrel.example"})
+        json!({"organization_name": "Kestrel Digital", "email": "m.ortner@kestrel.example", "no_mail_server": true})
     );
 
     let twice = send(

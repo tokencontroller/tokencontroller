@@ -295,6 +295,70 @@ async fn a_google_workspace_user_download_imports(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn an_org_unit_path_reads_as_the_team_and_values_match_without_case(pool: PgPool) {
+    // Onboarding round 9 (platform admin): teams live in Google
+    // Workspace's Org Unit Path, which the import left out, and "Data"
+    // arrived as a new value beside the "data" on record.
+    let app = app(&pool);
+    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
+        .await
+        .unwrap();
+    let plain = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": "email,team\nkira@fernhill.example,data\n", "send_invites": false})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.text);
+    let file = "First Name [Required],Last Name [Required],Email Address [Required],Org Unit Path [Required],Status [READ ONLY]\n\
+                Mei,Lin,mei@fernhill.example,/Engineering/Data,Active\n\
+                Arjun,Rao,arjun@fernhill.example,/Engineering/Web/,Active\n\
+                Li,Wu,li@fernhill.example,/engineering/web,Active\n\
+                Root,User,root@fernhill.example,/,Active\n";
+    let preview = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": file, "preview": true, "columns": {"Org Unit Path": "team"}})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.text);
+    assert_eq!(preview.json["left_out_columns"], json!([]));
+    let teams: Vec<Value> = preview.json["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["attributes"].clone())
+        .collect();
+    assert_eq!(
+        teams,
+        vec![
+            json!({"team": "data"}),
+            json!({"team": "Web"}),
+            json!({"team": "Web"}),
+            json!({}),
+        ]
+    );
+    assert_eq!(preview.json["new_values"], json!(["team: Web"]));
+    // A column the file has already cannot take another's name.
+    let twice = send(
+        &app,
+        Method::POST,
+        "/api/v1/members/import",
+        &priya,
+        Some(json!({"csv": "email,team,ou\nmei@fernhill.example,data,/x\n", "preview": true, "columns": {"ou": "team"}})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST, "{}", twice.text);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
 async fn an_import_with_an_error_writes_nothing(pool: PgPool) {
     let app = app(&pool);
     let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
@@ -612,4 +676,39 @@ async fn without_a_mail_server_a_shown_link_counts_as_invited(pool: PgPool) {
     .unwrap();
     assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
     assert_ne!(invited.json["member"]["invite_link_shown_at"], Value::Null);
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn without_a_mail_server_the_invite_page_says_so(pool: PgPool) {
+    // Self-hosting without TC_SMTP_URL (onboarding round 9): the invite
+    // page offered to email a sign-in link that never came. Now it says
+    // that no mail can go out.
+    let app = app(&pool);
+    let priya = organization(&pool, "Fernhill Apps", "priya@fernhill.example")
+        .await
+        .unwrap();
+    let invited = send(
+        &app,
+        Method::POST,
+        "/api/v1/members",
+        &priya,
+        Some(json!({"email": "anna@fernhill.example"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_eq!(invited.json["no_mail_server"], true);
+    let url = invited.json["invite_url"].as_str().unwrap();
+    let code = url.strip_prefix("http://localhost:8080/i/").unwrap();
+    let invite = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/invites/{code}"),
+        "",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(invite.json["no_mail_server"], true, "{}", invite.text);
+    assert_eq!(invite.json["email"], "anna@fernhill.example");
 }

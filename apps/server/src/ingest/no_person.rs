@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokencontroller_core::{Capability, Event, Filter, Money, Record, TagValue};
 use utoipa::ToSchema;
@@ -192,18 +192,7 @@ pub(super) async fn telemetry_people(
     let fold = log.fold(OffsetDateTime::now_utc())?;
     access::require_org_manager(&fold, &member.person()?)?;
     let currency = fold.currency();
-    // A message with no cost figure (not priced yet, a count error) adds
-    // nothing and is counted as not priced, never shown as zero.
-    let costs: BTreeMap<_, Option<Money>> = fold
-        .message_costs()
-        .iter()
-        .map(|line| {
-            (
-                (line.session_id.clone(), line.message_id.clone()),
-                line.cost.amount,
-            )
-        })
-        .collect();
+    let costs = costs_of(&fold);
     let money_error = |error: tokencontroller_core::MoneyError| ApiError::Internal(error.into());
     let shown = Shown::of(&state, member.organization_id, &fold).await?;
 
@@ -214,12 +203,19 @@ pub(super) async fn telemetry_people(
     let mut claimed = Claims::new();
     let mut no_id = NoIdGroups::default();
     let matched = fold.matched();
-    let people =
-        crate::organizations::other_ids::people_by_id(&state.db, member.organization_id).await?;
+    let caller = member.person()?;
+    // The same rule that moves messages and that an import's preview counts
+    // by says which stay because they name a member with a token of their
+    // own, so People, the Overview and the preview agree.
+    let rules = ClaimRules::load(&state, member.organization_id, &fold, &caller).await?;
+    let refused = rules.refused(&fold);
+    let people = &rules.people;
     let mut mismatches = Mismatches::new();
-    let mut claims_refused: u64 = 0;
-    let gateway_records =
-        super::received::through_gateway(&state.db, member.organization_id).await?;
+    let claims_refused = refused
+        .keys()
+        .filter(|key| !matched.contains_key(*key))
+        .count();
+    let gateway_records = &rules.gateway_records;
     for recorded in fold.messages() {
         let message = &recorded.value;
         // A message matched to another source's counts there, as in reports.
@@ -228,6 +224,10 @@ pub(super) async fn telemetry_people(
         }
         let resource = &message.signals.resource;
         let host = resource.get(HOST);
+        let gateway = message
+            .received
+            .as_ref()
+            .is_some_and(|id| gateway_records.contains(id));
         if message.person.as_str() == NO_PERSON {
             let priced = costs.get(&message.key()).copied().flatten();
             let cost = Priced {
@@ -243,26 +243,22 @@ pub(super) async fn telemetry_people(
             if ids.is_empty() {
                 no_id.add(message, host, cost).map_err(money_error)?;
             }
-            if resource.contains_key(CLAIM_REFUSED) {
-                claims_refused = claims_refused.saturating_add(1);
-            }
-            let gateway = message
-                .received
-                .as_ref()
-                .is_some_and(|id| gateway_records.contains(id));
-            add_unmatched(&mut unmatched, &ids, (message, gateway), host, cost)
-                .map_err(money_error)?;
+            let holder = refused.get(&message.key());
+            add_unmatched(
+                &mut unmatched,
+                &ids,
+                (message, gateway, holder.map(String::as_str)),
+                host,
+                cost,
+            )
+            .map_err(money_error)?;
         } else if let Some(attribute) = resource.get(PERSON_BY)
             && attribute != BY_TOKEN
             && let Some(id) = resource.get(attribute)
         {
-            let gateway = message
-                .received
-                .as_ref()
-                .is_some_and(|id| gateway_records.contains(id));
             add_claim(&mut claimed, message, (attribute, id), gateway, host);
         } else if resource.get(PERSON_BY).is_some_and(|by| by == BY_TOKEN)
-            && let Some(other) = other_member(&people, message, resource)
+            && let Some(other) = other_member(people, message, resource)
         {
             add_mismatch(&mut mismatches, message, other, host);
         }
@@ -282,12 +278,28 @@ pub(super) async fn telemetry_people(
         no_person_messages: total_messages,
         no_person_cost: out(total_cost)?,
         no_person_not_priced: total_not_priced,
-        no_person_claims_refused: claims_refused,
+        no_person_claims_refused: u64::try_from(claims_refused).unwrap_or(u64::MAX),
         no_person,
         no_id: no_id.finish(&out)?,
         claimed,
         token_mismatches,
     }))
+}
+
+/// Each message's cost figure. A message with none (not priced yet, a count
+/// error) adds nothing and is counted as not priced, never shown as zero.
+fn costs_of(
+    fold: &tokencontroller_core::state::State,
+) -> BTreeMap<tokencontroller_core::MessageKey, Option<Money>> {
+    fold.message_costs()
+        .iter()
+        .map(|line| {
+            (
+                (line.session_id.clone(), line.message_id.clone()),
+                line.cost.amount,
+            )
+        })
+        .collect()
 }
 
 /// Ids that named members by person, attribute, lowercased id and whether a
@@ -381,11 +393,12 @@ struct Priced {
 type Unmatched = BTreeMap<(String, String), (UnmatchedId, Money)>;
 
 /// Counts a message on _no person_ under the first of its `ids`, and its
-/// other ids beside it.
+/// other ids beside it. `holder`: the member with a token of their own
+/// whom its ids name, so it stays ([`Fate::Refused`]).
 fn add_unmatched(
     unmatched: &mut Unmatched,
     ids: &[PersonId],
-    (message, gateway): (&tokencontroller_core::Message, bool),
+    (message, gateway, holder): (&tokencontroller_core::Message, bool, Option<&str>),
     host: Option<&String>,
     cost: Priced,
 ) -> Result<(), tokencontroller_core::MoneyError> {
@@ -416,11 +429,12 @@ fn add_unmatched(
     *entry_cost = entry_cost.checked_add(cost.money)?;
     entry.last_at = entry.last_at.max(message.at);
     add_host(&mut entry.hosts, host);
-    // The member a refused claim named, read from the id its signal names.
-    if let Some(attribute) = message.signals.resource.get(CLAIM_REFUSED)
-        && let Some(id) = message.signals.resource.get(attribute)
-    {
-        entry.claims_token_holder.get_or_insert_with(|| id.clone());
+    // The member with a token of their own whom the message names, by the
+    // rule that keeps it here.
+    if let Some(holder) = holder {
+        entry
+            .claims_token_holder
+            .get_or_insert_with(|| holder.to_owned());
         entry.claim_through_gateway |= gateway;
     }
     for other in others {
@@ -592,7 +606,8 @@ pub struct ClaimRules {
     pub people: BTreeMap<String, String>,
     /// Lowercased emails of members with a token of their own.
     pub owners: BTreeSet<String>,
-    gateway_records: BTreeSet<String>,
+    /// The received records that came with a gateway token.
+    pub gateway_records: BTreeSet<String>,
     may_adjust: bool,
 }
 
@@ -616,6 +631,21 @@ impl ClaimRules {
             gateway_records: super::received::through_gateway(&state.db, organization_id).await?,
             may_adjust: access::require(fold, by, Capability::Adjust, &Filter::default()).is_ok(),
         })
+    }
+
+    /// The messages on _no person_ that stay because they name a member
+    /// with a token of their own ([`Fate::Refused`]), with that member's
+    /// email.
+    #[must_use]
+    pub fn refused(
+        &self,
+        fold: &tokencontroller_core::state::State,
+    ) -> BTreeMap<tokencontroller_core::MessageKey, String> {
+        self.named(fold)
+            .into_iter()
+            .filter(|named| named.fate == Fate::Refused)
+            .map(|named| (named.recorded.value.key(), named.email))
+            .collect()
     }
 
     /// Every message on _no person_ whose ids name a member under these
@@ -680,7 +710,8 @@ pub struct Claimed {
 /// found. Called whenever members or their other ids change. Messages
 /// dated before the cutoff move only when `by` holds adjust, and a claim
 /// through the shared token never moves onto a member with a token of
-/// their own ([`ClaimRules`]).
+/// their own ([`ClaimRules`]); only an org manager's explicit choice moves
+/// those ([`this_is`]).
 ///
 /// # Errors
 ///
@@ -694,9 +725,7 @@ pub async fn claim(
     let fold = log.fold(OffsetDateTime::now_utc())?;
     let rules = ClaimRules::load(state, organization_id, &fold, by).await?;
     let mut done = Claimed::default();
-    let mut new_events: Vec<Event> = Vec::new();
-    let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut moves = Moves::default();
     for named in rules.named(&fold) {
         match named.fate {
             Fate::Refused => continue,
@@ -706,41 +735,228 @@ pub async fn claim(
             }
             Fate::Moves => {}
         }
-        let recorded = named.recorded;
+        moves.add(named.recorded, &named.email, &named.attribute, by)?;
+    }
+    done.moved = moves.write(state, organization_id, &log).await?;
+    Ok(done)
+}
+
+/// New message events that move messages off _no person_, each message
+/// once, with the rows that remember which event holds it.
+#[derive(Default)]
+struct Moves {
+    events: Vec<Event>,
+    rows: Vec<(String, String, tokencontroller_core::EventId)>,
+    seen: BTreeSet<tokencontroller_core::MessageKey>,
+}
+
+impl Moves {
+    /// Moves a message to the member with `email`, found by `attribute`,
+    /// by a new event recorded by `by` that supersedes the old one.
+    fn add(
+        &mut self,
+        recorded: &tokencontroller_core::state::Recorded<tokencontroller_core::Message>,
+        email: &str,
+        attribute: &str,
+        by: &TagValue,
+    ) -> Result<(), ApiError> {
         let message = &recorded.value;
-        if !seen.insert(message.key()) {
-            continue;
+        if !self.seen.insert(message.key()) {
+            return Ok(());
         }
         let mut moved = message.clone();
-        moved.person = events::person(&named.email)?;
+        moved.person = events::person(email)?;
         moved
             .signals
             .resource
-            .insert(PERSON_BY.to_owned(), named.attribute.clone());
+            .insert(PERSON_BY.to_owned(), attribute.to_owned());
         // Named now: a refusal from when the member held a token is no
         // longer true of the moved message.
         moved.signals.resource.remove(CLAIM_REFUSED);
         let event = events::event(Record::Message(Box::new(moved)))?
             .superseding(recorded.id.clone())
             .by(by.clone());
-        rows.push((
+        self.rows.push((
             message.session_id.to_string(),
             message.message_id.to_string(),
             event.id.clone(),
         ));
-        new_events.push(event);
+        self.events.push(event);
+        Ok(())
     }
-    if new_events.is_empty() {
-        return Ok(done);
+
+    /// Appends the moves in one transaction; returns how many messages
+    /// moved.
+    async fn write(
+        self,
+        state: &AppState,
+        organization_id: Uuid,
+        log: &Log,
+    ) -> Result<usize, ApiError> {
+        if self.events.is_empty() {
+            return Ok(0);
+        }
+        log.check_with(&self.events)?;
+        let mut tx = state.db.begin().await?;
+        for event in &self.events {
+            events::append(&mut tx, organization_id, event).await?;
+        }
+        store::remember_message_events(&mut tx, organization_id, &self.rows).await?;
+        tx.commit().await?;
+        let moved = self.events.len();
+        tracing::info!(%organization_id, moved, "messages moved from no person");
+        Ok(moved)
     }
-    log.check_with(&new_events)?;
+}
+
+/// An org manager's answer to "Whose is it?" for an id on _no person_.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ThisIs {
+    /// Where the agent sent the id, such as `user.email`.
+    #[schema(example = "user.email")]
+    pub attribute: String,
+    /// The id as the agent sent it; case does not matter.
+    #[schema(example = "pat.k@gmail.example")]
+    pub id: String,
+    /// The member it belongs to.
+    pub person_id: Uuid,
+}
+
+/// What [`this_is`] did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ThisIsDone {
+    /// The member's email.
+    pub person: String,
+    /// Messages moved from _no person_ to them.
+    pub moved: usize,
+    /// Messages with the id that stay on _no person_ because they are
+    /// dated before the cutoff and the caller holds no adjust.
+    pub before_cutoff: usize,
+    /// Whether the id is now among the member's other ids, so telemetry
+    /// that names it from now on is theirs by the usual rule. False when
+    /// it names another member already, or the member has the most other
+    /// ids.
+    pub id_saved: bool,
+}
+
+/// Says whose an id on _no person_ is. Every message on _no person_ that
+/// carries the id under its attribute moves to the member, also when the
+/// member holds a token of their own: an org manager's explicit choice,
+/// which no shared token can make (ADR 0046). Messages dated before the
+/// cutoff move only for a caller who holds adjust. The id is saved among
+/// the member's other ids when no member has it; telemetry that sends it
+/// later follows the usual rule. Org managers only.
+#[utoipa::path(
+    post,
+    path = "/telemetry-people/this-is",
+    tag = "members",
+    request_body = ThisIs,
+    responses(
+        (status = OK, body = ThisIsDone),
+        (status = BAD_REQUEST, body = crate::error::ErrorBody),
+        (status = FORBIDDEN, body = crate::error::ErrorBody),
+        (status = NOT_FOUND, body = crate::error::ErrorBody),
+    ),
+)]
+pub(super) async fn this_is(
+    State(state): State<AppState>,
+    member: Member,
+    Json(request): Json<ThisIs>,
+) -> Result<Json<ThisIsDone>, ApiError> {
+    member.require_session()?;
+    let organization_id = member.organization_id;
+    let log = Log::load(&state, organization_id).await?;
+    let fold = log.fold(OffsetDateTime::now_utc())?;
+    let caller = member.person()?;
+    access::require_org_manager(&fold, &caller)?;
+    if !PERSON_ATTRIBUTES.contains(&request.attribute.as_str()) {
+        return Err(ApiError::BadRequest(format!(
+            "{:?} is not an attribute telemetry names people by: one of {}",
+            request.attribute,
+            PERSON_ATTRIBUTES.join(", ")
+        )));
+    }
+    let id = request.id.trim().to_lowercase();
+    let target = sqlx::query_as!(
+        Target,
+        r#"SELECT email, ARRAY(SELECT other_id FROM person_other_ids o
+                               WHERE o.organization_id = p.organization_id AND o.person_id = p.id
+                               ORDER BY other_id) AS "other_ids!"
+           FROM people p WHERE p.organization_id = $1 AND p.id = $2 AND p.removed_at IS NULL"#,
+        organization_id,
+        request.person_id
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let id_saved = save_id(&state, organization_id, request.person_id, &target, &id).await?;
+    let may_adjust =
+        access::require(&fold, &caller, Capability::Adjust, &Filter::default()).is_ok();
+    let cutoff = fold.cutoff();
+    let mut pending = Moves::default();
+    let mut before_cutoff: usize = 0;
+    for recorded in fold.messages() {
+        let message = &recorded.value;
+        let carries = message
+            .signals
+            .resource
+            .get(&request.attribute)
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case(&id));
+        if message.person.as_str() != NO_PERSON || !carries {
+            continue;
+        }
+        if !may_adjust
+            && cutoff
+                .is_some_and(|cutoff| tokencontroller_core::price::date_of(message.at) < cutoff)
+        {
+            before_cutoff = before_cutoff.saturating_add(1);
+            continue;
+        }
+        pending.add(recorded, &target.email, &request.attribute, &caller)?;
+    }
+    let moved = pending.write(&state, organization_id, &log).await?;
+    crate::organizations::record_audit_event(
+        &state,
+        organization_id,
+        Some(member.person_id),
+        "member.changed",
+        Some(request.person_id),
+    );
+    Ok(Json(ThisIsDone {
+        person: target.email,
+        moved,
+        before_cutoff,
+        id_saved,
+    }))
+}
+
+/// The member [`this_is`] names, with their other ids.
+struct Target {
+    email: String,
+    other_ids: Vec<String>,
+}
+
+/// Saves `id` among the member's other ids when no member has it and it
+/// can be one (no spaces, not too long, room for one more); the messages
+/// move either way. Whether the member has the id now.
+async fn save_id(
+    state: &AppState,
+    organization_id: Uuid,
+    person_id: Uuid,
+    target: &Target,
+    id: &str,
+) -> Result<bool, ApiError> {
+    let people = crate::organizations::other_ids::people_by_id(&state.db, organization_id).await?;
+    if let Some(email) = people.get(id) {
+        return Ok(email.eq_ignore_ascii_case(&target.email));
+    }
+    let mut ids = target.other_ids.clone();
+    ids.push(id.to_owned());
+    let Ok(ids) = crate::organizations::other_ids::clean(&ids, &target.email) else {
+        return Ok(false);
+    };
     let mut tx = state.db.begin().await?;
-    for event in &new_events {
-        events::append(&mut tx, organization_id, event).await?;
-    }
-    store::remember_message_events(&mut tx, organization_id, &rows).await?;
+    crate::organizations::other_ids::set(&mut tx, organization_id, person_id, &ids).await?;
     tx.commit().await?;
-    done.moved = new_events.len();
-    tracing::info!(%organization_id, moved = done.moved, "messages moved from no person");
-    Ok(done)
+    Ok(true)
 }

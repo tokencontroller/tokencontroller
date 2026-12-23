@@ -188,6 +188,10 @@ pub struct InviteView {
     pub organization_name: String,
     /// The address the invite went to; sign in with it.
     pub email: String,
+    /// Whether this service has no mail server (`TC_SMTP_URL`), so it
+    /// cannot mail a sign-in link: whoever runs it prints one with
+    /// `tokencontroller sign-in-link`.
+    pub no_mail_server: bool,
 }
 
 pub(super) async fn list(
@@ -1068,8 +1072,7 @@ pub(super) async fn show_invite(
     State(state): State<AppState>,
     Path(code): Path<String>,
 ) -> Result<Json<InviteView>, ApiError> {
-    sqlx::query_as!(
-        InviteView,
+    let row = sqlx::query!(
         r#"SELECT o.name AS organization_name, p.email
            FROM invites i
            JOIN people p ON p.id = i.person_id AND p.removed_at IS NULL
@@ -1079,8 +1082,12 @@ pub(super) async fn show_invite(
     )
     .fetch_optional(&state.db)
     .await?
-    .map(Json)
-    .ok_or(ApiError::NotFound)
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(InviteView {
+        organization_name: row.organization_name,
+        email: row.email,
+        no_mail_server: state.config.smtp_url.is_none(),
+    }))
 }
 
 /// The member with this email as the log names them.
