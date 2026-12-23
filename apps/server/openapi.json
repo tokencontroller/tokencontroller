@@ -693,7 +693,7 @@
           {
             "name": "cloud",
             "in": "query",
-            "description": "The cloud whose own cost export this is: `bedrock`, `vertex` or\n`foundry`. Left out, the file is in the bill schema's columns.",
+            "description": "Whose own cost export this is: `bedrock`, `vertex`, `foundry` or\n`anthropic_console` (the Console's Cost page export, for the Claude\nAPI). Left out, the file is in the bill schema's columns.",
             "required": false,
             "schema": {
               "type": "string"
@@ -765,7 +765,7 @@
           {
             "name": "cloud",
             "in": "query",
-            "description": "The cloud whose own cost export this is: `bedrock`, `vertex` or\n`foundry`. Left out, the file is in the bill schema's columns.",
+            "description": "Whose own cost export this is: `bedrock`, `vertex`, `foundry` or\n`anthropic_console` (the Console's Cost page export, for the Claude\nAPI). Left out, the file is in the bill schema's columns.",
             "required": false,
             "schema": {
               "type": "string"

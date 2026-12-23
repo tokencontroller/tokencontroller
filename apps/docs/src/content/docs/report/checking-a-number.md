@@ -18,12 +18,12 @@ Each bill is checked on its own date range against the messages under its contra
 | Extra usage | | | 50 |
 | Covered by the plan | | | 350 |
 | Same provider, no contract | 0 | 0 | 0 |
-| Contract only from the provider | 0 | 300 | 0 |
+| Placed here by default | 0 | 300 | 0 |
 
 <ol class="steps">
   <li><b>Read the main figures.</b><p>Metered: the bill should equal the cost of its messages plus what no message explains, such as usage in the provider's own chat app. Here 250 + 20 = 270, and 300 + 0 = 300, shown as balanced. Flat: the bill is the fee plus extra usage, 200 + 50 = 250, and covered by the plan is the cost of its messages minus the extra usage, 400 − 50 = 350. Without a known fee, the check says the fee is not known.</p></li>
   <li><b>Read "Same provider, no contract".</b><p>Messages of the bill's provider in its range that have no contract yet. Some of them may belong to this bill. Answer the <a href="/attribute/review#contract">contract question</a> in the review list, or add a <a href="/attribute/rules">rule</a>, and the check follows.</p></li>
-  <li><b>Read "Contract only from the provider".</b><p>The part of the messages that got this contract only because the provider has one contract with you. In the worked month, all 300 of OpenAI. That is right as long as you have only one contract there. If some of those agents ran under another contract you have not recorded, such as a seat plan, add its bill. The provider then has two contracts, the fallback stops, and those messages show under "Same provider, no contract" until a rule or your answer places them.</p></li>
+  <li><b>Read "Placed here by default".</b><p>The part of the messages that got this contract only because it is your one contract with their provider (the <a href="/glossary">fallback</a>). In the worked month, all 300 of OpenAI. That is right as long as you have only one contract there. If some of those agents ran under another contract you have not recorded, such as a seat plan, add its bill. The provider then has two contracts, the fallback stops, and those messages show under "Same provider, no contract" until a rule or your answer places them.</p></li>
   <li><b>Look for count errors and models not priced yet.</b><p>They show under the check. Their cost is not in the cost of messages, so it appears as part of what no message explains until you fix it.</p></li>
 </ol>
 

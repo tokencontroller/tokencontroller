@@ -103,9 +103,11 @@ export type ContractKind = "metered" | "flat";
 export type BillCsvBill = Schemas["BillCsvBill"];
 export type BillCsvProblem = Schemas["BillCsvProblem"];
 export type BillCsvPreview = Schemas["BillCsvPreview"];
+export type UsageCsvPreview = Schemas["CsvPreview"];
+export type UsageCsvImported = Schemas["CsvImported"];
 export type BillCsvUploaded = Schemas["BillCsvUploaded"];
 /** A cloud whose own cost export can be uploaded as a bill (docs: Bills > CSV). */
-export type BillCloud = "bedrock" | "vertex" | "foundry";
+export type BillCloud = "bedrock" | "vertex" | "foundry" | "anthropic_console";
 
 export type CostReport = Schemas["CostReport"];
 export type CostRow = Schemas["CostRow"];

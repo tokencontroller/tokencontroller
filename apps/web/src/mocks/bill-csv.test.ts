@@ -64,3 +64,21 @@ test("provisioned throughput in a cloud's export is the bill's fee", () => {
   const read = parseCloudExport("bedrock", report, "2026-11");
   expect(read.bills.map((b) => [b.amount, b.fee, b.extra_usage, b.contract_kind])).toEqual([[983.4e9, 950.4e9, 33e9, null]]);
 });
+
+test("reads the Anthropic Console's cost export as it is, in US dollars", () => {
+  const exported = [
+    "usage_date_utc,model,workspace,api_key,usage_type,context_window,token_type,cost_usd,list_price_usd,cost_type,inference_geo,speed,api_key_id,api_key_status",
+    "2026-10-31,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,output_tokens,4.00,4.00,tokens,global,standard,apikey_01AaBbCc,active",
+    "2026-11-02,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,input_tokens_no_cache,1.25,1.25,tokens,global,standard,apikey_01AaBbCc,active",
+    "2026-11-02,Claude Haiku 4.5,Client work,app-key,batch,0-200k,output_tokens,0.85,1.70,tokens,global,standard,apikey_01DdEeFf,active",
+    "2026-11-15,,Default,ci-key,,,,0.50,0.50,web_search,global,,apikey_01AaBbCc,active",
+  ].join("\n");
+  const read = readBillCsv(exported, "anthropic_console", "2026-11");
+  expect(read.problem).toBeNull();
+  expect(read.bills).toEqual([{ provider: "anthropic", from: "2026-11-01", to: "2026-11-30", amount: 2.6e9, currency: "USD", exchange_rate: null, lines: 3, contract: null, contract_kind: null, fee: null, extra_usage: null }]);
+  // A download split by kind of cost, ending on a total row.
+  const split = readBillCsv("usage_date_utc,model,billed_usd_token,token_count,billed_usd_web_search\n2026-11-13,Claude Opus 4.7,0.0846,\"11,538\",0\n2026-11-13,--,0,0,0.01\nTotal,,0.0846,\"11,538\",0.01\n", "anthropic_console", "2026-11");
+  expect(split.bills[0]?.amount).toBe(0.0946e9);
+  expect(readBillCsv("usage_date_utc,model_version,usage_output_tokens\n2026-11-13,claude-opus-4-7,10\n", "anthropic_console", "2026-11").problem?.message).toMatch(/^This is the Anthropic Console's usage export/);
+  expect(parseBills(exported).problem?.message).toMatch(/If this is the Anthropic Console's cost export, choose that kind of file/);
+});

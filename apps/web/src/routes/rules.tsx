@@ -27,6 +27,30 @@ export function patternOf(match: Match, text: string): string {
   return match === "is" ? `^${plain}$` : match === "starts" ? `^${plain}` : plain;
 }
 
+/** A signal in people's words where it has some. */
+const signalWords: Record<string, string> = { "organization.id": "Claude sign-in" };
+
+/**
+ * What a rule matches, in words: the way back from `patternOf`, so a rule
+ * made by clicking reads as "Claude sign-in starts with 7f3c2a10", not as a
+ * regular expression (onboarding round 9). A pattern written by hand that
+ * is more than plain text shows as it is.
+ */
+export function matchText(signal: string, pattern: string): string {
+  const name = signalWords[signal] ?? signal;
+  const anyCase = pattern.startsWith("(?i)");
+  const body = anyCase ? pattern.slice(4) : pattern;
+  const starts = body.startsWith("^");
+  const ends = body.endsWith("$") && !body.endsWith("\\$");
+  const inner = body.slice(starts ? 1 : 0, ends ? -1 : undefined);
+  // Plain text: every special character escaped, none bare.
+  const unescaped = inner.replace(/\\\\/g, "");
+  if (!inner || /(^|[^\\])[\^$.*+?()[\]{}|]/.test(unescaped) || /\\[A-Za-z0-9]/.test(unescaped)) return `${name} ~ ${pattern}`;
+  const text = inner.replace(/\\(.)/g, "$1");
+  const how = starts && ends ? "is" : starts ? "starts with" : ends ? "ends with" : "contains";
+  return `${name} ${how} ${text}${anyCase ? " (any case)" : ""}`;
+}
+
 // Docs: Rules. A pattern over any signal gives a tag value or a contract.
 // Organization rules run before personal ones, each in order; a new rule
 // also runs back over messages since the cutoff with no hand assignment, and a contract
@@ -50,7 +74,7 @@ export function RulesPage(): ReactNode {
       cell: (r: Rule) => (
         <span className="flex flex-col gap-0.5">
           <span className="font-medium">{r.name}</span>
-          <span className="font-mono text-caption text-muted">{r.signal} ~ {r.pattern}</span>
+          <span className="text-caption text-muted">{matchText(r.signal, r.pattern)}</span>
         </span>
       ),
     },

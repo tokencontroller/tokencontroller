@@ -18,6 +18,7 @@ import { refreshAll, useMe, usePersonName, useTags } from "@/lib/queries";
 import { formatMoney, fromDecimal, sum, toDecimal } from "@/lib/money";
 import { shownCostHint } from "@/lib/sessions";
 import { hasRole } from "@/lib/roles";
+import { ImportUsageDialog } from "./usage-import";
 
 // Docs: Check and submit. Every session since the last submit, how it was
 // split and why; fix the exceptions with a split, remember it as a rule, submit.
@@ -49,6 +50,7 @@ export function SessionsPage(): ReactNode {
   const mustSubmit = me.organization.approval || request !== undefined;
   // Open and rejected sessions are the ones to check; the rest are muted in their own view.
   const [view, setView] = useState<"check" | "submitted">("check");
+  const [importing, setImporting] = useState(false);
   const toCheck = rows.filter((s) => s.submitted === "open" || s.submitted === "rejected");
   const shown = view === "check" ? toCheck : rows.filter((s) => s.submitted !== "open" && s.submitted !== "rejected");
   return (
@@ -56,11 +58,15 @@ export function SessionsPage(): ReactNode {
       <PageHeader
         title="Check and submit"
         actions={
-          <Button variant={mustSubmit ? "primary" : "secondary"} onClick={() => submit.mutate()} disabled={submit.isPending || !open.length}>
-            Submit {open.length ? counted(open.length, "session") : ""}
-          </Button>
+          <>
+            <Button onClick={() => setImporting(true)}>Import CSV</Button>
+            <Button variant={mustSubmit ? "primary" : "secondary"} onClick={() => submit.mutate()} disabled={submit.isPending || !open.length}>
+              Submit {open.length ? counted(open.length, "session") : ""}
+            </Button>
+          </>
         }
       />
+      <ImportUsageDialog open={importing} onOpenChange={setImporting} />
       {request ? <Note>Asked to submit by {formatDay(request.until)}{request.message ? `: ${request.message}` : "."}</Note> : null}
       {open.length ? (
         <p className="mb-4 text-small text-muted">
@@ -163,7 +169,7 @@ const contractByText: Record<string, string> = {
   sender: "contract named by the sender",
   rule: "contract by a rule",
   project_default: "the project's contract",
-  fallback: "the only contract that fits",
+  fallback: "contract by default, your only one with this provider",
 };
 
 /** How a session got its split and its contract: "no rule matched" only when neither came from anything. */

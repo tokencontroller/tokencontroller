@@ -1,6 +1,27 @@
 import { expect, test } from "@playwright/test";
 import { openFromMenu, signIn } from "./helpers";
 
+// Docs: CSV import. Usage no agent reports comes in from a file as one's
+// own sessions: the preview names the row it cannot read and saves nothing,
+// the fixed file is imported (onboarding rounds 3 to 9).
+test("an agent manager imports usage from a CSV file", async ({ page }) => {
+  await signIn(page, "mara");
+  await openFromMenu(page, "Check and submit");
+  await page.getByRole("button", { name: "Import CSV" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import usage from CSV" });
+  const header = "agent_harness,provider,model,started_at,ended_at,tokens.input,tokens.output,summary";
+  const good = "claude-code,anthropic,claude-sonnet-4-5,2026-04-08T09:12:00Z,2026-04-08T09:40:00Z,41200,6100,Imported from the old tool";
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "usage.csv", mimeType: "text/csv", buffer: Buffer.from([header, good, "claude-code,anthropic,claude-sonnet-4-5,yesterday,2026-04-08T09:40:00Z,1,1,Bad"].join("\n")) });
+  await expect(dialog.getByText(/1 row ready to import\. 1 row has a problem/)).toBeVisible();
+  await expect(dialog.getByRole("table", { name: "Rows with a problem" }).getByText(/started_at "yesterday" is not a date and time/).filter({ visible: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "usage-fixed.csv", mimeType: "text/csv", buffer: Buffer.from([header, good].join("\n")) });
+  await expect(dialog.getByText("1 row ready to import.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByText("1 message imported")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Sessions" }).getByText("Imported from the old tool").filter({ visible: true })).toBeVisible();
+});
+
 // Docs: Check and submit. Mara sees her sessions since her last submit and
 // how each was split, puts the one no rule matched on a feature, remembers
 // it as her rule, and submits.

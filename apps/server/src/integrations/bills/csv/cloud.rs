@@ -2,7 +2,9 @@
 //! Usage Report (legacy or Data Exports) for Bedrock, the Google Cloud
 //! billing export (the cost table download or a `BigQuery` export saved as
 //! CSV) for Google Cloud's Agent Platform, formerly Vertex AI, and the Azure Cost Management export for Foundry.
-//! Each cloud's columns and words for charges live here and nowhere else.
+//! Also the Anthropic Console's own cost export, the file its Cost page
+//! downloads, for the Claude API paid with API keys.
+//! Each export's columns and words for charges live here and nowhere else.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +36,10 @@ pub enum Cloud {
     Vertex,
     /// Foundry and Azure `OpenAI`, from the Azure Cost Management export.
     Foundry,
+    /// The Claude API paid with API keys, from the cost export the
+    /// Anthropic Console's Cost page downloads. Chosen by the person who
+    /// uploads it, never guessed from the file.
+    AnthropicConsole,
 }
 
 impl Cloud {
@@ -44,6 +50,7 @@ impl Cloud {
             Self::Bedrock => "aws_cost_export",
             Self::Vertex => "gcp_billing_export",
             Self::Foundry => "azure_cost_export",
+            Self::AnthropicConsole => "anthropic_console_export",
         }
     }
 
@@ -52,6 +59,26 @@ impl Cloud {
             Self::Bedrock => BillProvider::AwsBedrock,
             Self::Vertex => BillProvider::GcpVertex,
             Self::Foundry => BillProvider::AzureFoundry,
+            Self::AnthropicConsole => BillProvider::Anthropic,
+        }
+    }
+
+    /// How the provider charges for what the export holds: the clouds as
+    /// a marketplace, the Console by API key, as its Admin API pull does.
+    const fn charging(self) -> Charging {
+        match self {
+            Self::Bedrock | Self::Vertex | Self::Foundry => Charging::CloudMarketplace,
+            Self::AnthropicConsole => Charging::ApiKey,
+        }
+    }
+
+    /// The currency of an export that names none: the Console's cost
+    /// export gives its amounts in US dollars, in a column such as
+    /// `cost_usd`.
+    const fn default_currency(self) -> Option<Currency> {
+        match self {
+            Self::Bedrock | Self::Vertex | Self::Foundry => None,
+            Self::AnthropicConsole => Some(Currency::USD),
         }
     }
 
@@ -60,6 +87,7 @@ impl Cloud {
             Self::Bedrock => "Amazon Bedrock",
             Self::Vertex => "Agent Platform (Vertex AI)",
             Self::Foundry => "Foundry",
+            Self::AnthropicConsole => "the Claude API",
         }
     }
 
@@ -68,6 +96,7 @@ impl Cloud {
             Self::Bedrock => "an AWS Cost and Usage Report",
             Self::Vertex => "a Google Cloud billing export",
             Self::Foundry => "an Azure cost export",
+            Self::AnthropicConsole => "an Anthropic Console cost export",
         }
     }
 
@@ -93,8 +122,8 @@ impl Cloud {
             (Self::Vertex, Role::Date) => &["usage_start_date", "usage_start_time", "usage_date"],
             (Self::Vertex, Role::InvoiceMonth) => &["invoice_month"],
             (Self::Vertex, Role::Cost) => &["unrounded_cost", "cost"],
-            (Self::Vertex, Role::Currency) => &["currency"],
-            (Self::Vertex, Role::Kind) => &["cost_type"],
+            (Self::Vertex | Self::AnthropicConsole, Role::Currency) => &["currency"],
+            (Self::Vertex | Self::AnthropicConsole, Role::Kind) => &["cost_type"],
             (Self::Vertex, Role::CreditType) => &["credit_type"],
             (Self::Vertex, Role::Credits) => &["credits"],
             (Self::Vertex, Role::ServiceDescription) => &["service_description"],
@@ -125,6 +154,27 @@ impl Cloud {
             (Self::Foundry, Role::Workspace) => &["resource_name", "resource_id", "instance_name"],
             (Self::Foundry, Role::Scope) => &["billing_account_id", "subscription_id"],
 
+            // The Console's cost export: usage_date_utc, model, workspace,
+            // api_key, usage_type, context_window, token_type, cost_usd,
+            // list_price_usd, cost_type and more. cost_usd is what was
+            // billed; list_price_usd is never read. Some downloads split
+            // the cost into billed_usd_token and billed_usd_web_search.
+            (Self::AnthropicConsole, Role::Date) => &["usage_date_utc", "usage_date", "date"],
+            (Self::AnthropicConsole, Role::Cost) => &[
+                "cost_usd",
+                "billed_usd_token",
+                "billed_usd",
+                "cost",
+                "amount",
+            ],
+            (Self::AnthropicConsole, Role::ExtraCost) => &["billed_usd_web_search"],
+            (Self::AnthropicConsole, Role::Description) => {
+                &["model", "model_version", "description"]
+            }
+            (Self::AnthropicConsole, Role::Detail) => &["token_type"],
+            (Self::AnthropicConsole, Role::Workspace) => &["workspace", "workspace_id"],
+            (Self::AnthropicConsole, Role::Scope) => &["organization_id"],
+
             _ => &[],
         }
     }
@@ -132,7 +182,7 @@ impl Cloud {
     /// Roles the header must have.
     const fn required(self) -> &'static [Role] {
         match self {
-            Self::Bedrock | Self::Foundry => &[Role::Date, Role::Cost],
+            Self::Bedrock | Self::Foundry | Self::AnthropicConsole => &[Role::Date, Role::Cost],
             Self::Vertex => &[Role::Cost, Role::ServiceDescription],
         }
     }
@@ -149,6 +199,7 @@ impl Cloud {
                 Role::Publisher,
                 Role::ProductName,
             ],
+            Self::AnthropicConsole => &[Role::Description],
         }
     }
 }
@@ -176,11 +227,17 @@ enum Role {
     ConsumedService,
     Publisher,
     Description,
+    /// A second word for a line beside its description, such as the
+    /// Console's token type.
+    Detail,
+    /// A second cost column on the same row, such as the Console's web
+    /// search cost beside its token cost.
+    ExtraCost,
     Workspace,
     Scope,
 }
 
-const ROLES: [Role; 21] = [
+const ROLES: [Role; 23] = [
     Role::Date,
     Role::InvoiceMonth,
     Role::Cost,
@@ -200,6 +257,8 @@ const ROLES: [Role; 21] = [
     Role::ConsumedService,
     Role::Publisher,
     Role::Description,
+    Role::Detail,
+    Role::ExtraCost,
     Role::Workspace,
     Role::Scope,
 ];
@@ -268,6 +327,7 @@ pub(super) fn parse(
     let decimal_comma = sheet.decimal_comma();
     let mut preamble = BTreeMap::new();
     let mut found = None;
+    let mut token_counts_only = false;
     for row in sheet.by_ref().take(HEADER_SEARCH_ROWS) {
         let (_, record) = row?;
         let header = Header::new(&record);
@@ -275,16 +335,25 @@ pub(super) fn parse(
             found = Some((columns, header.currency));
             break;
         }
+        token_counts_only |= header.find(&["usage_output_tokens"]).is_some();
         preamble_entry(&record, &mut preamble);
     }
     let Some((columns, header_currency)) = found else {
+        if cloud == Cloud::AnthropicConsole && token_counts_only {
+            return Err(CsvBillError::file(
+                "This is the Anthropic Console's usage export: it counts tokens but holds no \
+                 money. Export the Cost page of the Console instead and upload that file.",
+            ));
+        }
         return Err(not_an_export(cloud));
     };
-    let fallback_currency = header_currency.or_else(|| {
-        preamble
-            .get("currency")
-            .and_then(|code| Currency::new(&code.trim().to_ascii_uppercase()).ok())
-    });
+    let fallback_currency = header_currency
+        .or_else(|| {
+            preamble
+                .get("currency")
+                .and_then(|code| Currency::new(&code.trim().to_ascii_uppercase()).ok())
+        })
+        .or_else(|| cloud.default_currency());
 
     let mut totals = Totals {
         currency: None,
@@ -339,7 +408,7 @@ pub(super) fn parse(
         .unwrap_or_else(|| UNNAMED_ACCOUNT.to_owned());
     let origin = BillOrigin {
         provider: cloud.provider(),
-        cost_source: Charging::CloudMarketplace,
+        cost_source: cloud.charging(),
         source_api: cloud.source_api(),
         scope,
     };
@@ -394,7 +463,7 @@ impl Row<'_> {
         period: BillMonth,
         fallback_currency: Option<Currency>,
     ) -> Result<(), CsvBillError> {
-        if !self.is_ai_service() || !self.in_period(period)? {
+        if self.is_total() || !self.is_ai_service() || !self.in_period(period)? {
             return Ok(());
         }
         let charge = self.charge()?;
@@ -425,17 +494,63 @@ impl Row<'_> {
                     totals.provisioned.push(cost);
                 }
                 let key = self.line_key(period)?;
-                let sum = match totals.usage.get(&key) {
-                    Some(earlier) => earlier.checked_add(cost).map_err(|_| self.too_large())?,
-                    None => cost,
-                };
-                totals.usage.insert(key, sum);
+                self.add_usage(totals, key, cost)?;
+                self.add_extra_cost(totals, period, currency)?;
             }
             Charge::Discount => totals.discounts.push(cost),
             Charge::Credit => totals.credits.push(cost),
             Charge::Skip => {}
         }
         self.add_credits(totals, currency)
+    }
+
+    fn add_usage(
+        &self,
+        totals: &mut Totals,
+        key: (Date, Option<String>, String),
+        cost: Money,
+    ) -> Result<(), CsvBillError> {
+        let sum = match totals.usage.get(&key) {
+            Some(earlier) => earlier.checked_add(cost).map_err(|_| self.too_large())?,
+            None => cost,
+        };
+        totals.usage.insert(key, sum);
+        Ok(())
+    }
+
+    /// A second cost on the same row, such as the Console's web search
+    /// cost beside its token cost: a line of its own, left out at zero.
+    fn add_extra_cost(
+        &self,
+        totals: &mut Totals,
+        period: BillMonth,
+        currency: Currency,
+    ) -> Result<(), CsvBillError> {
+        let text = self.columns.value(self.record, Role::ExtraCost);
+        if text.is_empty() {
+            return Ok(());
+        }
+        let cost = read_amount(text, currency, self.decimal_comma).map_err(|_| {
+            self.problem(
+                Role::ExtraCost,
+                format!("{text:?} is not an amount. Write a plain number such as 12.34."),
+            )
+        })?;
+        if cost.is_zero() {
+            return Ok(());
+        }
+        let (day, workspace, _) = self.line_key(period)?;
+        self.add_usage(totals, (day, workspace, "Web search".to_owned()), cost)
+    }
+
+    /// Whether the row is a total under the others, as some downloads of
+    /// the Console's export end: its date cell says so.
+    fn is_total(&self) -> bool {
+        self.columns.cloud == Cloud::AnthropicConsole
+            && self
+                .columns
+                .lower(self.record, Role::Date)
+                .contains("total")
     }
 
     fn too_large(&self) -> CsvBillError {
@@ -484,6 +599,8 @@ impl Row<'_> {
                         .iter()
                         .any(|word| product.contains(word))
             }
+            // Everything in the Console's export is the Claude API.
+            Cloud::AnthropicConsole => true,
         }
     }
 
@@ -566,6 +683,15 @@ impl Row<'_> {
                 | "roundingadjustment" => Some(Charge::Skip),
                 _ => None,
             },
+            // The Console names kinds of usage (tokens, web search, code
+            // execution, and new ones as Anthropic adds them): all usage,
+            // so a new kind is counted, not refused.
+            Cloud::AnthropicConsole => match key.as_str() {
+                "credit" | "refund" | "promotion" | "adjustment" => Some(Charge::Credit),
+                "tax" | "total" | "subtotal" => Some(Charge::Skip),
+                discount if discount.ends_with("discount") => Some(Charge::Discount),
+                _ => Some(Charge::Usage),
+            },
         };
         charge.ok_or_else(|| {
             self.problem(
@@ -625,14 +751,16 @@ impl Row<'_> {
         };
         let workspace = self.columns.value(self.record, Role::Workspace);
         let description = self.columns.value(self.record, Role::Description);
+        let detail = self.columns.value(self.record, Role::Detail);
+        let description = match (description.is_empty(), detail.is_empty()) {
+            (true, _) => self.columns.cloud.service().to_owned(),
+            (false, true) => description.to_owned(),
+            (false, false) => format!("{description}, {detail}"),
+        };
         Ok((
             day,
             (!workspace.is_empty()).then(|| workspace.to_owned()),
-            if description.is_empty() {
-                self.columns.cloud.service().to_owned()
-            } else {
-                description.to_owned()
-            },
+            description,
         ))
     }
 
@@ -727,6 +855,8 @@ mod tests {
         include_str!("../../../../tests/fixtures/bills/vertex_bigquery_provisioned.csv");
     const FOUNDRY_PROVISIONED: &str =
         include_str!("../../../../tests/fixtures/bills/foundry_cost_provisioned.csv");
+    const CONSOLE: &str =
+        include_str!("../../../../tests/fixtures/bills/anthropic_console_cost.csv");
 
     fn september() -> BillMonth {
         BillMonth::parse("2026-09").unwrap()
@@ -1037,6 +1167,127 @@ mod tests {
             assert_eq!(uploaded.extra_usage.map(Money::nanos), Some(extra));
             assert_eq!(uploaded.contract_kind, None);
         }
+    }
+
+    fn november() -> BillMonth {
+        BillMonth::parse("2026-11").unwrap()
+    }
+
+    #[test]
+    fn the_console_cost_export_is_the_claude_api_bill() {
+        let bill = parse(Cloud::AnthropicConsole, CONSOLE, november()).unwrap();
+        assert_eq!(bill.provider(), BillProvider::Anthropic);
+        assert_eq!(bill.cost_source(), Charging::ApiKey);
+        assert_eq!(bill.source_id(), "anthropic_console_export:default:2026-11");
+        // cost_usd, in US dollars though no column names a currency; the
+        // October row and list_price_usd are left out.
+        assert_eq!(bill.currency(), Currency::USD);
+        assert_eq!(bill.gross().nanos(), 10_850_000_000);
+        assert_eq!(bill.net(), bill.gross());
+        assert_eq!(bill.fee_parts(), (None, None));
+        let lines = bill.lines();
+        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[0].date, date!(2026 - 11 - 02));
+        assert_eq!(lines[0].workspace.as_deref(), Some("Client work"));
+        assert_eq!(lines[0].description, "Claude Haiku 4.5, output_tokens");
+        assert_eq!(lines[0].amount.nanos(), 850_000_000);
+        // A row with no model, such as web search, is the Claude API's.
+        assert_eq!(lines[4].description, "the Claude API");
+        assert_eq!(lines[5].date, date!(2026 - 11 - 30));
+    }
+
+    #[test]
+    fn every_kind_of_console_cost_counts_and_a_total_row_is_left_out() {
+        // A download that splits the cost by kind and ends on a total.
+        let text = "usage_date_utc,model,billed_usd_token,token_count,billed_usd_web_search\n\
+                    2026-11-12,Claude Sonnet 4.6,0.0004,41,0\n\
+                    2026-11-13,Claude Opus 4.7,0.0846,\"11,538\",0\n\
+                    2026-11-13,--,0,0,0.01\n\
+                    Total,,0.0850,\"11,579\",0.01\n";
+        let bill = parse(Cloud::AnthropicConsole, text, november()).unwrap();
+        assert_eq!(bill.gross().nanos(), 95_000_000);
+        let lines = bill.lines();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3].description, "Web search");
+        assert_eq!(lines[3].amount.nanos(), 10_000_000);
+
+        // A kind of cost the Console adds later is usage, not a refusal.
+        let text = "usage_date_utc,model,cost_usd,cost_type\n\
+                    2026-11-12,Claude Sonnet 4.6,2.00,tokens\n\
+                    2026-11-12,,1.00,code_execution\n\
+                    2026-11-12,,0.50,something_new\n\
+                    2026-11-13,,-0.25,credit\n\
+                    2026-11-13,,0.40,tax\n\
+                    2026-11-14,,-0.10,volume discount\n";
+        let bill = parse(Cloud::AnthropicConsole, text, november()).unwrap();
+        assert_eq!(bill.gross().nanos(), 3_500_000_000);
+        assert_eq!(bill.credit().nanos(), 250_000_000);
+        assert_eq!(bill.discount().nanos(), 100_000_000);
+        assert_eq!(bill.net().nanos(), 3_150_000_000);
+    }
+
+    #[test]
+    fn a_currency_the_console_export_names_wins_over_us_dollars() {
+        let text = "usage_date_utc,model,cost (EUR)\n2026-11-12,Claude Sonnet 4.6,2.00\n";
+        let bill = parse(Cloud::AnthropicConsole, text, november()).unwrap();
+        assert_eq!(bill.currency(), Currency::EUR);
+        let text = "usage_date_utc,model,cost,currency\n2026-11-12,Claude Sonnet 4.6,2.00,eur\n";
+        let bill = parse(Cloud::AnthropicConsole, text, november()).unwrap();
+        assert_eq!(bill.currency(), Currency::EUR);
+    }
+
+    #[test]
+    fn the_console_usage_export_says_it_holds_no_money() {
+        let text = "usage_date_utc,model_version,api_key,workspace,usage_type,context_window,\
+                    usage_input_tokens_no_cache,usage_input_tokens_cache_write_5m,\
+                    usage_input_tokens_cache_write_1h,usage_input_tokens_cache_read,\
+                    usage_output_tokens,web_search_count,inference_geo,speed\n\
+                    2026-11-12,claude-sonnet-4-6,ci-key,Default,standard,0-200k,10,0,0,0,5,0,global,standard\n";
+        assert_eq!(
+            parse(Cloud::AnthropicConsole, text, november())
+                .unwrap_err()
+                .to_string(),
+            "This is the Anthropic Console's usage export: it counts tokens but holds no \
+             money. Export the Cost page of the Console instead and upload that file."
+        );
+        assert_eq!(
+            error(
+                Cloud::AnthropicConsole,
+                "provider,from,to,amount,currency\n"
+            ),
+            "This is not an Anthropic Console cost export for the Claude API: no row names \
+             the columns it needs (usage_date_utc, cost_usd, and one of model)."
+        );
+        // The same file as a cloud's export is no usage export: it names
+        // the columns that cloud needs.
+        assert!(error(Cloud::Bedrock, text).starts_with("This is not an AWS"));
+    }
+
+    #[test]
+    fn a_console_row_that_cannot_be_read_names_its_row_and_column() {
+        let header = "usage_date_utc,model,billed_usd_token,billed_usd_web_search\n";
+        assert_eq!(
+            parse(
+                Cloud::AnthropicConsole,
+                &format!("{header}2026-11-12,Claude Sonnet 4.6,1,lots\n"),
+                november()
+            )
+            .unwrap_err()
+            .to_string(),
+            "Row 2, column billed_usd_web_search: \"lots\" is not an amount. Write a plain \
+             number such as 12.34."
+        );
+        assert_eq!(
+            parse(
+                Cloud::AnthropicConsole,
+                &format!("{header}2026-10-12,Claude Sonnet 4.6,1,0\n"),
+                november()
+            )
+            .unwrap_err()
+            .to_string(),
+            "No row of this export is the Claude API cost in 2026-11. Check that the export \
+             covers 2026-11 and includes the Claude API."
+        );
     }
 
     #[test]

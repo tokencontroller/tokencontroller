@@ -73,6 +73,11 @@ function csvBody(file: BillCsvFile, text: string) {
   };
 }
 
+/** A CSV file as it is, with its content type. */
+function csvText(text: string) {
+  return { body: text, bodySerializer: (body: string) => body, headers: { "content-type": "text/csv" } };
+}
+
 /** What every report and list of messages takes (docs: Reading reports). */
 export interface ReportQuery {
   from: string;
@@ -230,6 +235,9 @@ export const api = {
   // A CSV bill file: what it holds before anything is saved, then the upload
   previewBillCsv: (file: BillCsvFile, text: string) => ok(typed.POST("/api/v1/bills/csv/preview", { ...csvBody(file, text) })),
   uploadBillCsv: (file: BillCsvFile, text: string) => ok(typed.POST("/api/v1/bills/csv", { ...csvBody(file, text) })),
+  // A CSV file of usage (token entries), imported as your own messages: what it holds, then the import
+  previewUsageCsv: (text: string) => ok(typed.POST("/api/v1/token-entries/csv/preview", { ...csvText(text) })),
+  importUsageCsv: (text: string) => ok(typed.POST("/api/v1/token-entries/csv", { ...csvText(text) })),
 
   // Reports: the cost of a filter over a range, as of a date
   cost: (query: ReportQuery) => json(typed.GET("/api/v1/reports/cost", { params: { query: reportQuery(query) } })),

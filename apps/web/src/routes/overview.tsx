@@ -69,7 +69,7 @@ export function OverviewPage(): ReactNode {
         meta={cost.data ? <AsOf at={cost.data.as_of} /> : null}
         actions={<Segmented label="Month" value={month} onValueChange={setMonth} options={[{ value: "this", label: "This month" }, { value: "last", label: "Last month" }]} />}
       />
-      {orgManager ? <FirstSteps /> : null}
+      {orgManager ? <FirstSteps signInToName={Boolean(byContract.data && contracts.data && unnamed.length)} /> : null}
       {cost.error ? <ErrorBox error={cost.error} /> : null}
       {cost.data?.missing_rate ? <Note tone="exception">{cost.data.missing_rate}</Note> : null}
       {!cost.data ? (
@@ -151,7 +151,7 @@ export function OverviewPage(): ReactNode {
         </Section>
       ) : null}
 
-      {orgManager ? <ToInvoice range={range} takeable={checks.filter((r) => r.contract_kind !== "flat" && Number(r.same_provider_no_contract) > 0).map((r) => titleOf(r.contract))} /> : null}
+      {orgManager ? <ToInvoice range={range} uncovered={checks.length === 0 ? true : billed === null ? null : Boolean(beyondBills)} takeable={checks.filter((r) => r.contract_kind !== "flat" && Number(r.same_provider_no_contract) > 0).map((r) => titleOf(r.contract))} /> : null}
 
       <Section title="Open deviations" flush hint="Plan minus cost where it is negative, in the same range. Positive is favourable.">
         <DataTable
@@ -257,7 +257,7 @@ function NoPersonTotal() {
   );
 }
 
-function FirstSteps() {
+function FirstSteps({ signInToName }: { signInToName: boolean }) {
   const me = useMe();
   const [hidden, setHidden] = useState(() => localStorage.getItem(stepsHiddenKey(me.organization.id)) === "1");
   const sessions = useQuery({ queryKey: ["first-steps", "sessions"], queryFn: () => api.sessions() });
@@ -279,7 +279,7 @@ function FirstSteps() {
     },
     {
       title: "Add a bill",
-      detail: "Type in a seat plan's bill, upload an invoice or a cloud's cost export (AWS, Google Cloud, Azure), or connect a provider's API. Each bill is checked against its usage.",
+      detail: "Type in a seat plan's bill, upload an invoice or a cost export (Anthropic Console, AWS, Google Cloud, Azure), or connect a provider's API. Each bill is checked against its usage.",
       done: bills.data.length > 0,
       action: <Link to="/bills" className={linkClass}>Bills</Link>,
     },
@@ -308,7 +308,16 @@ function FirstSteps() {
     return (
       <Section title="First steps" badge={<Badge tone="posted">{`${String(done)} of ${String(steps.length)} done`}</Badge>} actions={<button type="button" className={linkClass} onClick={hide}>Hide</button>}>
         <p className="text-body">
+          {/* While a Claude sign-in waits to be named, that is the next step, not To invoice (onboarding round 9). */}
+          {signInToName ? (
+            <>
+              Usage, a bill, tags and your team are in. Next: say what your Claude sign-in is, in the orange note below (<i>Name or send it</i>), so its usage counts under your plan instead of on top of your bills. Then To invoice shows what each client carries.
+            </>
+          ) : (
+            <>
           Usage, a bill, tags and your team are in. Next is To invoice below: what each client carries, with its part of the seat plan fees. It fills once usage reaches a client, which a <Link to="/rules" className={linkClass}>rule</Link> on the repository does; until then it says what is missing. <Link to="/reports" className={linkClass}>Reports</Link> by client show how it adds up. Messages sent from now on add to it as they come.
+            </>
+          )}
         </p>
       </Section>
     );
@@ -339,7 +348,11 @@ function FirstSteps() {
  * plan counts once, inside the fee, so the lines add up to the bills. The
  * row on no client stays internal.
  */
-function ToInvoice({ range, takeable }: { range: { from: string; to: string }; takeable: string[] }) {
+/**
+ * `uncovered`: whether usage no bill covers adds to the total (true), it
+ * is all billed (false), or bills in other currencies leave it open (null).
+ */
+function ToInvoice({ range, takeable, uncovered }: { range: { from: string; to: string }; takeable: string[]; uncovered: boolean | null }) {
   const report = useQuery({ queryKey: ["overview-to-invoice", range], queryFn: () => api.cost({ ...range, by: "client" }) });
   if (report.error) return <ErrorBox error={report.error} />;
   const data = report.data;
@@ -402,7 +415,8 @@ function ToInvoice({ range, takeable }: { range: { from: string; to: string }; t
         </div>
       ) : null}
       <p className="flex justify-between gap-3 border-t border-line px-5 py-2.5 text-small">
-        <span>All, as billed plus usage no bill covers yet</span>
+        {/* "plus usage no bill covers yet" only when there is some (onboarding round 9). */}
+        <span>{uncovered === true ? "All, as billed plus usage no bill covers yet" : uncovered === false ? "All, as billed" : "All"}</span>
         <span className="font-medium">{money(data.with_fees)}</span>
       </p>
       {linesMissTotal ? <p className="px-5 pb-2.5 text-caption text-muted">Each line is rounded to the cent, so the lines can add up to a cent or two more or less than this total of the exact amounts.</p> : null}

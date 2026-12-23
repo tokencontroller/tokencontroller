@@ -43,6 +43,7 @@ const CONSOLE_PAGE_2: &str =
 const BILLS_CSV: &str = include_str!("fixtures/bills/bills.csv");
 const BEDROCK_CSV: &str = include_str!("fixtures/bills/bedrock_cur2.csv");
 const BEDROCK_PROVISIONED_CSV: &str = include_str!("fixtures/bills/bedrock_cur2_provisioned.csv");
+const CONSOLE_COST_CSV: &str = include_str!("fixtures/bills/anthropic_console_cost.csv");
 
 /// October 2026, so the job pulls September and October.
 const NOW: time::OffsetDateTime = datetime!(2026-10-12 06:00 UTC);
@@ -786,6 +787,73 @@ async fn a_clouds_cost_export_is_one_months_bill(pool: PgPool) {
             .as_array()
             .is_some_and(|lines| !lines.is_empty())
     );
+}
+
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn the_anthropic_consoles_cost_export_is_the_api_contracts_bill(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    // October's API bill from the template, and a seat plan beside it.
+    let typed = send(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/bills/csv",
+        &kestrel.org_manager,
+        Some(csv_body(
+            "provider,contract,contract_kind,from,to,amount,currency\n\
+             anthropic,anthropic-api,metered,2026-10-01,2026-10-31,12.00,USD\n\
+             anthropic,claude-team,flat,2026-11-01,2026-11-30,360.00,USD\n",
+        )),
+    )
+    .await
+    .unwrap();
+    assert_eq!(typed.status, StatusCode::CREATED, "{}", typed.json);
+    let previewed = send(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/bills/csv/preview?cloud=anthropic_console&month=2026-11",
+        &kestrel.org_manager,
+        Some(csv_body(CONSOLE_COST_CSV)),
+    )
+    .await
+    .unwrap();
+    let bill = &previewed.json["bills"][0];
+    assert_eq!(previewed.json["problem"], Value::Null, "{}", previewed.json);
+    assert_eq!(bill["provider"], "anthropic", "{bill}");
+    assert_eq!(bill["amount"], "10.85", "{bill}");
+    assert_eq!(bill["currency"], "USD", "{bill}");
+    assert_eq!(bill["lines"], 6, "{bill}");
+    // The provider's only metered contract, never the flat seat plan.
+    assert_eq!(bill["contract"], "anthropic-api", "{bill}");
+    assert_eq!(bill["in_force"], Value::Null, "{bill}");
+
+    let uploaded = send(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/bills/csv?cloud=anthropic_console&month=2026-11",
+        &kestrel.org_manager,
+        Some(csv_body(CONSOLE_COST_CSV)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(uploaded.status, StatusCode::CREATED, "{}", uploaded.json);
+    let bill = &uploaded.json["bills"][0];
+    assert_eq!(bill["contract"], "anthropic-api", "{bill}");
+    assert_eq!(bill["from"], "2026-11-01");
+    assert_eq!(bill["to"], "2026-11-30");
+    assert_eq!(bill["amount"], "10.85", "{bill}");
+    assert_eq!(bill["lines"][0]["charging"], "api_key", "{bill}");
+
+    // The same file again changes nothing.
+    let again = send(
+        &kestrel.app,
+        Method::POST,
+        "/api/v1/bills/csv?cloud=anthropic_console&month=2026-11",
+        &kestrel.org_manager,
+        Some(csv_body(CONSOLE_COST_CSV)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.json["changed"], 0, "{}", again.json);
 }
 
 #[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]

@@ -55,6 +55,13 @@ pub use api::{openapi_json, openapi_json_with, router, router_with};
 pub use config::Config;
 pub use state::AppState;
 
+/// The memory allocator of every program built on this library. An
+/// organization's log is folded for each request and dropped again; the
+/// system's allocator keeps that memory for the process, so one busy minute
+/// set the size for good. This one gives it back.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// The address the service listens on inside its container.
 pub const LISTEN_ADDRESS: &str = "0.0.0.0:8080";
 
@@ -153,6 +160,7 @@ where
     let state = AppState::new(db, config, extension).with_hooks(hooks);
     price_table::load(&state).await?;
     jobs::start(state.clone());
+    events::cache::start(state.clone());
     let added = additions(state.clone()).await?;
     let app = router_with(state, added.api).merge(added.routes);
 

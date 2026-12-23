@@ -1,6 +1,6 @@
 //! Bills uploaded as CSV: our own format, one bill per row in the bill
-//! schema's columns, and the cost exports of Bedrock, Vertex and Foundry,
-//! one bill per file. Errors name the row and column in plain words, for
+//! schema's columns, and the cost exports of Bedrock, Vertex, Foundry and
+//! the Anthropic Console, one bill per file. Errors name the row and column in plain words, for
 //! the preview shown before anything is saved.
 
 mod cloud;
@@ -237,9 +237,17 @@ fn bill_columns(header: &Header) -> Result<BillColumns, CsvBillError> {
     let mut found: BTreeMap<&str, &str> = BTreeMap::new();
     for (key, name) in header.columns() {
         if !REQUIRED.contains(&key) && !OPTIONAL.contains(&key) {
+            // The kind of file is the person's choice, never guessed; a
+            // column only the Console's export has points them to it.
+            let console = if key == "usage_date_utc" {
+                " If this is the Anthropic Console's cost export, choose that kind of file \
+                 and upload it as it is."
+            } else {
+                ""
+            };
             return Err(CsvBillError::file(format!(
                 "The header has a column {name:?} that is not part of the bill schema. \
-                 Use {SCHEMA}."
+                 Use {SCHEMA}.{console}"
             )));
         }
         if found.insert(key, name).is_some() {
@@ -615,6 +623,33 @@ mod tests {
         assert_eq!(uploaded.amount, pulled.net());
         assert_eq!(uploaded.charging, Some(Charging::CloudMarketplace));
         assert_eq!(uploaded.lines.len(), pulled.lines().len());
+    }
+
+    #[test]
+    fn the_console_export_becomes_a_bill_of_the_anthropic_api() {
+        let text = include_str!("../../../../tests/fixtures/bills/anthropic_console_cost.csv");
+        let month = BillMonth::parse("2026-11").unwrap();
+        let pulled = parse_cloud_export(Cloud::AnthropicConsole, text, month).unwrap();
+        let uploaded = UploadedBill::from_pulled(&pulled).unwrap();
+        assert_eq!(uploaded.provider, "anthropic");
+        assert_eq!(uploaded.amount.nanos(), 10_850_000_000);
+        assert_eq!(uploaded.charging, Some(Charging::ApiKey));
+        assert_eq!(uploaded.contract, None);
+        assert_eq!((uploaded.fee, uploaded.extra_usage), (None, None));
+    }
+
+    #[test]
+    fn the_console_export_as_the_bill_schema_says_which_kind_to_choose() {
+        let text = include_str!("../../../../tests/fixtures/bills/anthropic_console_cost.csv");
+        assert_eq!(
+            error(text),
+            format!(
+                "The header has a column \"usage_date_utc\" that is not part of the bill \
+                 schema. Use {SCHEMA}. If this is the Anthropic Console's cost export, choose \
+                 that kind of file and upload it as it is."
+            )
+        );
+        assert!(!error("provider,from,to,amount,currency,cost_usd\n").contains("Console"));
     }
 
     #[test]

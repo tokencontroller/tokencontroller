@@ -241,7 +241,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
     },
   });
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They join as an agent manager: they send their own agents' usage and see what it costs, nothing more. You can change the role later under Grants and roles.">
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They join as an agent manager: they see only their own agents' usage and what it costs. Change the role later under Grants and roles.">
       {link ? (
         <div className="flex flex-col gap-3 text-body">
           <p>{noMail ? "Invited. No email sent: this service has no mail server. Send them this link yourself; it signs them in, once, within 7 days:" : "Invited. They got an email; this is the same link:"}</p>
@@ -306,7 +306,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   // The invites an import sends: the new people's and those in the file never sent one.
   const invites = read ? read.invited + read.uninvited : 0;
   return (
-    <Dialog wide open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department. A directory's user export works too, such as Google Workspace's or Microsoft Entra's.">
+    <Dialog wide open onOpenChange={(o) => { if (!o) onClose(); }} title="Import people" description="A CSV file with a header row: email, and any of name, role, other_ids and attribute names such as team or department. A directory's user export works too, such as Google Workspace's or Microsoft Entra's. With no role, a person joins as an agent manager: they see only their own agents' usage and what it costs.">
       <div className="flex flex-col gap-4">
         <FileDrop file={file} onFile={setFile} />
         <pre className="overflow-x-auto rounded-md bg-hover px-3 py-2 font-mono text-caption text-ink-soft ring-1 ring-inset ring-line">{"email,name,role,team,department,other_ids\nmei@example.com,Mei Lin,,data,product,mei-gh\narjun@example.com,Arjun Rao,org manager,web,product,arjun-gh"}</pre>

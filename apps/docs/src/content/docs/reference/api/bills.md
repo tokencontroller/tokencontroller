@@ -105,7 +105,7 @@ Authorization: Bearer tc_svc_…
 
 ## CSV upload {#csv}
 
-Send the file as the body with `Content-Type: text/csv`. Without a query, the columns are those of the [bill schema](/reference/bill). With `cloud=bedrock`, `vertex` or `foundry` and `month=2026-03`, the file is that cloud's own cost export, summed into one bill for the month.
+Send the file as the body with `Content-Type: text/csv`. Without a query, the columns are those of the [bill schema](/reference/bill). With `cloud=bedrock`, `vertex` or `foundry` and `month=2026-03`, the file is that cloud's own cost export, summed into one bill for the month. With `cloud=anthropic_console`, it is the cost export of the Anthropic Console's Cost page, the bill of the provider `anthropic` ([Console export](/account/bills#console-export)).
 
 ```json
 {

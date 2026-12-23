@@ -17,7 +17,7 @@ test("a people manager adds an organization rule", async ({ page }) => {
   await page.getByLabel("Tag value").fill("shop");
   await page.getByRole("button", { name: "Add the rule" }).click();
   await expect(page.getByRole("table", { name: "Organization rules" }).getByText("repository kestrel/returns is Shop").filter({ visible: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Organization rules" }).getByText("repository ~ ^kestrel/returns$").filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Organization rules" }).getByText("repository is kestrel/returns").filter({ visible: true })).toBeVisible();
 });
 
 // Docs: Rules. A rule may read any signal and set a contract; contract rules

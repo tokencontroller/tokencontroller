@@ -51,6 +51,7 @@ import {
   type Window,
 } from "./fold";
 import { type CsvBill, describeProblem, readBillCsv } from "./bill-csv";
+import { readUsageCsv, usageSessions } from "./usage-csv";
 import { createDb, TODAY, type Db, type MockBill, type MockEstimate, type MockSession, type MockValue } from "./seed";
 
 const KEY = "tc-mock-db-2";
@@ -1363,6 +1364,27 @@ export const handlers = [
     bill.fee_models = models;
     return HttpResponse.json(billView(db, bill));
   }, "org_manager")),
+  // A CSV file of usage, imported as your own messages (mirrors ingest/http.rs preview_csv, import_csv)
+  http.post(`${API}/token-entries/csv/preview`, member(async ({ request }) => {
+    const read = readUsageCsv(await request.text());
+    if (read.problem) return error(400, "bad_request", read.problem);
+    const problems = read.rows.filter((r) => r.problem !== null).map((r) => ({ line: r.line, problem: r.problem ?? "" }));
+    return HttpResponse.json({ ready: read.rows.length - problems.length, problems });
+  })),
+  http.post(`${API}/token-entries/csv`, member(async ({ db, me, request }) => {
+    const read = readUsageCsv(await request.text());
+    if (read.problem) return error(400, "bad_request", read.problem);
+    const first = read.rows.find((r) => r.problem !== null);
+    if (first) return error(400, "bad_request", `line ${String(first.line)}: ${first.problem ?? ""}; nothing was saved`);
+    const sessions = usageSessions(read.rows, me.email, () => nextId(db, "ses_csv"));
+    db.sessions.push(...sessions);
+    const token_entries = sessions.map((session) => {
+      const costs = session.messages.map((m) => messageCost(db, m).nanos);
+      const priced = costs.filter((c): c is number => c !== null);
+      return { session_id: session.session_id, messages: session.messages.length, cost: priced.length ? decFull(priced.reduce((a, b) => a + b, 0)) : null, currency: "USD", label: labelOf(session.ruleTags), unknown_tags: [], not_priced_yet: costs.length - priced.length, unpriced_kinds: [] };
+    });
+    return HttpResponse.json({ token_entries }, { status: 201 });
+  })),
   // A CSV bill file: what it holds, then the upload (mirrors integrations/bill_uploads.rs)
   http.post(`${API}/bills/csv/preview`, member(async ({ db, url, request }) => {
     const read = readBillCsv(await request.text(), url.searchParams.get("cloud"), url.searchParams.get("month"));
