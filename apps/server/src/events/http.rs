@@ -113,17 +113,34 @@ async fn list_events(
     let person = member.person()?;
     let limit = query.limit.unwrap_or(500).clamp(1, 10_000);
     let kind = query.kind.as_deref().map(str::trim);
-    let mut shown: Vec<EventView> = log
+    // The latest `limit` of each part of the log, then the latest of both:
+    // only those are turned into views.
+    let mut shown: Vec<&tokencontroller_core::Event> = log
         .events
         .iter()
+        .rev()
         .filter(|event| event.recorded_at <= as_of)
         .filter(|event| kind.is_none_or(|kind| event.record.kind() == kind))
         .filter(|event| visible(&fold, &person, event))
-        .map(EventView::of)
+        .take(limit)
         .collect();
+    let activities = if kind.is_none_or(|kind| kind == "activity") {
+        let own = (!access::is_org_manager(&fold, &person)).then_some(&person);
+        let most = i64::try_from(limit).unwrap_or(i64::MAX);
+        super::activities(&state.db, member.organization_id, own, as_of, most).await?
+    } else {
+        Vec::new()
+    };
+    shown.extend(&activities);
+    shown.sort_by(|a, b| {
+        a.recorded_at
+            .cmp(&b.recorded_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     let skip = shown.len().saturating_sub(limit);
-    shown.drain(..skip);
-    Ok(Json(shown))
+    Ok(Json(
+        shown.into_iter().skip(skip).map(EventView::of).collect(),
+    ))
 }
 
 /// Reverse an event.
@@ -287,7 +304,11 @@ async fn reverse(
             }),
         ));
     }
-    let event = log.find(target).ok_or(ApiError::NotFound)?;
+    let activity = super::activity(&state.db, caller.organization_id, target).await?;
+    let event = log
+        .find(target)
+        .or(activity.as_ref())
+        .ok_or(ApiError::NotFound)?;
     if event.id.as_str().starts_with(super::MANAGED_ROW_PREFIX) {
         return Err(ApiError::Conflict(
             "a managed price table row is not reversed; add a row of your own to override it"
@@ -377,7 +398,13 @@ async fn raw_export(
     let person = member.person()?;
     access::require_org_manager(&fold, &person)?;
     let mut by_kind: BTreeMap<String, Vec<EventView>> = BTreeMap::new();
-    for event in log.own().filter(|event| event.recorded_at <= as_of) {
+    let activities =
+        super::activities(&state.db, member.organization_id, None, as_of, i64::MAX).await?;
+    for event in log
+        .own()
+        .filter(|event| event.recorded_at <= as_of)
+        .chain(&activities)
+    {
         by_kind
             .entry(event.record.kind().replace(' ', "_"))
             .or_default()

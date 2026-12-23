@@ -727,11 +727,13 @@ impl State {
     }
 
     fn compute_lines(&mut self) -> Result<(), FoldError> {
-        let counting: Vec<Recorded<Message>> = self
-            .messages
+        // Out of `self` while the lines are worked out, so the contracts can
+        // change without a second copy of every message in memory.
+        let messages = std::mem::take(&mut self.messages);
+        let counting: Vec<&Recorded<Message>> = messages
             .iter()
             .filter(|(key, _)| !self.matched.contains_key(*key))
-            .map(|(_, message)| message.clone())
+            .map(|(_, message)| message)
             .collect();
         // Hand, sender and rules first, so the contracts rules create are
         // there before any fallback counts a provider's contracts.
@@ -783,6 +785,7 @@ impl State {
             }
             costs.push(cost_line);
         }
+        self.messages = messages;
         self.lines = lines;
         self.costs = costs;
         Ok(())
