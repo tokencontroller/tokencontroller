@@ -207,10 +207,18 @@ jobs:
             # main takes changes through pull requests only: open one.
             branch="release/homebrew-$version"
             git push --force origin "HEAD:refs/heads/$branch"
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            # The workflow token may not open pull requests in this repository
+            # (an Actions setting), and one it opened would start no checks. So a
+            # refused create leaves the branch for a session to open the pull
+            # request from (skill releasing-tc) instead of failing the release.
+            if gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
               --title "Homebrew formula for tc $version" \
-              --body "The release workflow wrote Formula/tc.rb for tc $version from the release's SHA256SUMS."
-            echo "Opened a pull request with Formula/tc.rb for tc $version." >> "$GITHUB_STEP_SUMMARY"
+              --body "The release workflow wrote Formula/tc.rb for tc $version from the release's SHA256SUMS."; then
+              echo "Opened a pull request with Formula/tc.rb for tc $version." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Formula/tc.rb for tc $version is on branch $branch: open a pull request from it."
+              echo "Formula/tc.rb for tc $version is on branch \`$branch\`: open a pull request from it to main." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
   winget:
