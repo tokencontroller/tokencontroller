@@ -5870,15 +5870,30 @@ async fn the_context_hands_a_client_everything_it_needs(pool: PgPool) {
         assert_eq!(context["organization"]["slug"], "kestrel");
         assert_eq!(context["attributes"]["team"], "web");
         assert_eq!(count(&context["names"]), 6);
-        // Autocomplete offers only values inside the view: Mara views
-        // herself. The two contracts the organization's rules set come with
-        // their provider and kind only, so tc prices like the service.
-        assert_eq!(count(&context["tag_values"]), 2);
-        for contract in context["tag_values"].as_array().unwrap() {
-            assert_eq!(contract["name"], "contract");
-            assert!(contract["title"].is_null(), "{contract}");
-            assert!(contract["contract"]["fee"].is_null(), "{contract}");
-            assert_eq!(contract["contract"]["provider"], "anthropic");
+        // Mara views only herself. The two contracts the organization's
+        // rules set come with their provider and kind only, so tc prices
+        // like the service; the features a rule may find, KD-1 and KD-2,
+        // and the project and client their defaults bring, come with their
+        // key and defaults only, so tc splits like the service (ADR 0049).
+        let values = context["tag_values"].as_array().unwrap();
+        let keys: std::collections::BTreeSet<String> = values
+            .iter()
+            .map(|value| format!("{}={}", text(value, "name"), text(value, "key")))
+            .collect();
+        assert_eq!(values.len(), 6, "{keys:?}");
+        for value in values {
+            assert!(value["title"].is_null(), "{value}");
+            assert!(value["description"].is_null(), "{value}");
+            if value["name"] == "contract" {
+                assert!(value["contract"]["fee"].is_null(), "{value}");
+                assert_eq!(value["contract"]["provider"], "anthropic");
+            } else {
+                assert!(value["contract"].is_null(), "{value}");
+            }
+        }
+        for feature in ["KD-1", "KD-2"] {
+            let value = values.iter().find(|value| value["key"] == feature).unwrap();
+            assert_eq!(value["defaults"]["project"], "shop", "{value}");
         }
         assert_eq!(count(&context["price_table"]), 2);
         assert!(context["cutoff"].is_null());

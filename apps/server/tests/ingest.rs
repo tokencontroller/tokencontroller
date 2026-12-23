@@ -441,7 +441,8 @@ async fn telemetry_keeps_the_tags_on_the_tag_list_and_the_members_email(pool: Pg
     first
         .attributes
         .insert("os.type".to_owned(), "linux".to_owned());
-    let mut second = call("s7", "msg_2", datetime!(2026-10-05 09:05 UTC), 10);
+    // Another session: in Tom's own, a call would follow him (ADR 0049).
+    let mut second = call("s8", "msg_2", datetime!(2026-10-05 09:05 UTC), 10);
     second.person_ids = vec![PersonId::new("user.email", "nobody@elsewhere.example")];
     record(&kestrel, vec![first, second]).await.unwrap();
 

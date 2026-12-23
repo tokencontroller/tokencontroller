@@ -420,13 +420,16 @@ impl State {
     /// name exactly one person, such as the title, summary or quota calls
     /// that only telemetry sees beside the calls `tc` submits, is that
     /// person's. It takes the signals and the sender's tags it lacks from
-    /// that person's message closest before it, else the first after it, so
-    /// rules split it with the session. A session whose messages name
-    /// several people, or nobody, is left as it is.
+    /// that person's message closest before it that carries the session's
+    /// place (branch or working directory), else the first after it, so
+    /// rules split it with the session. That person's own messages without
+    /// a place, such as calls telemetry saw under their email, take it the
+    /// same way. A session whose messages name several people, or nobody,
+    /// is left as it is.
     fn follow_sessions(&mut self) {
         // Each session's named calls by time, as keys: only the sources
         // that a side call takes from are copied.
-        let mut named: BTreeMap<&SessionId, Vec<(OffsetDateTime, MessageKey, &TagValue)>> =
+        let mut named: BTreeMap<&SessionId, Vec<(OffsetDateTime, MessageKey, &TagValue, bool)>> =
             BTreeMap::new();
         for recorded in self.messages.values() {
             let message = &recorded.value;
@@ -435,29 +438,46 @@ impl State {
                     message.at,
                     message.key(),
                     &message.person,
+                    carries_place(message),
                 ));
             }
         }
         let mut sources: Vec<(MessageKey, MessageKey)> = Vec::new();
         for recorded in self.messages.values() {
             let side = &recorded.value;
-            if side.person.as_str() != NO_PERSON {
-                continue;
-            }
             let Some(session) = named.get(&side.session_id) else {
                 continue;
             };
             let people: BTreeSet<&TagValue> =
-                session.iter().map(|(_, _, person)| *person).collect();
+                session.iter().map(|(_, _, person, _)| *person).collect();
             if people.len() != 1 {
                 continue;
             }
-            let before = session
+            // The session's own calls carry its place; a call of its person
+            // that carries none, such as one telemetry alone saw under their
+            // email, takes it from them too.
+            let carried: Vec<&(OffsetDateTime, MessageKey, &TagValue, bool)> = session
                 .iter()
-                .filter(|(at, _, _)| *at <= side.at)
-                .max_by_key(|(at, _, _)| *at);
-            if let Some((_, source, _)) =
-                before.or_else(|| session.iter().min_by_key(|(at, _, _)| *at))
+                .filter(|(_, _, _, carries)| *carries)
+                .collect();
+            let from: Vec<&(OffsetDateTime, MessageKey, &TagValue, bool)> =
+                if side.person.as_str() == NO_PERSON {
+                    if carried.is_empty() {
+                        session.iter().collect()
+                    } else {
+                        carried
+                    }
+                } else if carries_place(side) {
+                    continue;
+                } else {
+                    carried
+                };
+            let before = from
+                .iter()
+                .filter(|(at, _, _, _)| *at <= side.at)
+                .max_by_key(|(at, _, _, _)| *at);
+            if let Some((_, source, _, _)) =
+                before.or_else(|| from.iter().min_by_key(|(at, _, _, _)| *at))
             {
                 sources.push((side.key(), source.clone()));
             }
@@ -1476,6 +1496,12 @@ impl State {
 /// The events in force: not reversed, and not superseded by an event in
 /// force. `seen` is in the order recorded; a supersedes pointer must name
 /// an earlier event.
+/// Whether a message carries where its session ran: the branch or the
+/// working directory, which only a session file gives.
+fn carries_place(message: &Message) -> bool {
+    message.signals.branch.is_some() || message.signals.working_directory.is_some()
+}
+
 /// A side call takes its session's person, and the signals and the
 /// sender's tags it lacks, from `source`.
 fn follow(side: &mut Message, source: &Message) {
@@ -2779,7 +2805,7 @@ mod tests {
         let config = |team: &str| [("team".to_owned(), team.to_owned())].into_iter().collect();
         if person == "tom" {
             message.signals.repository = Some("kestrel/shop".to_owned());
-            message.signals.working_directory = Some("/work/shop".to_owned());
+            message.signals.working_directory = branch.map(|_| "/work/shop".to_owned());
             message.signals.pull_request = Some(7);
             message.signals.pull_request_title = Some("Login".to_owned());
             message.signals.prompt_keys = vec!["KD-1".to_owned()];
@@ -2819,6 +2845,11 @@ mod tests {
         add("side", "F2", NO_PERSON, 3, None);
         // Nobody named at all.
         add("alone", "F3", NO_PERSON, 1, None);
+        // Tom's own call that telemetry saw under his email, with no place.
+        add("tel", "F1", "tom", 7, None);
+        // Telemetry alone: the call on no person is still Tom's.
+        add("t1", "F4", "tom", 1, None);
+        add("n1", "F4", NO_PERSON, 2, None);
         let state = State::fold(&events, APRIL, Currency::USD).unwrap();
         let person = |session: &str, id: &str| {
             state
@@ -2853,6 +2884,12 @@ mod tests {
         assert_eq!(own.person, key("tom"));
         assert_eq!(own.signals.branch.as_deref(), Some("main"));
         assert_eq!(person("F2", "side").person.as_str(), NO_PERSON);
+        assert_eq!(
+            person("F1", "tel").signals.branch.as_deref(),
+            Some("KD-2-cart")
+        );
+        assert_eq!(person("F4", "n1").person, key("tom"));
+        assert_eq!(person("F4", "t1").signals.branch, None);
         assert_eq!(person("F3", "alone").person.as_str(), NO_PERSON);
         assert_eq!(
             person("F1", "same").signals.branch.as_deref(),
