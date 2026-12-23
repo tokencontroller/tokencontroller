@@ -1,0 +1,56 @@
+# Re-cut tc 1.0.0 (ADR 0017): there is one release, v1.0.0, and a re-cut
+# rebuilds it from a newer commit. Run from main with workflow_dispatch: it
+# deletes the GitHub release, moves the v1.0.0 and v1 tags to the commit this
+# run is on, and starts the Release workflow on the v1.0.0 tag, which builds,
+# publishes, writes the Homebrew formula and sends the winget manifest.
+# Tags moved with the workflow token start no workflow by themselves, so the
+# Release run is started here by dispatch. Jan, 2026-12-17 and 2026-12-18:
+# re-cuts and releases need no further yes.
+name: Re-cut tc 1.0.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type v1.0.0 to delete the release and move v1.0.0 and v1 to this commit"
+        required: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: recut
+  cancel-in-progress: false
+
+jobs:
+  recut:
+    name: Move the tags and start the release
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'v1.0.0'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Delete the release
+        run: |
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete v1.0.0 --repo "$GITHUB_REPOSITORY" --yes
+          fi
+      - name: Move v1.0.0 and v1 to this commit
+        run: |
+          for tag in v1.0.0 v1; do
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$SHA" -F force=true >/dev/null
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+            fi
+            echo "$tag -> $SHA"
+          done
+      - name: Start the Release workflow on v1.0.0
+        run: |
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref v1.0.0
+          {
+            echo "Tags v1.0.0 and v1 moved to \`$SHA\`."
+            echo "Release run started on v1.0.0: see the Release workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
