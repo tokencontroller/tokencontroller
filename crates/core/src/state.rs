@@ -2805,7 +2805,8 @@ mod tests {
         let config = |team: &str| [("team".to_owned(), team.to_owned())].into_iter().collect();
         if person == "tom" {
             message.signals.repository = Some("kestrel/shop".to_owned());
-            message.signals.working_directory = branch.map(|_| "/work/shop".to_owned());
+            message.signals.working_directory =
+                (branch.is_some() || id == "wd").then(|| "/work/shop".to_owned());
             message.signals.pull_request = Some(7);
             message.signals.pull_request_title = Some("Login".to_owned());
             message.signals.prompt_keys = vec!["KD-1".to_owned()];
@@ -2850,6 +2851,9 @@ mod tests {
         // Telemetry alone: the call on no person is still Tom's.
         add("t1", "F4", "tom", 1, None);
         add("n1", "F4", NO_PERSON, 2, None);
+        // A working directory alone is a place too.
+        add("wd", "F5", "tom", 1, None);
+        add("tel5", "F5", "tom", 2, None);
         let state = State::fold(&events, APRIL, Currency::USD).unwrap();
         let person = |session: &str, id: &str| {
             state
@@ -2890,6 +2894,10 @@ mod tests {
         );
         assert_eq!(person("F4", "n1").person, key("tom"));
         assert_eq!(person("F4", "t1").signals.branch, None);
+        assert_eq!(
+            person("F5", "tel5").signals.working_directory.as_deref(),
+            Some("/work/shop")
+        );
         assert_eq!(person("F3", "alone").person.as_str(), NO_PERSON);
         assert_eq!(
             person("F1", "same").signals.branch.as_deref(),
