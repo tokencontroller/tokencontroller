@@ -15,7 +15,7 @@ Self-hosted Token Controller is the same product as the hosted Team plan, from t
 
 ## Getting started {#steps}
 
-<div class="note"><b>The 1.0 image and these pages.</b> The <code>:1.0</code> image is the service of tc 1.0.0, built on 18 December 2026, with the data model these pages describe. These pages follow <code>:main</code>, which the hosted service runs, so what changed since is on <code>:main</code> only: without a mail server, for example, <em>Show link</em> for invites and invite links that sign the person in. On both, the first person can <a href="/self-hosting/configuration#sign-in-without-mail">sign in without mail</a>.</div>
+<div class="note"><b>The 1.0 image and these pages.</b> The <code>:1.0</code> image is the service of tc 1.0.0, built on 18 December 2026, with the data model these pages describe. These pages follow <code>:main</code>, which the hosted service runs, so what changed since is on <code>:main</code> only: without a mail server, for example, <em>Show link</em>, which shows an invite's link to pass on. On both, the first person can <a href="/self-hosting/configuration#sign-in-without-mail">sign in without mail</a>.</div>
 
 <ol class="steps">
   <li><b>Start Postgres and the service.</b><p>See <a href="#docker">Docker</a> below.</p></li>
