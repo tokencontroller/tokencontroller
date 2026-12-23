@@ -1,0 +1,8 @@
+usage_date_utc,model,workspace,api_key,usage_type,context_window,token_type,cost_usd,list_price_usd,cost_type,inference_geo,speed,api_key_id,api_key_status
+2026-10-31,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,output_tokens,4.00,4.00,tokens,global,standard,apikey_01AaBbCc,active
+2026-11-02,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,input_tokens_no_cache,1.25,1.25,tokens,global,standard,apikey_01AaBbCc,active
+2026-11-02,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,output_tokens,3.60,3.60,tokens,global,standard,apikey_01AaBbCc,active
+2026-11-02,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,cache_read_input_tokens,0.15,0.15,tokens,global,standard,apikey_01AaBbCc,active
+2026-11-02,Claude Haiku 4.5,Client work,app-key,batch,0-200k,output_tokens,0.85,1.70,tokens,global,standard,apikey_01DdEeFf,active
+2026-11-15,,Default,ci-key,,,,0.50,0.50,web_search,global,,apikey_01AaBbCc,active
+2026-11-30,Claude Opus 4.5,Client work,app-key,standard,0-200k,input_tokens_no_cache,4.50,4.50,tokens,global,standard,apikey_01DdEeFf,archived

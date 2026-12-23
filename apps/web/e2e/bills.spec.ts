@@ -20,7 +20,7 @@ test("an org manager reads the checks and adds a bill by hand", async ({ page })
   const team = page.getByRole("group", { name: /^Claude Team plan/ });
   await expect(team.getByText("flat", { exact: true })).toBeVisible();
   await expect(team.getByText("$350.00")).toBeVisible();
-  await expect(page.getByRole("group", { name: /^openai-api/ }).getByText("Contract only from the provider")).toBeVisible();
+  await expect(page.getByRole("group", { name: /^openai-api/ }).getByText("Placed here by default")).toBeVisible();
   const contracts = page.getByRole("table", { name: "Contracts" });
   await expect(contracts.getByText("Claude Team plan").filter({ visible: true })).toBeVisible();
 
@@ -155,6 +155,34 @@ test("a cloud's own cost export is one month's bill", async ({ page }) => {
   await expect(page.getByRole("group", { name: /^aws_bedrock/ })).toBeVisible();
 });
 
+// Docs: Bills and reconciliation > The Anthropic Console's cost export. The
+// file the Console's Cost page downloads, uploaded as it is, is the API
+// contract's bill for the month; compared with what is there, it replaces
+// March's 270 (onboarding round 9).
+test("the Anthropic Console's cost export is the API contract's bill", async ({ page }) => {
+  await signIn(page, "nadia");
+  await openFromMenu(page, "Bills");
+  await page.getByRole("button", { name: "Upload CSV" }).click();
+  const dialog = page.getByRole("dialog", { name: "Upload a CSV bill" });
+  await dialog.getByLabel("The file is").selectOption("anthropic_console");
+  await dialog.getByLabel("Month the export bills").fill("2026-03");
+  const exported = [
+    "usage_date_utc,model,workspace,api_key,usage_type,context_window,token_type,cost_usd,list_price_usd,cost_type,inference_geo,speed,api_key_id,api_key_status",
+    "2026-02-28,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,output_tokens,4.00,4.00,tokens,global,standard,apikey_01AaBbCc,active",
+    "2026-03-02,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,input_tokens_no_cache,180.25,180.25,tokens,global,standard,apikey_01AaBbCc,active",
+    "2026-03-02,Claude Sonnet 4.5,Default,ci-key,standard,0-200k,output_tokens,100.00,100.00,tokens,global,standard,apikey_01AaBbCc,active",
+    "2026-03-15,,Default,ci-key,,,,2.25,2.25,web_search,global,,apikey_01AaBbCc,active",
+  ].join("\n");
+  await dialog.getByLabel("CSV file").setInputFiles({ name: "claude_api_cost.csv", mimeType: "text/csv", buffer: Buffer.from(exported) });
+  const holds = dialog.getByRole("table", { name: "What the file holds" });
+  await expect(holds.getByText("anthropic-api").filter({ visible: true })).toBeVisible();
+  await expect(holds.getByText("$282.50").filter({ visible: true })).toBeVisible();
+  await expect(holds.getByText("replaces").filter({ visible: true })).toBeVisible();
+  await expect(holds.getByText("$270.00").filter({ visible: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Upload the bill" }).click();
+  await expect(page.getByRole("group", { name: /^Anthropic API|^anthropic-api/ }).getByText("$282.50").first()).toBeVisible();
+});
+
 // Docs: Bills, Provisioned throughput. The API bill restated with 100 of
 // provisioned throughput: until the provisioned model is named, the fixed
 // fee goes to no one; named, it follows that model's messages, 250 in March.
@@ -205,7 +233,7 @@ test("a named model's messages with no contract get the bill's contract by a sug
   await dialog.getByRole("button", { name: "Add the rule" }).click();
   await expect(april.getByText(/have no contract/)).toHaveCount(0);
   await openFromMenu(page, "Rules");
-  await expect(page.getByText("model ~ ^claude-sonnet-4-5$")).toBeVisible();
+  await expect(page.getByText("model is claude-sonnet-4-5")).toBeVisible();
 });
 
 // Docs: Bills, Reconciliation. While the rate to the reporting currency is

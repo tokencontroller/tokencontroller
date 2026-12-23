@@ -1,7 +1,7 @@
 // The mock's reading of a CSV bill file, mirroring the service
 // (apps/server/src/integrations/bills/csv): our own format, one bill per row
-// in the bill schema's columns, or a cloud's cost export summed into one
-// month's bill. Errors name the row and column in the service's words.
+// in the bill schema's columns, or a cloud's or the Anthropic Console's cost
+// export summed into one month's bill. Errors name the row and column in the service's words.
 
 import { parseCsv } from "@/lib/csv";
 import { parseDec } from "./fold";
@@ -113,7 +113,8 @@ export function parseBills(text: string): Read {
   const keys = header.map(columnKey);
   const seenKeys = new Set<string>();
   for (const [i, key] of keys.entries()) {
-    if (!REQUIRED.includes(key) && !OPTIONAL.includes(key)) return problem(`The header has a column ${JSON.stringify(header[i] ?? "")} that is not part of the bill schema. Use ${SCHEMA}.`);
+    // The kind of file is the person's choice; a column only the Console's export has points them to it.
+    if (!REQUIRED.includes(key) && !OPTIONAL.includes(key)) return problem(`The header has a column ${JSON.stringify(header[i] ?? "")} that is not part of the bill schema. Use ${SCHEMA}.${key === "usage_date_utc" ? " If this is the Anthropic Console's cost export, choose that kind of file and upload it as it is." : ""}`);
     if (seenKeys.has(key)) return problem(`The header names ${key} twice. Give each column once.`);
     seenKeys.add(key);
   }
@@ -165,9 +166,9 @@ export function parseBills(text: string): Read {
   return { bills, problem: null };
 }
 
-export type Cloud = "bedrock" | "vertex" | "foundry";
+export type Cloud = "bedrock" | "vertex" | "foundry" | "anthropic_console";
 
-const clouds: Record<Cloud, { provider: string; service: string; export: string; date: string[]; cost: string[]; currency: string[]; kind: string[]; skip: string[]; described: string[] }> = {
+const clouds: Record<Cloud, { provider: string; service: string; export: string; date: string[]; cost: string[]; currency: string[]; kind: string[]; skip: string[]; described: string[]; extraCost?: string[]; totalRows?: boolean; noMoney?: string }> = {
   bedrock: {
     provider: "aws_bedrock",
     service: "Amazon Bedrock",
@@ -201,6 +202,23 @@ const clouds: Record<Cloud, { provider: string; service: string; export: string;
     skip: ["tax", "purchase", "roundingadjustment"],
     described: ["meter_name", "x_sku_meter_name", "product_name"],
   },
+  // The Console's Cost page export: every kind of cost is the Claude API's,
+  // in US dollars; some downloads split it into token and web search cost
+  // and end on a total row.
+  anthropic_console: {
+    provider: "anthropic",
+    service: "the Claude API",
+    export: "an Anthropic Console cost export",
+    date: ["usage_date_utc", "usage_date", "date"],
+    cost: ["cost_usd", "billed_usd_token", "billed_usd", "cost", "amount"],
+    currency: ["currency"],
+    kind: ["cost_type"],
+    skip: ["tax", "total", "subtotal"],
+    described: ["model", "model_version", "description"],
+    extraCost: ["billed_usd_web_search"],
+    totalRows: true,
+    noMoney: "usage_output_tokens",
+  },
 };
 
 /** The first and last day of `YYYY-MM`. */
@@ -223,7 +241,11 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
     const keys = row.map(columnKey);
     return spec.date.some((k) => keys.includes(k)) && spec.cost.some((k) => keys.includes(k));
   });
-  if (headerIndex < 0) return problem(`This is not ${spec.export} for ${spec.service}: no row names the columns it needs (${spec.date[0] ?? ""}, ${spec.cost[0] ?? ""}).`);
+  if (headerIndex < 0) {
+    const noMoney = spec.noMoney;
+    if (noMoney && rows.slice(0, 50).some((row) => row.map(columnKey).includes(noMoney))) return problem("This is the Anthropic Console's usage export: it counts tokens but holds no money. Export the Cost page of the Console instead and upload that file.");
+    return problem(`This is not ${spec.export} for ${spec.service}: no row names the columns it needs (${spec.date[0] ?? ""}, ${spec.cost[0] ?? ""}).`);
+  }
   const header = (rows[headerIndex] ?? []).map(columnKey);
   const find = (names: string[]) => names.map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1;
   const dateAt = find(spec.date);
@@ -231,6 +253,7 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
   const currencyAt = find(spec.currency);
   const kindAt = find(spec.kind);
   const describedAt = spec.described.map((n) => header.indexOf(n)).filter((i) => i >= 0);
+  const extraAt = find(spec.extraCost ?? []);
 
   let total = 0;
   // Provisioned throughput: a fixed fee for capacity, named in the usage
@@ -240,6 +263,7 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
   let currency: string | null = null;
   for (const [index, row] of rows.slice(headerIndex + 1).entries()) {
     const number = headerIndex + index + 2;
+    if (spec.totalRows && (row[dateAt] ?? "").toLowerCase().includes("total")) continue;
     const day = readDay(row[dateAt] ?? "");
     if (!day) return problem(`${JSON.stringify(row[dateAt] ?? "")} is not a date. Exports write dates such as 2026-09-01.`, number, spec.date[0] ?? null);
     if (day < range.from || day > range.to) continue;
@@ -253,6 +277,15 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
     if (currency && code !== currency) return problem(`This row is in ${code}; the rows before it are in ${currency}. A bill is in one currency.`, number, spec.currency[0] ?? null);
     currency = code;
     total += parseDec(cost);
+    const extraText = extraAt >= 0 ? (row[extraAt] ?? "") : "";
+    if (extraText !== "") {
+      const extra = readDecimal(extraText, decimalComma);
+      if (extra === null) return problem(`${JSON.stringify(extraText)} is not an amount. Write a plain number such as 12.34.`, number, header[extraAt] ?? null);
+      if (parseDec(extra) !== 0) {
+        total += parseDec(extra);
+        lines += 1;
+      }
+    }
     if (describedAt.some((i) => (row[i] ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").includes("provisioned"))) provisioned += parseDec(cost);
     lines += 1;
   }
@@ -265,7 +298,7 @@ export function parseCloudExport(cloud: Cloud, text: string, month: string): Rea
 /** Reads a file the way the two CSV bill endpoints do, from their query. */
 export function readBillCsv(text: string, cloud: string | null, month: string | null): Read {
   if (cloud === null || cloud === "") return parseBills(text);
-  if (!(cloud in clouds)) return problem(`${JSON.stringify(cloud)} is not a cloud whose export can be uploaded. Use bedrock, vertex or foundry.`);
+  if (!(cloud in clouds)) return problem(`${JSON.stringify(cloud)} is not a cloud whose export can be uploaded. Use bedrock, vertex, foundry or anthropic_console.`);
   if (!month) return problem("Give the month the export is the bill for, such as 2026-03.");
   return parseCloudExport(cloud as Cloud, text, month);
 }
