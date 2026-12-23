@@ -757,7 +757,8 @@ export const handlers = [
     t.no_person_messages -= moved;
     t.no_person_claims_refused -= rows.filter((u) => u.claims_token_holder).reduce((sum, u) => sum + u.messages, 0);
     t.no_person_not_priced -= rows.reduce((sum, u) => sum + u.not_priced, 0);
-    t.no_person_cost = dec(rows.reduce((left, u) => left - Number(u.cost) * 1e9, Number(t.no_person_cost) * 1e9));
+    t.no_person_cost = (Number(t.no_person_cost) - rows.reduce((sum, u) => sum + Number(u.cost), 0)).toFixed(2);
+    for (const u of rows) t.claimed.push({ person: person.email, attribute: u.attribute, id: u.id, through_gateway: false, messages: u.messages, hosts: u.hosts });
     save(db);
     return HttpResponse.json({ person: person.email, moved, before_cutoff: 0, id_saved: !holder || holder.id === person.id });
   }, "org_manager")),
