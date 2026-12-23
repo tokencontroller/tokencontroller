@@ -57,6 +57,7 @@ test("the org manager sees the spend on no person", async ({ page }) => {
   await signIn(page, "nadia");
   await expect(page.getByText("7 messages so far,")).toBeVisible();
   await expect(page.getByText("1 not priced yet")).toBeVisible();
+  await expect(page.getByText(/1 named a member with a token of their own, which the token they came with cannot name; the other 6 named no member\./)).toBeVisible();
   await page.getByRole("link", { name: "Say whose they are" }).click();
   await expect(page).toHaveURL(/\/people#no-person$/);
   await expect(page.getByRole("heading", { name: "Spend on no person" })).toBeVisible();

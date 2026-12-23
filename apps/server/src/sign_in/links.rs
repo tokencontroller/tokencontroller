@@ -1013,6 +1013,9 @@ pub struct Me {
     /// For org managers only: a notice to show on every page, such as an
     /// Enterprise plan renewal. `null` when there is none.
     pub org_manager_notice: Option<String>,
+    /// Whether the service can send mail. Without a mail server, no invite
+    /// or sign-in email goes out: the web app shows the links instead.
+    pub mail_server: bool,
 }
 
 /// The signed-in person and their organization.
@@ -1041,6 +1044,7 @@ pub(super) async fn me(
         organization,
         credential: member.credential.kind(),
         org_manager_notice,
+        mail_server: state.config.smtp_url.is_some(),
     }))
 }
 

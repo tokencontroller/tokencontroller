@@ -185,6 +185,8 @@ export interface Db {
   /** What GET /telemetry-people answers: spend on no person and the ids that named members. */
   telemetryPeople: TelemetryPeople;
   tagSources: TagSource[];
+  /** A self-hosted service without TC_SMTP_URL: invites show their link and send no email. */
+  noMailServer?: boolean;
   events: EventView[];
   nextId: number;
 }
@@ -208,6 +210,7 @@ function member(id: string, name: string, email: string, role: Member["role"], a
     status: joined ? "joined" : "invited",
     invited_at: SETUP,
     invite_sent_at: SETUP,
+    invite_link_shown_at: null,
     joined_at: joined ? SETUP : null,
   };
 }
@@ -476,10 +479,11 @@ export function createDb(): Db {
       no_person_messages: 7,
       no_person_cost: "6.00",
       no_person_not_priced: 1,
+      no_person_claims_refused: 1,
       no_person: [
-        { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", not_priced: 0, hosts: ["tom-mbp"], also: [], last_at: "2026-04-08T15:10:00Z" },
-        { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", not_priced: 0, hosts: ["mara-mbp"], also: ["user.id=mara-k"], last_at: "2026-04-07T09:30:00Z" },
-        { attribute: "user.email", id: emails.priya, messages: 1, cost: "0.90", not_priced: 0, hosts: ["tom-mbp"], also: [], last_at: "2026-04-09T10:05:00Z", claims_token_holder: emails.priya },
+        { attribute: "user.name", id: "tom-lindqvist", messages: 2, cost: "2.80", not_priced: 0, hosts: ["tom-mbp"], also: [], last_at: "2026-04-08T15:10:00Z", claim_through_gateway: false },
+        { attribute: "user.email", id: "mara@home.example", messages: 1, cost: "1.40", not_priced: 0, hosts: ["mara-mbp"], also: ["user.id=mara-k"], last_at: "2026-04-07T09:30:00Z", claim_through_gateway: false },
+        { attribute: "user.email", id: emails.priya, messages: 1, cost: "0.90", not_priced: 0, hosts: ["tom-mbp"], also: [], last_at: "2026-04-09T10:05:00Z", claims_token_holder: emails.priya, claim_through_gateway: false },
       ],
       no_id: [
         { agent: "codex-cli", host: "build-01", messages: 2, sessions: 1, cost: "0.90", not_priced: 0, last_at: "2026-04-09T11:20:00Z" },

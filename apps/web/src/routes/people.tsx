@@ -28,6 +28,9 @@ export function PeoplePage(): ReactNode {
   const [importing, setImporting] = useState(false);
   const [naming, setNaming] = useState<Member | null>(null);
   const [sendingAll, setSendingAll] = useState(false);
+  // Without a mail server, Send invite shows the person's link to pass on.
+  const [shownLink, setShownLink] = useState<{ email: string; url: string } | null>(null);
+  const noMail = !me.mail_server;
   // With hundreds of members, a filter on name, email, attribute or other id.
   const [search, setSearch] = useState("");
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -41,7 +44,8 @@ export function PeoplePage(): ReactNode {
     mutationFn: (p: Member) => api.resendInvite(p.id),
     onSuccess: async (answer, p) => {
       await refreshAll();
-      notify(answer.no_mail_server ? `No email sent: no mail server. The link for ${answer.member.email} is ${answer.invite_url}` : `Invite sent ${notSent(p) ? "" : "again "}to ${answer.member.email}`);
+      if (answer.no_mail_server) setShownLink({ email: answer.member.email, url: answer.invite_url });
+      else notify(`Invite sent ${notSent(p) ? "" : "again "}to ${answer.member.email}`);
     },
   });
   return (
@@ -63,8 +67,10 @@ export function PeoplePage(): ReactNode {
       {orgManager && unsent.length ? (
         <Note>
           <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-2">
-            {`${counted(unsent.length, "person", "people")} ${unsent.length === 1 ? "was" : "were"} never sent their invite, such as after an import without invites.`}
-            <Button size="sm" variant="primary" onClick={() => setSendingAll(true)}>Invite all not yet invited</Button>
+            {noMail
+              ? `${counted(unsent.length, "person", "people")} ${unsent.length === 1 ? "has" : "have"} not had their invite link yet. This service has no mail server, so no email goes out: choose Show link beside each and pass it on.`
+              : `${counted(unsent.length, "person", "people")} ${unsent.length === 1 ? "was" : "were"} never sent their invite, such as after an import without invites.`}
+            {noMail ? null : <Button size="sm" variant="primary" onClick={() => setSendingAll(true)}>Invite all not yet invited</Button>}
           </span>
         </Note>
       ) : null}
@@ -99,7 +105,7 @@ export function PeoplePage(): ReactNode {
                   </span>
                 ),
               },
-              { key: "act", header: "", align: "right", cell: (p) => (orgManager && p.status === "invited" ? <Button size="sm" variant="ghost" aria-label={notSent(p) ? `Send the invite to ${displayName(p)}` : `Send the invite to ${displayName(p)} again`} onClick={() => resend.mutate(p)}>{notSent(p) ? "Send invite" : "Send again"}</Button> : null) },
+              { key: "act", header: "", align: "right", cell: (p) => (orgManager && p.status === "invited" ? <Button size="sm" variant="ghost" aria-label={noMail ? `Show the invite link of ${displayName(p)}` : notSent(p) ? `Send the invite to ${displayName(p)}` : `Send the invite to ${displayName(p)} again`} onClick={() => resend.mutate(p)}>{noMail ? "Show link" : notSent(p) ? "Send invite" : "Send again"}</Button> : null) },
             ]}
           />
         )}
@@ -110,6 +116,7 @@ export function PeoplePage(): ReactNode {
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
       {naming ? <OtherIdsDialog person={naming} onClose={() => setNaming(null)} /> : null}
       {sendingAll ? <SendUnsentDialog count={unsent.length} onClose={() => setSendingAll(false)} /> : null}
+      {shownLink ? <InviteLinkDialog email={shownLink.email} url={shownLink.url} onClose={() => setShownLink(null)} /> : null}
     </>
   );
 }
@@ -119,7 +126,8 @@ const PAGE = 25;
 
 /** Invited, not signed in, and never sent the invite. */
 function notSent(p: Member): boolean {
-  return p.status === "invited" && !p.invite_sent_at;
+  // Without a mail server, a link shown to an org manager was passed on by them: invited.
+  return p.status === "invited" && !p.invite_sent_at && !p.invite_link_shown_at;
 }
 
 // Docs: People, inviting. How people send usage decides what the invite
@@ -147,6 +155,21 @@ function SetupField({ setup, onChange, sendsTelemetry }: { setup: InviteSetup; o
         </Select>
       </Field>
     </>
+  );
+}
+
+/** A person's invite link on a service with no mail server, to pass on by hand. */
+function InviteLinkDialog({ email, url, onClose }: { email: string; url: string; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite link" description={`No email sent: this service has no mail server. Send ${email} this link yourself; it signs them in.`}>
+      <div className="flex flex-col gap-3">
+        <code className="break-all rounded bg-hover p-3 font-mono text-caption">{url}</code>
+        <div className="flex justify-end gap-2">
+          <Button onClick={() => void navigator.clipboard.writeText(url).then(() => notify("Copied"))}>Copy</Button>
+          <Button variant="primary" onClick={onClose}>Done</Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -380,7 +403,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
       title="Spend on no person"
       flush
       badge={data.no_person_messages ? <Badge tone="exception">{counted(data.no_person_messages, "message")}</Badge> : undefined}
-      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them. An id claimed through the shared token names someone with a token of their own, which the shared token cannot name: it stays here. Check that machine for their token file, or relay a Claude apps gateway with a gateway token."
+      hint="Telemetry whose agent named no member. Say whose an id is, and the messages that carry it move to them. An id claimed through the shared token names someone with a token of their own, which the shared token cannot name: it stays here. So does an id a gateway relays that its sign-in did not set, such as enduser.id. Check that machine for their token file, or relay a Claude apps gateway with a gateway token."
     >
       {data.no_person_messages ? (
         <p className="px-5 pb-3 text-small text-ink-soft">
@@ -398,7 +421,7 @@ function NoPerson({ data }: { data: TelemetryPeople }) {
           rows={data.no_person}
           rowKey={(u) => `${u.attribute}=${u.id}`}
           columns={[
-            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}{u.claims_token_holder ? <Badge tone="exception">claimed through the shared token</Badge> : null}</span> },
+            { key: "id", header: "Id", cell: (u) => <span className="inline-flex flex-col items-end sm:items-start"><span className="font-medium">{u.id}</span><span className="text-caption text-muted">{u.attribute}</span>{u.also.length ? <span className="text-caption text-muted">{`also sent ${u.also.join(", ")}`}</span> : null}{u.claims_token_holder ? <Badge tone="exception">{u.claim_through_gateway ? "claimed through the gateway token, not its sign-in" : "claimed through the shared token"}</Badge> : null}</span> },
             { key: "messages", header: "Messages", align: "right", cell: (u) => u.messages },
             { key: "cost", header: "Cost", align: "right", cell: (u) => <SpendCost cost={u.cost} messages={u.messages} notPriced={u.not_priced} currency={data.currency} /> },
             { key: "hosts", header: "Machines", wide: true, cell: (u) => <span className="text-ink-soft">{u.hosts.join(", ") || "not named"}</span> },

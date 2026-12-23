@@ -19,7 +19,7 @@ export const meQuery = {
   queryKey: ["me"],
   queryFn: async (): Promise<Account> => {
     const me = await api.me();
-    return { person: me.person, credential: me.credential, organization: await api.organization() };
+    return { person: me.person, credential: me.credential, mail_server: me.mail_server, organization: await api.organization() };
   },
 };
 

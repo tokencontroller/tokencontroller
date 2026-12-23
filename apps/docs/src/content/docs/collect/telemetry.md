@@ -77,14 +77,14 @@ Send the telemetry to Token Controller in one of two ways, in the gateway's `gat
         logs: true
   ```
 
-  Set `listen.public_url` too: with both, the gateway switches telemetry on in every signed-in client by itself. Use a [gateway token](#gateway-token) here.
+  Set `listen.public_url` too: with both, the gateway switches telemetry on in every signed-in client by itself. Use a [gateway token](#gateway-token) here. `${TC_GATEWAY_TOKEN}` is the gateway's secret expansion: it reads the environment variable `TC_GATEWAY_TOKEN` when it starts and fails to start when it is not set ([Anthropic: secret expansion](https://code.claude.com/docs/en/claude-apps-gateway-config#secret-expansion)), so `gateway.yaml` can sit in version control without the token. Set the variable to the token in the gateway's environment, such as from your secret store. Each `forward_to` URL must use `https://` (only a collector on the gateway's own loopback interface may use `http://`), so a [self-hosted](/self-hosting) Token Controller needs a `TC_PUBLIC_URL` that starts with `https://` for the relay.
 - **Straight from each session.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` from the block above in the `env` of a managed policy in `gateway.yaml`, with `OTEL_LOGS_EXPORTER` set to `otlp` ([Anthropic: export directly to your collector](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector)). This needs Claude Code 2.1.265 or later on each machine; older clients keep using the relay.
 
 #### A gateway token {#gateway-token}
 
 For the relay, create the token under _Settings_ > _Create a token_ with _Organization_ and, under _For_, _A Claude apps gateway_ (or `POST /api-tokens` with `"gateway": true`, [API](/reference/api/organization#api-tokens)). Only the gateway holds it, in `gateway.yaml`, and only sessions signed in through the gateway reach the relay. So the `user.email` and `user.id` on what it relays come from the gateway's sign-in, and they name the member even when the member also has an [organization token of their own](#claims), such as one for Codex. Through the shared token, the same message would land on _no person_, because the shared token cannot name someone with a token of their own ([below](#token-helper)). _People_ lists ids that came this way as _gateway sign-in_.
 
-The token decides, not what a message says about itself: `identity.source: gateway-oidc` is text any sender can write, and Token Controller does not read it. Any other id relayed with a gateway token, such as an `enduser.id`, counts as through the shared token.
+The token decides, not what a message says about itself: `identity.source: gateway-oidc` is text any sender can write, and Token Controller does not read it. Any other id relayed with a gateway token, such as an `enduser.id`, counts as an id the agent sent, as through the shared token: People marks it _claimed through the gateway token, not its sign-in_.
 
 Keep the gateway token in the gateway. Never put it in a policy's `env` for the direct export or on any machine: whoever holds it could name anyone. A developer who writes OTLP by hand to the gateway's relay with their own gateway session can still put another address in it, because the gateway relays what its clients send; that takes deliberate work, unlike deleting a token file.
 
@@ -116,6 +116,8 @@ exporter = { otlp-http = {
 ```
 
 Codex sends the URL as written, so it ends in `/v1/logs`. Codex telemetry names no provider. The [CLI](/collect/cli) also reads Codex session files, which adds the provider Codex reports and the branch, and lets people check before they submit.
+
+Codex on Azure reports the deployment name as its model, and with no provider its messages get no contract by themselves, so the Azure bill's check and its provisioned throughput cannot reach them. Price the name as the model it serves ([Names a cloud gives a model](/account/price-table#names)), then give the messages the Azure contract with a [rule](/attribute/rules#rule) on the signal `model`, such as _is exactly_ `gpt51-ptu`. When the deployment is named on a bill with provisioned throughput, the bill's card lists its messages that have no contract and adds that rule for you ([Provisioned throughput](/account/bills#provisioned)).
 
 ## Gemini CLI {#gemini-cli}
 
@@ -316,7 +318,7 @@ On Agent Platform and Azure a model costs more in a region than on the global en
 "OTEL_RESOURCE_ATTRIBUTES": "cloud.region=europe-west1"
 ```
 
-Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure Data Zone deployment. Claude Code can send one model to another region than `CLOUD_ML_REGION` with that model's `VERTEX_REGION_CLAUDE_*` variable, such as `VERTEX_REGION_CLAUDE_HAIKU_4_5=us-east5` beside `CLOUD_ML_REGION=global` ([Anthropic: region configuration](https://code.claude.com/docs/en/google-vertex-ai#region-configuration)). That machine then calls two regions while `cloud.region` holds one, so that model's messages are priced at the region in `cloud.region`: global against regional differs by 10 percent, which the check shows as what no message explains. Keep every model of a machine on one region where the price matters. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
+Use the region Claude Code runs in on Agent Platform (its `CLOUD_ML_REGION`), or `eu` or `us` for an Azure OpenAI Data Zone deployment (Claude on Foundry costs the same in every region). Claude Code can send one model to another region than `CLOUD_ML_REGION` with that model's `VERTEX_REGION_CLAUDE_*` variable, such as `VERTEX_REGION_CLAUDE_HAIKU_4_5=us-east5` beside `CLOUD_ML_REGION=global` ([Anthropic: region configuration](https://code.claude.com/docs/en/google-vertex-ai#region-configuration)). That machine then calls two regions while `cloud.region` holds one, so that model's messages are priced at the region in `cloud.region`: global against regional differs by 10 percent, which the check shows as what no message explains. Keep every model of a machine on one region where the price matters. Join it to other attributes with a comma, such as `cloud.region=eu,purpose=product`.
 
 ## What telemetry sees, and what it does not {#sees}
 
