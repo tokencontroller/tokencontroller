@@ -24,18 +24,8 @@ pub struct TagsSchema(pub BTreeMap<String, String>);
 /// `0.0042`, so a small cost never reads as no cost.
 #[must_use]
 pub fn money(amount: Money) -> String {
-    let minor = amount.round_to_minor_units();
-    if minor == 0
-        && amount.nanos() != 0
-        && let Some(small) = Decimal::new(amount.nanos(), 9).round_sf(SMALL_DIGITS)
-    {
-        return small.normalize().to_string();
-    }
-    amount.currency().format_minor_units(minor)
+    amount.shown_decimal()
 }
-
-/// Significant digits of an amount under half a minor unit.
-const SMALL_DIGITS: u32 = 2;
 
 /// An amount in full, for figures finer than a cent such as a price per
 /// million tokens: `12.5`, `0.000031`.

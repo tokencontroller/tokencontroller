@@ -328,6 +328,7 @@ impl State {
         for event in live {
             state.apply(event)?;
         }
+        state.follow_sessions();
         state.matched = state.match_built_ids();
         state.contracts_of_records_and_bills();
         state.compute_lines()?;
@@ -412,6 +413,87 @@ impl State {
             Record::Activity(_) | Record::Reversal(_) => {}
         }
         Ok(())
+    }
+
+    /// Side calls follow their session (ADR 0049). One session is one
+    /// person's: a message on _no person_ in a session whose other messages
+    /// name exactly one person, such as the title, summary or quota calls
+    /// that only telemetry sees beside the calls `tc` submits, is that
+    /// person's. It takes the signals and the sender's tags it lacks from
+    /// that person's message closest before it that carries the session's
+    /// place (branch or working directory), else the first after it, so
+    /// rules split it with the session. That person's own messages without
+    /// a place, such as calls telemetry saw under their email, take it the
+    /// same way. A session whose messages name several people, or nobody,
+    /// is left as it is.
+    fn follow_sessions(&mut self) {
+        // Each session's named calls by time, as keys: only the sources
+        // that a side call takes from are copied.
+        let mut named: BTreeMap<&SessionId, Vec<(OffsetDateTime, MessageKey, &TagValue, bool)>> =
+            BTreeMap::new();
+        for recorded in self.messages.values() {
+            let message = &recorded.value;
+            if message.person.as_str() != NO_PERSON {
+                named.entry(&message.session_id).or_default().push((
+                    message.at,
+                    message.key(),
+                    &message.person,
+                    carries_place(message),
+                ));
+            }
+        }
+        let mut sources: Vec<(MessageKey, MessageKey)> = Vec::new();
+        for recorded in self.messages.values() {
+            let side = &recorded.value;
+            let Some(session) = named.get(&side.session_id) else {
+                continue;
+            };
+            let people: BTreeSet<&TagValue> =
+                session.iter().map(|(_, _, person, _)| *person).collect();
+            if people.len() != 1 {
+                continue;
+            }
+            // The session's own calls carry its place; a call of its person
+            // that carries none, such as one telemetry alone saw under their
+            // email, takes it from them too.
+            let carried: Vec<&(OffsetDateTime, MessageKey, &TagValue, bool)> = session
+                .iter()
+                .filter(|(_, _, _, carries)| *carries)
+                .collect();
+            let from: Vec<&(OffsetDateTime, MessageKey, &TagValue, bool)> =
+                if side.person.as_str() == NO_PERSON {
+                    if carried.is_empty() {
+                        session.iter().collect()
+                    } else {
+                        carried
+                    }
+                } else if carries_place(side) {
+                    continue;
+                } else {
+                    carried
+                };
+            let before = from
+                .iter()
+                .filter(|(at, _, _, _)| *at <= side.at)
+                .max_by_key(|(at, _, _, _)| *at);
+            if let Some((_, source, _, _)) =
+                before.or_else(|| from.iter().min_by_key(|(at, _, _, _)| *at))
+            {
+                sources.push((side.key(), source.clone()));
+            }
+        }
+        for (side, source) in sources {
+            let Some(source) = self
+                .messages
+                .get(&source)
+                .map(|source| source.value.clone())
+            else {
+                continue;
+            };
+            if let Some(recorded) = self.messages.get_mut(&side) {
+                follow(&mut recorded.value, &source);
+            }
+        }
     }
 
     /// Matches each message whose id a usage endpoint built to a message of
@@ -559,10 +641,13 @@ impl State {
     /// the time the message arrived, or one that runs back over it. Rules
     /// run back since the cutoff; a rule on `contract` runs back before it
     /// too, since figures as of the cutoff stay as they were.
+    fn since_cutoff(&self, message: &Recorded<Message>) -> bool {
+        self.cutoff
+            .is_none_or(|cutoff| date_of(message.value.at) >= cutoff)
+    }
+
     fn rules_for(&self, message: &Recorded<Message>) -> impl Iterator<Item = &Rule> {
-        let since_cutoff = self
-            .cutoff
-            .is_none_or(|cutoff| date_of(message.value.at) >= cutoff);
+        let since_cutoff = self.since_cutoff(message);
         self.rules
             .iter()
             .filter(move |rule| {
@@ -591,16 +676,31 @@ impl State {
             return (split.value.parts.clone(), AssignedBy::Hand);
         }
         let contract = TagName::contract();
+        let feature = TagName::feature();
         let sent = message.value.tags.retain(|name| *name != contract);
-        let ruled: Tags = per_tag_name(self.rules_for(message), &message.value, &self.values)
+        let mut ruled: Tags = per_tag_name(self.rules_for(message), &message.value, &self.values)
             .into_iter()
             .filter(|(name, _)| *name != contract && !sent.contains(name))
             .map(|(name, (_, key))| (name, key))
             .collect();
-        let assigned_by = if ruled.is_empty() {
+        // The shipped rules on the feature key run after every rule of the
+        // organization's and the person's, on messages since the cutoff, so
+        // figures as of the cutoff stay as they were.
+        if !sent.contains(&feature)
+            && !ruled.contains(&feature)
+            && self.since_cutoff(message)
+            && let Some((_, key)) = crate::rules::shipped_feature(&message.value, &self.values)
+        {
+            ruled.insert(feature, key);
+        }
+        // A tag the sender set is set by hand (docs: Rules > Order): picked
+        // in the mod or `tc`, or passed to the GitHub Action.
+        let assigned_by = if !ruled.is_empty() {
+            AssignedBy::Rule
+        } else if sent.is_empty() {
             AssignedBy::Default
         } else {
-            AssignedBy::Rule
+            AssignedBy::Hand
         };
         (
             self.default_parts(&message.value, &sent.over(&ruled)),
@@ -1396,6 +1496,40 @@ impl State {
 /// The events in force: not reversed, and not superseded by an event in
 /// force. `seen` is in the order recorded; a supersedes pointer must name
 /// an earlier event.
+/// Whether a message carries where its session ran: the branch or the
+/// working directory, which only a session file gives.
+fn carries_place(message: &Message) -> bool {
+    message.signals.branch.is_some() || message.signals.working_directory.is_some()
+}
+
+/// A side call takes its session's person, and the signals and the
+/// sender's tags it lacks, from `source`.
+fn follow(side: &mut Message, source: &Message) {
+    side.person = source.person.clone();
+    let mine = &mut side.signals;
+    let theirs = &source.signals;
+    for (own, other) in [
+        (&mut mine.branch, &theirs.branch),
+        (&mut mine.working_directory, &theirs.working_directory),
+        (&mut mine.repository, &theirs.repository),
+        (&mut mine.pull_request_title, &theirs.pull_request_title),
+    ] {
+        if own.is_none() {
+            own.clone_from(other);
+        }
+    }
+    if mine.pull_request.is_none() {
+        mine.pull_request = theirs.pull_request;
+    }
+    if mine.prompt_keys.is_empty() {
+        mine.prompt_keys.clone_from(&theirs.prompt_keys);
+    }
+    if mine.config.is_empty() {
+        mine.config.clone_from(&theirs.config);
+    }
+    side.tags = side.tags.over(&source.tags);
+}
+
 fn live_events<'a>(seen: &[&'a Event]) -> Result<Vec<&'a Event>, FoldError> {
     let mut position: BTreeMap<&EventId, usize> = BTreeMap::new();
     for (index, event) in seen.iter().enumerate() {
@@ -2557,6 +2691,235 @@ mod tests {
             .unwrap();
         assert_eq!(s0.assigned_by, AssignedBy::Rule);
         assert_eq!(state.frozen_as_of(), None);
+    }
+
+    fn line_of<'s>(state: &'s State, session: &str, id: &str) -> &'s Line {
+        state
+            .lines()
+            .iter()
+            .find(|line| line.session_id.as_str() == session && line.message_id.as_str() == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_shipped_rules_find_a_feature_key_after_every_rule_of_the_organization() {
+        let mut events = worked_month();
+        let at = datetime!(2026-03-20 10:00 UTC);
+        let push = |events: &mut Vec<Event>, session: &str, change: &dyn Fn(&mut Message)| {
+            let mut on_branch = message(session, "1", "tom", at, 1);
+            on_branch.signals.branch = Some("kd-2-login".to_owned());
+            change(&mut on_branch);
+            events.push(event(
+                &format!("m-{session}"),
+                datetime!(2026-03-20 11:00 UTC),
+                Record::Message(Box::new(on_branch)),
+            ));
+        };
+        push(&mut events, "B1", &|_| {});
+        push(&mut events, "B2", &|message| {
+            message.tags = tags(&["feature=KD-1"]);
+        });
+        push(&mut events, "B3", &|message| {
+            message.signals.branch = Some("main".to_owned());
+            message.signals.pull_request_title = Some("KD-1: fix".to_owned());
+        });
+        push(&mut events, "B4", &|message| {
+            message.signals.branch = Some("main".to_owned());
+            message.tags = tags(&["project=bot"]);
+        });
+        push(&mut events, "B5", &|message| {
+            message.signals.branch = Some("main".to_owned());
+        });
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let b1 = line_of(&state, "B1", "1");
+        assert_eq!(b1.assigned_by, AssignedBy::Rule);
+        assert_eq!(b1.assigned, tags(&["feature=KD-2"]));
+        // A tag the sender set is set by hand and wins.
+        let b2 = line_of(&state, "B2", "1");
+        assert_eq!(b2.assigned_by, AssignedBy::Hand);
+        assert_eq!(b2.assigned, tags(&["feature=KD-1"]));
+        let b3 = line_of(&state, "B3", "1");
+        assert_eq!(b3.assigned_by, AssignedBy::Rule);
+        assert_eq!(b3.assigned, tags(&["feature=KD-1"]));
+        let b4 = line_of(&state, "B4", "1");
+        assert_eq!(b4.assigned_by, AssignedBy::Hand);
+        assert_eq!(b4.assigned, tags(&["project=bot"]));
+        let b5 = line_of(&state, "B5", "1");
+        assert_eq!(b5.assigned_by, AssignedBy::Default);
+        assert!(b5.assigned.is_empty());
+
+        // The organization's rule on the feature runs first.
+        let mut ruled = events.clone();
+        ruled.push(event(
+            "rule-title",
+            JANUARY,
+            Record::Rule(Rule {
+                name: "title".to_owned(),
+                scope: Scope::Organization,
+                order: 10,
+                signal: Signal::PullRequestTitle,
+                pattern: TextPattern::new(r"KD-\d+").unwrap(),
+                then: Then::KeyOf {
+                    name: name("feature"),
+                },
+                contract: None,
+            }),
+        ));
+        let state = State::fold(&ruled, APRIL, Currency::USD).unwrap();
+        let mut both = message("B6", "1", "tom", at, 1);
+        both.signals.branch = Some("KD-2".to_owned());
+        both.signals.pull_request_title = Some("KD-1".to_owned());
+        ruled.push(event("m-B6", at, Record::Message(Box::new(both))));
+        let state_both = State::fold(&ruled, APRIL, Currency::USD).unwrap();
+        assert_eq!(
+            line_of(&state_both, "B6", "1").assigned,
+            tags(&["feature=KD-1"])
+        );
+        assert_eq!(line_of(&state, "B1", "1").assigned, tags(&["feature=KD-2"]));
+
+        // Before the cutoff the shipped rules leave a message as it was.
+        events.push(event(
+            "k1",
+            datetime!(2026-03-25 00:00 UTC),
+            Record::Cutoff(date!(2026 - 03 - 21)),
+        ));
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let b1 = line_of(&state, "B1", "1");
+        assert_eq!(b1.assigned_by, AssignedBy::Default);
+        assert!(b1.assigned.is_empty());
+    }
+
+    /// A message of the side-call test: Tom's carry signals and a tag, the
+    /// side call "own" signals of its own.
+    fn side_call(id: &str, session: &str, person: &str, minute: u8, branch: Option<&str>) -> Event {
+        let mut message = message(
+            session,
+            id,
+            person,
+            datetime!(2026-03-20 10:00 UTC)
+                .replace_minute(minute)
+                .unwrap(),
+            1,
+        );
+        message.signals.branch = branch.map(str::to_owned);
+        let config = |team: &str| [("team".to_owned(), team.to_owned())].into_iter().collect();
+        if person == "tom" {
+            message.signals.repository = Some("kestrel/shop".to_owned());
+            message.signals.working_directory =
+                (branch.is_some() || id == "wd").then(|| "/work/shop".to_owned());
+            message.signals.pull_request = Some(7);
+            message.signals.pull_request_title = Some("Login".to_owned());
+            message.signals.prompt_keys = vec!["KD-1".to_owned()];
+            message.signals.config = config("web");
+            message.tags = tags(&["purpose=review"]);
+        } else if id == "own" {
+            message.signals.working_directory = Some("/work/api".to_owned());
+            message.signals.pull_request = Some(9);
+            message.signals.prompt_keys = vec!["KD-9".to_owned()];
+            message.signals.config = config("api");
+        }
+        event(
+            &format!("m-{session}-{id}"),
+            datetime!(2026-03-21 00:00 UTC),
+            Record::Message(Box::new(message)),
+        )
+    }
+
+    #[test]
+    fn side_calls_follow_their_session() {
+        let mut events = worked_month();
+        let mut add = |id: &str, session: &str, person: &str, minute: u8, branch: Option<&str>| {
+            events.push(side_call(id, session, person, minute, branch));
+        };
+        // Tom's session: a title call before his first call, a summary
+        // between two branches, one that names its own branch.
+        add("title", "F1", NO_PERSON, 1, None);
+        add("main-1", "F1", "tom", 2, Some("KD-1-login"));
+        add("summary", "F1", NO_PERSON, 3, None);
+        add("main-2", "F1", "tom", 4, Some("KD-2-cart"));
+        add("same", "F1", NO_PERSON, 4, None);
+        add("quota", "F1", NO_PERSON, 5, None);
+        add("own", "F1", NO_PERSON, 6, Some("main"));
+        // Two people in one session: nobody is guessed.
+        add("a", "F2", "tom", 1, Some("KD-1"));
+        add("b", "F2", "mara", 2, Some("KD-1"));
+        add("side", "F2", NO_PERSON, 3, None);
+        // Nobody named at all.
+        add("alone", "F3", NO_PERSON, 1, None);
+        // Tom's own call that telemetry saw under his email, with no place.
+        add("tel", "F1", "tom", 7, None);
+        // Telemetry alone: the call on no person is still Tom's.
+        add("t1", "F4", "tom", 1, None);
+        add("n1", "F4", NO_PERSON, 2, None);
+        // A working directory alone is a place too.
+        add("wd", "F5", "tom", 1, None);
+        add("tel5", "F5", "tom", 2, None);
+        let state = State::fold(&events, APRIL, Currency::USD).unwrap();
+        let person = |session: &str, id: &str| {
+            state
+                .messages()
+                .find(|message| {
+                    message.value.session_id.as_str() == session
+                        && message.value.message_id.as_str() == id
+                })
+                .unwrap()
+                .value
+                .clone()
+        };
+        let title = person("F1", "title");
+        assert_eq!(title.person, key("tom"));
+        assert_eq!(title.signals.branch.as_deref(), Some("KD-1-login"));
+        assert_eq!(title.signals.repository.as_deref(), Some("kestrel/shop"));
+        assert_eq!(title.signals.pull_request, Some(7));
+        assert_eq!(title.tags, tags(&["purpose=review"]));
+        assert_eq!(
+            line_of(&state, "F1", "title").assigned,
+            tags(&["feature=KD-1", "purpose=review"])
+        );
+        assert_eq!(
+            person("F1", "summary").signals.branch.as_deref(),
+            Some("KD-1-login")
+        );
+        assert_eq!(
+            line_of(&state, "F1", "quota").assigned,
+            tags(&["feature=KD-2", "purpose=review"])
+        );
+        let own = person("F1", "own");
+        assert_eq!(own.person, key("tom"));
+        assert_eq!(own.signals.branch.as_deref(), Some("main"));
+        assert_eq!(person("F2", "side").person.as_str(), NO_PERSON);
+        assert_eq!(
+            person("F1", "tel").signals.branch.as_deref(),
+            Some("KD-2-cart")
+        );
+        assert_eq!(person("F4", "n1").person, key("tom"));
+        assert_eq!(person("F4", "t1").signals.branch, None);
+        assert_eq!(
+            person("F5", "tel5").signals.working_directory.as_deref(),
+            Some("/work/shop")
+        );
+        assert_eq!(person("F3", "alone").person.as_str(), NO_PERSON);
+        assert_eq!(
+            person("F1", "same").signals.branch.as_deref(),
+            Some("KD-2-cart")
+        );
+        assert_eq!(title.signals.prompt_keys, vec!["KD-1".to_owned()]);
+        assert_eq!(
+            title.signals.config.get("team").map(String::as_str),
+            Some("web")
+        );
+        assert_eq!(
+            title.signals.working_directory.as_deref(),
+            Some("/work/shop")
+        );
+        assert_eq!(title.signals.pull_request_title.as_deref(), Some("Login"));
+        assert_eq!(own.signals.pull_request, Some(9));
+        assert_eq!(own.signals.prompt_keys, vec!["KD-9".to_owned()]);
+        assert_eq!(
+            own.signals.config.get("team").map(String::as_str),
+            Some("api")
+        );
+        assert_eq!(own.signals.working_directory.as_deref(), Some("/work/api"));
     }
 
     #[test]

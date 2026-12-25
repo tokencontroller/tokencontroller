@@ -80,7 +80,11 @@ export function SessionsPage(): ReactNode {
       <Section
         title="Sessions"
         flush
-        hint={shownCostHint(me.organization.reporting_currency, shownIn)}
+        hint={[
+          // A manager's own list can be empty while their people submitted (onboarding round 9).
+          hasRole(me.person, "people_manager") && !everyone ? "Your own sessions. Tick Everyone I may view for your people's; Submissions lists what each person submitted." : undefined,
+          shownCostHint(me.organization.reporting_currency, shownIn),
+        ].filter(Boolean).join(" ") || undefined}
         actions={
           <>
             {hasRole(me.person, "people_manager") ? <CheckField checked={everyone} onCheckedChange={setEveryone} label="Everyone I may view" /> : null}

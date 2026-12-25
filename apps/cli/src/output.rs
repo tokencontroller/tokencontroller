@@ -86,14 +86,12 @@ pub fn utc(at: OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
-/// An amount rounded to the currency's minor unit, as a decimal string
-/// without the currency, such as `41.87`. This is how money goes into JSON
-/// and CSV.
+/// An amount as a decimal string without the currency, by the rule the
+/// service and the web app show money by: the minor unit, such as `41.87`,
+/// and two significant digits for an amount under half of it, such as
+/// `0.00017`. This is how money goes into JSON and CSV.
 pub fn decimal(amount: Money) -> String {
-    let text = amount.to_string();
-    // `Money` shows `41.87 USD`; keep the number.
-    text.split_once(' ')
-        .map_or_else(|| text.clone(), |(number, _)| number.to_owned())
+    amount.shown_decimal()
 }
 
 /// An amount for people to read, such as `$41.87` or `€41.87`. Other
@@ -111,6 +109,16 @@ pub fn display(amount: Money) -> String {
         format!("{sign}€{digits}")
     } else {
         format!("{number} {currency}")
+    }
+}
+
+/// A count with its noun, singular for one: `1 session`, `3 sessions`.
+pub fn counted(count: impl Into<u64>, noun: &str) -> String {
+    let count = count.into();
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
     }
 }
 
@@ -216,11 +224,20 @@ mod tests {
     }
 
     #[test]
+    fn one_of_a_thing_is_singular() {
+        assert_eq!(counted(0_u64, "session"), "0 sessions");
+        assert_eq!(counted(1_u64, "session"), "1 session");
+        assert_eq!(counted(2_u64, "session"), "2 sessions");
+    }
+
+    #[test]
     fn amounts_show_with_their_symbol() {
         let usd = |nanos| Money::from_nanos(nanos, Currency::USD);
         assert_eq!(decimal(usd(41_870_000_000)), "41.87");
         assert_eq!(display(usd(41_870_000_000)), "$41.87");
         assert_eq!(display(usd(-5_000_000_000)), "-$5.00");
+        assert_eq!(display(usd(170_000)), "$0.00017");
+        assert_eq!(decimal(usd(170_000)), "0.00017");
         assert_eq!(
             display(Money::from_nanos(9_750_000_000, Currency::EUR)),
             "€9.75"

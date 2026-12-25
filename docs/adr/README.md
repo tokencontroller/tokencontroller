@@ -46,5 +46,6 @@ One file per decision, numbered in the order they were made. Each one says what 
 | 0046 | A shared token cannot name someone who has a token of their own |
 | 0047 | A bill check's side lines show only when they hold money |
 | 0048 | A gateway token names whoever the gateway signed in |
+| 0049 | One session splits alike in `tc` and the service, side calls and all |
 
 The Enterprise plan features and our own billing and support tools are built in a private repo (ADR 0020). Decisions about how they plug in and how instances are run are recorded there.

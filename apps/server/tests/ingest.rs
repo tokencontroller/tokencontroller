@@ -441,7 +441,8 @@ async fn telemetry_keeps_the_tags_on_the_tag_list_and_the_members_email(pool: Pg
     first
         .attributes
         .insert("os.type".to_owned(), "linux".to_owned());
-    let mut second = call("s7", "msg_2", datetime!(2026-10-05 09:05 UTC), 10);
+    // Another session: in Tom's own, a call would follow him (ADR 0049).
+    let mut second = call("s8", "msg_2", datetime!(2026-10-05 09:05 UTC), 10);
     second.person_ids = vec![PersonId::new("user.email", "nobody@elsewhere.example")];
     record(&kestrel, vec![first, second]).await.unwrap();
 
@@ -1047,5 +1048,83 @@ async fn a_changed_managed_price_reaches_a_kept_log(pool: PgPool) {
         kestrel.state.logs.whole_reads(),
         2,
         "the log and its reference part"
+    );
+}
+
+/// A Claude Code session seen by telemetry and then submitted with `tc`:
+/// the file names no provider, so telemetry's is kept, and the title and
+/// summary calls only telemetry sees, on no person, follow the session to
+/// its person and its feature (ADR 0049).
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn side_calls_follow_the_submitted_session_and_the_provider_is_kept(pool: PgPool) {
+    let kestrel = kestrel(&pool).await.unwrap();
+    let nobody = |id: &str, minute: u8| {
+        let mut side = call(
+            "s9",
+            id,
+            datetime!(2026-10-05 09:00 UTC)
+                .replace_minute(minute)
+                .unwrap(),
+            10,
+        );
+        side.person_ids = Vec::new();
+        side.attributes.insert(
+            "query_source".to_owned(),
+            "plugin_model_complete".to_owned(),
+        );
+        side
+    };
+    let mut main = call("s9", "req_1", datetime!(2026-10-05 09:01 UTC), 30);
+    main.person_ids = Vec::new();
+    main.attributes
+        .insert("anthropic.provider".to_owned(), "firstParty".to_owned());
+    record(
+        &kestrel,
+        vec![nobody("title", 0), main, nobody("summary", 2)],
+    )
+    .await
+    .unwrap();
+    let sent = entry(&serde_json::json!({
+        "session_id": "s9",
+        "tokens": { "input": 30, "output": 0, "cache_read": 0, "cache_write": 0 },
+        "signals": { "branch": "KD-214-login" },
+        "messages": [
+            { "message_id": "req_1", "at": "2026-10-05T09:01:00Z",
+              "tokens": { "input": 30, "output": 0, "cache_read": 0, "cache_write": 0 } },
+        ],
+    }))
+    .unwrap();
+    submit(&kestrel, vec![sent]).await.unwrap();
+    let fold = fold(&kestrel).await.unwrap();
+    let session: Vec<&tokencontroller_core::Message> = fold
+        .messages()
+        .map(|message| &message.value)
+        .filter(|message| message.session_id.as_str() == "s9")
+        .collect();
+    assert_eq!(session.len(), 3);
+    let main = session
+        .iter()
+        .find(|message| message.message_id.as_str() == "req_1")
+        .unwrap();
+    assert_eq!(main.model.provider.as_deref(), Some("anthropic"));
+    assert_eq!(
+        main.signals
+            .resource
+            .get("anthropic.provider")
+            .map(String::as_str),
+        Some("firstParty")
+    );
+    assert!(session.iter().all(|message| message.person == kestrel.mara));
+    let lines: Vec<&tokencontroller_core::state::Line> = fold
+        .lines()
+        .iter()
+        .filter(|line| line.session_id.as_str() == "s9")
+        .collect();
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.assigned.get_str("feature").map(TagValue::as_str) == Some("KD-214")),
+        "{lines:?}"
     );
 }

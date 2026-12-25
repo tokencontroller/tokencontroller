@@ -157,6 +157,10 @@ fn message_events(
             .get(&message.message_id)
             .and_then(|id| log.find(id))
             .filter(|older| log.is_live(&older.id));
+        let mut record = record;
+        if let Some(Record::Message(earlier)) = older.map(|older| &older.record) {
+            keep_what_was_known(&mut record, earlier);
+        }
         let recorded_at = older.map_or(at, |older| Log::after(older, at));
         let mut event = Event::new(
             &events::new_id(prefix::MESSAGE),
@@ -171,6 +175,26 @@ fn message_events(
         events.push(event);
     }
     Ok(events)
+}
+
+/// A later record of a call keeps what the earlier one knew and it does
+/// not (ADR 0049): the provider the agent reported, never guessed but never
+/// lost, and the attributes telemetry sent, such as the route or the
+/// signed-in organization. What only the service writes about how a person
+/// was found stays with the record that found them.
+fn keep_what_was_known(record: &mut Message, earlier: &Message) {
+    if record.model.provider.is_none() {
+        record.model.provider.clone_from(&earlier.model.provider);
+    }
+    for (name, value) in &earlier.signals.resource {
+        if !SERVICE_SIGNALS.contains(&name.as_str()) {
+            record
+                .signals
+                .resource
+                .entry(name.clone())
+                .or_insert_with(|| value.clone());
+        }
+    }
 }
 
 /// Removes the open signals whose name holds content text: the log never

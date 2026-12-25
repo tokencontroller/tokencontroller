@@ -65,12 +65,27 @@ async fn start(pool: &PgPool) -> TestResult<String> {
 
 /// A token as `tc connect` gets it after the person used the sign-in link.
 async fn cli_token(pool: &PgPool, person_id: uuid::Uuid) -> TestResult<String> {
-    let token = secret::generate(secret::CLI, key())?;
+    signed_in(pool, person_id, secret::CLI, "local_tool").await
+}
+
+/// A session of the web app, for its session cookie.
+async fn browser_session(pool: &PgPool, person_id: uuid::Uuid) -> TestResult<String> {
+    signed_in(pool, person_id, secret::SESSION, "browser").await
+}
+
+async fn signed_in(
+    pool: &PgPool,
+    person_id: uuid::Uuid,
+    kind: &str,
+    client: &str,
+) -> TestResult<String> {
+    let token = secret::generate(kind, key())?;
     sqlx::query(
-        "INSERT INTO sessions (token_hash, person_id, client, expires_at) VALUES ($1, $2, 'local_tool', now() + interval '1 day')",
+        "INSERT INTO sessions (token_hash, person_id, client, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')",
     )
     .bind(&token.hash)
     .bind(person_id)
+    .bind(client)
     .execute(pool)
     .await?;
     Ok(token.token)
@@ -112,6 +127,11 @@ impl Machine {
     /// signed in to the team's Claude organization: 1,000 input tokens,
     /// $0.01 at the example organization's price.
     fn session(&self, id: &str, minutes_ago: i64) -> TestResult<()> {
+        self.session_on(id, minutes_ago, "main")
+    }
+
+    /// [`Machine::session`] on a branch.
+    fn session_on(&self, id: &str, minutes_ago: i64, branch: &str) -> TestResult<()> {
         let at = OffsetDateTime::now_utc()
             .checked_sub(time::Duration::minutes(minutes_ago))
             .ok_or("no such time")?
@@ -120,9 +140,9 @@ impl Machine {
         let lines = [
             json!({"type": "attachment", "sessionId": id, "timestamp": at,
                    "attachment": {"type": "credential_org", "organizationUuid": "kestrel-team"}}),
-            json!({"type": "user", "sessionId": id, "timestamp": at, "cwd": cwd, "gitBranch": "main",
+            json!({"type": "user", "sessionId": id, "timestamp": at, "cwd": cwd, "gitBranch": branch,
                    "message": {"role": "user", "content": "Tidy the cart page"}}),
-            json!({"type": "assistant", "sessionId": id, "timestamp": at, "cwd": cwd, "gitBranch": "main",
+            json!({"type": "assistant", "sessionId": id, "timestamp": at, "cwd": cwd, "gitBranch": branch,
                    "requestId": format!("req_{id}"),
                    "message": {"id": format!("msg_{id}"), "model": "claude-sonnet-4-5",
                                "usage": {"input_tokens": 1000, "output_tokens": 0}}}),
@@ -193,6 +213,18 @@ async fn service_get(machine: &Machine, path: &str) -> TestResult<Value> {
         let mut response = ureq::get(&url)
             .header("Authorization", &format!("Bearer {token}"))
             .call()?;
+        Ok(response.body_mut().read_to_string()?)
+    })
+    .await??;
+    Ok(serde_json::from_str(&text)?)
+}
+
+/// Posts to the service from the web app, with a session cookie.
+async fn service_post(service: &str, session: &str, path: &str, body: Value) -> TestResult<Value> {
+    let url = format!("{service}/api/v1{path}");
+    let cookie = format!("tc_session={session}");
+    let text = tokio::task::spawn_blocking(move || -> TestResult<String> {
+        let mut response = ureq::post(&url).header("Cookie", &cookie).send_json(body)?;
         Ok(response.body_mut().read_to_string()?)
     })
     .await??;
@@ -374,4 +406,79 @@ async fn every_example_person_s_context_reads(pool: PgPool) {
         let rules = tc_json(&machine, &["rules", "--json"]).await.unwrap();
         assert!(rules["organization"].is_array(), "{rules}");
     }
+}
+
+/// One session, two paths: tc folds it on the machine with the context the
+/// service sends, the service folds it after the submit, and both split it
+/// the same way from the same rules. Mara is an agent manager, so she may
+/// view no feature, yet the rules find KD-1 and KD-2 for her: the
+/// organization's rule made in the web app (`KD-\d+` on the branch, the
+/// key found) and the shipped rule on a feature key in the branch, which
+/// reads `kd-2-cart` as KD-2. Round 9 of the onboarding simulations found
+/// tc saying "no rule matched" where the service said KD-12.
+#[sqlx::test(migrator = "tokencontroller_server::MIGRATOR")]
+async fn tc_and_the_service_split_a_session_alike(pool: PgPool) {
+    let url = start(&pool).await.unwrap();
+    let nadia = browser_session(&pool, ids::NADIA).await.unwrap();
+    let rule = service_post(
+        &url,
+        &nadia,
+        "/rules",
+        json!({"name": "ticket in branch", "signal": "branch", "pattern": r"KD-\d+", "tag_name": "feature"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rule["tag_name"], "feature", "{rule}");
+    let token = cli_token(&pool, ids::MARA).await.unwrap();
+    let machine = Arc::new(Machine::new(url, token).unwrap());
+    machine.session_on("two-1", 30, "KD-1-login").unwrap();
+    machine.session_on("two-2", 20, "kd-2-cart").unwrap();
+    machine.session_on("two-3", 10, "main").unwrap();
+
+    let review = tc_json(&machine, &["review", "--json"]).await.unwrap();
+    let listed = sessions(&review);
+    let by = |id: &str| session_of(&listed, id).cloned().unwrap();
+    // The contract rule of the example organization runs too.
+    let named = |id: &str| {
+        by(id)["assigned_by"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(named("two-1").ends_with(", ticket in branch"), "{review}");
+    assert!(named("two-2").ends_with(", key in branch"), "{review}");
+    assert_eq!(by("two-3")["assigned_by"], "no rule matched", "{review}");
+    let rules = tc(&machine, &["rules"]).await.unwrap();
+    assert!(
+        rules.contains("ticket in branch → feature: the key found"),
+        "{rules}"
+    );
+
+    tc_json(&machine, &["submit", "--json"]).await.unwrap();
+    for id in ["two-1", "two-2", "two-3"] {
+        let local = by(id);
+        let messages = service_messages(&machine, id).await.unwrap();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        let service = &messages[0]["parts"];
+        let splits = local["splits"].as_array().unwrap();
+        assert_eq!(
+            splits.len(),
+            service.as_array().unwrap().len(),
+            "{id}: {local} {service}"
+        );
+        for (mine, theirs) in splits.iter().zip(service.as_array().unwrap()) {
+            assert_eq!(
+                mine["tags"].get("feature"),
+                theirs["tags"].get("feature"),
+                "{id}: {local} {service}"
+            );
+        }
+        let cost = messages[0]["cost"].as_str().unwrap();
+        assert_eq!(local["cost"].as_str().unwrap(), cost, "{id}");
+    }
+    let features: Vec<Value> = ["two-1", "two-2"]
+        .iter()
+        .map(|id| by(id)["splits"][0]["tags"]["feature"].clone())
+        .collect();
+    assert_eq!(features, [json!("KD-1"), json!("KD-2")]);
 }
