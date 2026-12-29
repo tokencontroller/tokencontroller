@@ -13,10 +13,11 @@ brew tap tokencontroller/tap https://github.com/tokencontroller/tokencontroller
 brew trust tokencontroller/tap   # newer Homebrew asks this once
 brew install tc
 
-# Windows: tc-x86_64-pc-windows-msvc.zip from the GitHub releases
+# Windows
+winget install TokenController.tc
 ```
 
-Binaries for macOS, Windows and Linux, on Intel and ARM, are on [GitHub](https://github.com/tokencontroller/tokencontroller/releases).
+The Windows zip and binaries for macOS and Linux, on Intel and ARM, are on [GitHub](https://github.com/tokencontroller/tokencontroller/releases).
 
 ## Connect, or stay local {#connect}
 

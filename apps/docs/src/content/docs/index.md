@@ -53,7 +53,8 @@ brew tap tokencontroller/tap https://github.com/tokencontroller/tokencontroller
 brew trust tokencontroller/tap   # newer Homebrew asks this once
 brew install tc
 
-# Windows: tc-x86_64-pc-windows-msvc.zip from the GitHub releases
+# Windows
+winget install TokenController.tc
 
 # connect with your invite link, or skip this to stay local
 tc connect https://app.tokencontroller.com/i/kestrel-4f2a
