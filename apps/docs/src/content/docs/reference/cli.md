@@ -11,7 +11,7 @@ Every `tc` command. Each takes `--help` and `--json`, and `tc` works with no ser
 | --- | --- |
 | `tc connect URL` | Connect to an organization with an invite link, such as `https://app.tokencontroller.com/i/kestrel-4f2a`, or to a self-hosted instance by its address. |
 | `tc status` | Organization, person, agents found, rules, today's cost and share on features, when you last submitted, and an org manager's request to submit before the cutoff moves. |
-| `tc review` | List your sessions since your last submit and their splits. `--all` adds the submitted ones. |
+| `tc review` | List your sessions since your last submit, their splits and what set them: `hand`, `rule: NAME` (such as the shipped `rule: key in branch`) or `no rule matched`. Costs under half a cent keep two significant digits, such as `$0.00017`, as in the web app. Connected, it ends with the sessions whose messages reached no contract and the web app's address to say which contract they were under; `--json` gives each session's `no_contract` count. `--all` adds the submitted ones. |
 | `tc tag N NAME=VALUE…` | Set tags on session N (its number from `tc review`), such as `feature=KD-214` or `purpose=learning`. An empty value, such as `purpose=`, removes a tag. `--remember` makes the assignment a rule; it takes one tag value per name, as a rule sets one. Before the session is submitted the tags stay on this machine and go with it; on a submitted session they count at once, and the next `tc submit` submits it again. |
 | `tc split N FEATURE=WEIGHT…` | Split session N between two or more features, such as `KD-231=60 KD-240=40`. Weights need not add up to 100; they become fractions that do add up to 1. `--remember` is refused: a rule names one tag value, so use `tc tag N feature=KEY --remember`. |
 | `tc submit` | Submit every message of yours since your last submit, and every session that arrived or changed since, even on a day you already submitted. A session counts as submitted only once the service has it. With nothing new it tells the service there was nothing to add. For `--tag` and `--signal`, see [In CI and scripts](#scripts). |
@@ -51,7 +51,9 @@ tc rules remove 1
 
 A rule is a signal, a test, a value and the tag value it sets. The signals are those on the [Rules](/attribute/rules#signals) page: `branch`, `directory`, `repository`, `pull-request` (its title), `config:NAME` (a value of the repository's `.tokencontroller.toml`), `subagent` (the agent name) and `feature` (the keys found in prompts and titles). `signal:NAME` reads any other signal by its name, such as `signal:organization.id`. A captured group in a `matches` test names the feature, as in `tc rules add branch matches '(KD-\d+)' feature=$1`. The tests are `is`, `starts-with`, `contains`, `matches` (a regular expression) and `is-set`, which takes no value. Without a test, a value containing any of `^ $ * + ? ( ) [ ] { } | \` is a regular expression and any other value must match exactly.
 
-Organization rules run before yours. Once connected, your rules live in your organization, so the web app and the mod show the same list.
+Organization rules run before yours. Once connected, your rules live in your organization, so the web app and the mod show the same list. `tc rules` shows a rule that sets the key it finds as `feature: the key found`.
+
+`tc --version` prints the version and, for a release build, the commit it was built from, such as `tc 1.0.0 (098ba58)`.
 
 ## Settings {#settings}
 

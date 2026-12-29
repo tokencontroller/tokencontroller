@@ -41,9 +41,10 @@ pub struct Context {
     /// The organization's rules and your own, in the order they run.
     pub rules: Vec<RuleView>,
     pub names: Vec<NameView>,
-    /// The tag values you may view, and the contracts your rules set with
-    /// their provider and kind only, so a local tool prices them as the
-    /// service does.
+    /// The tag values you may view; the values a rule may find that you may
+    /// not view, with their key and defaults only, so a local tool splits as
+    /// the service does; and the contracts your rules or those defaults set,
+    /// with their provider and kind only, so it prices them alike.
     pub tag_values: Vec<TagValueView>,
     pub attribute_values: Vec<AttributeValueView>,
     /// Your attributes today.
@@ -98,13 +99,26 @@ pub(super) async fn context(
     }
     let organization = super::organization(&state.db, member.organization_id).await?;
     let rules = rules::views(&fold, Some(&person));
-    let contract_keys: Vec<tokencontroller_core::TagValue> = rules
+    let mut contract_keys: Vec<tokencontroller_core::TagValue> = rules
         .iter()
         .filter(|rule| rule.tag_name == "contract")
         .filter_map(|rule| rule.key.as_deref())
         .filter_map(|key| tokencontroller_core::TagValue::new(key).ok())
         .collect();
     let mut tag_values = tags::values_view(&log, &fold, &person);
+    // The keys a rule may find: the feature (the shipped rules on a feature
+    // key) and every tag a rule sets to "the key found".
+    let mut found_names = vec![tokencontroller_core::TagName::feature()];
+    found_names.extend(
+        rules
+            .iter()
+            .filter(|rule| rule.key.is_none())
+            .filter_map(|rule| tokencontroller_core::TagName::new(&rule.tag_name).ok()),
+    );
+    let (found_values, brought_contracts) =
+        tags::rule_values_view(&log, &fold, &person, &found_names);
+    tag_values.extend(found_values);
+    contract_keys.extend(brought_contracts);
     tag_values.extend(tags::contract_terms_view(
         &log,
         &fold,

@@ -45,6 +45,8 @@ export interface ReviewRow {
   /** `direct`, `project overhead` or `organization overhead`. */
   label: string | null
   splits: Split[]
+  /** Messages under no contract: the web app's Check and submit asks which. */
+  noContract?: number
 }
 
 export interface ReportRow {
@@ -154,6 +156,7 @@ export function readSession(value: unknown): ReviewRow | null {
     rejectedReason: str(row.rejected_reason),
     assignedBy: str(row.assigned_by),
     label: str(row.label),
+    noContract: num(row.no_contract) ?? 0,
     splits: array(row.splits).map(item => {
       const split = object(item)
       return { fraction: num(split.fraction), tags: tags(split.tags) }

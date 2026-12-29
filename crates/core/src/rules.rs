@@ -232,6 +232,68 @@ pub fn signed_in_contract(message: &Message) -> Option<(TagValue, ContractTerms)
     Some((key, ContractTerms::metered("anthropic")))
 }
 
+/// The name of the rule we ship that finds a feature by its key in the
+/// branch.
+pub const KEY_IN_BRANCH: &str = "key in branch";
+
+/// The name of the rule we ship that finds a feature by its key in the
+/// pull request title.
+pub const KEY_IN_PULL_REQUEST_TITLE: &str = "key in PR title";
+
+/// The rules we ship that find a feature (docs: Rules > The default
+/// rules): the key of a feature on record named in the branch, else in the
+/// pull request title. They run after the organization's and the person's
+/// own rules, so any rule of theirs on `feature` wins. A key counts where it
+/// stands on its own, ignoring case: `kd-12-login` names `KD-12`, never
+/// `KD-1`. The first key in the text wins, the longer at the same place.
+/// Returns the rule's name and the feature.
+#[must_use]
+pub fn shipped_feature(message: &Message, values: &Values) -> Option<(&'static str, TagValue)> {
+    let signals = &message.signals;
+    [
+        (KEY_IN_BRANCH, signals.branch.as_deref()),
+        (
+            KEY_IN_PULL_REQUEST_TITLE,
+            signals.pull_request_title.as_deref(),
+        ),
+    ]
+    .into_iter()
+    .find_map(|(name, text)| Some((name, feature_named(text?, values)?)))
+}
+
+/// The feature on record whose key `text` names first.
+fn feature_named(text: &str, values: &Values) -> Option<TagValue> {
+    let lowered = text.to_ascii_lowercase();
+    let feature = TagName::feature();
+    values
+        .tag_values()
+        .filter(|record| record.name == feature)
+        .filter_map(|record| {
+            let at = key_at(&lowered, &record.key.as_str().to_ascii_lowercase())?;
+            Some(((at, std::cmp::Reverse(record.key.as_str().len())), record))
+        })
+        .min_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, record)| record.key.clone())
+}
+
+/// Where `key` first stands on its own in `text`: not run together with a
+/// letter or digit on either side.
+fn key_at(text: &str, key: &str) -> Option<usize> {
+    if key.is_empty() {
+        return None;
+    }
+    let alone = |byte: Option<&u8>| !byte.is_some_and(u8::is_ascii_alphanumeric);
+    text.match_indices(key).map(|(at, _)| at).find(|at| {
+        let before = at
+            .checked_sub(1)
+            .and_then(|before| text.as_bytes().get(before));
+        let after = at
+            .checked_add(key.len())
+            .and_then(|after| text.as_bytes().get(after));
+        alone(before) && alone(after)
+    })
+}
+
 /// The rules in the order they run: by order, the organization's before a
 /// person's.
 #[must_use]
@@ -398,6 +460,52 @@ mod tests {
         let mut none = message("mara");
         none.signals.branch = None;
         assert_eq!(applied(&branch, &none), None);
+    }
+
+    #[test]
+    fn the_shipped_rules_find_a_feature_on_record_in_the_branch_then_the_title() {
+        let mut values = values();
+        for (tag, feature) in [("feature", "KD-12"), ("feature", "ab"), ("project", "shop")] {
+            values.insert_tag_value(TagValueRecord {
+                name: name(tag),
+                key: key(feature),
+                title: None,
+                description: None,
+                source_id: None,
+                source_status: None,
+                defaults: Tags::new(),
+                contract: None,
+            });
+        }
+        let shipped = |branch: Option<&str>, title: Option<&str>| {
+            let mut message = message("mara");
+            message.signals.branch = branch.map(str::to_owned);
+            message.signals.pull_request_title = title.map(str::to_owned);
+            shipped_feature(&message, &values).map(|(rule, key)| (rule, key.to_string()))
+        };
+        let in_branch = |key: &str| Some((KEY_IN_BRANCH, key.to_owned()));
+        let in_title = |key: &str| Some((KEY_IN_PULL_REQUEST_TITLE, key.to_owned()));
+        // The key on its own, ignoring case, never a shorter key inside it.
+        assert_eq!(shipped(Some("KD-12-login"), None), in_branch("KD-12"));
+        assert_eq!(shipped(Some("kd-12-login"), None), in_branch("KD-12"));
+        assert_eq!(shipped(Some("feature/KD-1"), None), in_branch("KD-1"));
+        assert_eq!(shipped(Some("KD-1"), None), in_branch("KD-1"));
+        assert_eq!(shipped(Some("xKD-1"), None), None);
+        assert_eq!(shipped(Some("KD-1x"), None), None);
+        assert_eq!(shipped(Some("KD-13"), None), None);
+        // The first key in the text wins; a later mention does not.
+        assert_eq!(shipped(Some("KD-2-then-KD-1"), None), in_branch("KD-2"));
+        assert_eq!(shipped(Some("cab ab KD-2"), None), in_branch("ab"));
+        // The branch first, then the pull request title.
+        assert_eq!(shipped(Some("KD-2"), Some("KD-1: fix")), in_branch("KD-2"));
+        assert_eq!(shipped(Some("main"), Some("KD-1: fix")), in_title("KD-1"));
+        assert_eq!(shipped(None, Some("fix KD-12")), in_title("KD-12"));
+        assert_eq!(shipped(Some("main"), Some("fix")), None);
+        assert_eq!(shipped(None, None), None);
+        // A project is no feature.
+        assert_eq!(shipped(Some("shop"), None), None);
+        assert_eq!(key_at("ab", ""), None);
+        assert_eq!(key_at("x-ab", "ab"), Some(2));
     }
 
     #[test]

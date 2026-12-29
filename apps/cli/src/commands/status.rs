@@ -133,7 +133,13 @@ fn print(app: &mut App<'_>, view: &View) -> Result<()> {
     let found: Vec<String> = view
         .agents
         .iter()
-        .map(|a| format!("{} ({} sessions)", a.agent_harness, a.sessions))
+        .map(|a| {
+            format!(
+                "{} ({})",
+                a.agent_harness,
+                crate::output::counted(a.sessions, "session")
+            )
+        })
         .collect();
     let found = if found.is_empty() {
         "no session files found yet".to_owned()
@@ -150,8 +156,8 @@ fn print(app: &mut App<'_>, view: &View) -> Result<()> {
     )?;
     writeln!(
         app.out,
-        "Open          {} sessions to check (tc review)",
-        view.open
+        "Open          {} to check (tc review)",
+        crate::output::counted(u64::try_from(view.open).unwrap_or(u64::MAX), "session")
     )?;
     match &view.last_submit {
         Some(last) => writeln!(

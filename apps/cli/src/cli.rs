@@ -103,7 +103,7 @@ fn pairs_arg(name: &'static str, value_name: &'static str, help: &'static str) -
 /// The whole command line, with help text.
 pub fn command() -> ClapCommand {
     ClapCommand::new("tc")
-        .version(env!("CARGO_PKG_VERSION"))
+        .version(env!("TC_VERSION_TEXT"))
         .about("Token Controller: reads your AI agents' session files, splits sessions with your rules, and submits your messages.")
         .after_help("Works with no service connected. Docs: https://docs.tokencontroller.com/reference/cli")
         .subcommand_required(true)

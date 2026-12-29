@@ -41,6 +41,8 @@ pub struct SessionJson {
     pub currency: String,
     pub count_errors: usize,
     pub not_priced_models: Vec<String>,
+    /// Messages under no contract; the web app asks which contract.
+    pub no_contract: usize,
     pub summary: Option<String>,
     pub status: String,
     pub rejected_reason: Option<String>,
@@ -69,6 +71,7 @@ impl SessionJson {
             currency: currency.code(),
             count_errors: session.count_errors,
             not_priced_models: session.not_priced_models.clone(),
+            no_contract: session.no_contract,
             summary: session.summary.clone(),
             status: session.status.as_str().to_owned(),
             rejected_reason: match &session.status {
@@ -158,7 +161,36 @@ pub fn print_sessions(app: &mut App<'_>, sessions: &[SessionView]) -> Result<()>
             writeln!(app.out, "        {}", first_line(&summary))?;
         }
     }
+    if let Some(note) = which_contract(app, sessions) {
+        writeln!(app.out, "{note}")?;
+    }
     Ok(())
+}
+
+/// Where to say which contract messages under none are under: the web
+/// app's Check and submit asks it, once per agent. Connected only: offline
+/// there are no contracts.
+fn which_contract(app: &App<'_>, sessions: &[SessionView]) -> Option<String> {
+    let connection = app.connection()?;
+    let asked: Vec<String> = sessions
+        .iter()
+        .filter(|session| session.no_contract > 0 && session.status != Status::Submitted)
+        .map(|session| session.number.to_string())
+        .collect();
+    if asked.is_empty() {
+        return None;
+    }
+    let which = if asked.len() == 1 {
+        "Session"
+    } else {
+        "Sessions"
+    };
+    Some(format!(
+        "\n{which} {} {} messages under no contract. Say which contract they were paid under in the web app, Check and submit: {}/sessions",
+        asked.join(", "),
+        if asked.len() == 1 { "has" } else { "have" },
+        connection.service.trim_end_matches('/')
+    ))
 }
 
 fn cost_cell(session: &SessionView) -> String {

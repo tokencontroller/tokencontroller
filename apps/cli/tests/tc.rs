@@ -565,7 +565,7 @@ fn rules_are_added_listed_moved_and_removed_on_the_machine() {
     assert_eq!(rules["rules"][1]["pattern"], "^review/");
     assert_eq!(rules["rules"][2]["then"]["key_of"]["name"], "feature");
     assert_eq!(
-        rules["organization"][0]["text"], "key in branch → feature=$1",
+        rules["organization"][0]["text"], "key in branch → feature: the key found",
         "{rules}"
     );
 
@@ -637,8 +637,14 @@ fn mistakes_exit_with_one_and_say_what_to_do() {
         .unwrap();
     assert_eq!(setting.status.code(), Some(1));
 
+    // The one version, with the commit a build in GitHub Actions was made
+    // from, such as `tc 1.0.0 (098ba58)`.
     let version = machine.tc(&["--version"]).unwrap();
-    assert_eq!(version.trim(), "tc 1.0.0");
+    let commit = version.trim().strip_prefix("tc 1.0.0").unwrap();
+    match std::env::var("GITHUB_SHA") {
+        Ok(sha) if sha.len() >= 7 => assert_eq!(commit, format!(" ({})", sha.get(..7).unwrap())),
+        _ => assert_eq!(commit, ""),
+    }
 
     let status = machine.json(&["status", "--json"]).unwrap();
     assert_eq!(status["connected"], false);
@@ -930,7 +936,10 @@ fn the_github_action_reports_with_its_tags_and_signals() {
     assert_eq!(said["currency"], "USD");
     assert!(said["share_on_features_percent"].is_number());
     let warned = String::from_utf8(output.stderr).unwrap();
-    assert!(warned.contains("no tag value yet for purpose"), "{warned}");
+    assert!(
+        warned.contains("purpose is new, and counted as sent"),
+        "{warned}"
+    );
     let posted: Vec<Seen> = service
         .seen()
         .into_iter()

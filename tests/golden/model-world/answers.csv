@@ -49,8 +49,8 @@ as_of,kind,filter,from,to,argument,key,amount,note
 2026-04-05T00:00:00Z,lines,,,,,S2/1#0,350.00,hand; project overhead; contract=claude-team;person=mara;project=shop
 2026-04-05T00:00:00Z,lines,,,,,S2/2#0,50.00,hand; project overhead; contract=claude-team;person=mara;project=shop
 2026-04-05T00:00:00Z,lines,,,,,S3/1#0,205.50,rule; direct; contract=claude-team;feature=KD-1;person=tom;project=shop
-2026-04-05T00:00:00Z,lines,,,,,S4/1#0,300.00,default; project overhead; contract=anthropic-api;person=tom;project=bot
-2026-04-05T00:00:00Z,lines,,,,,S5/1#0,100.00,default; project overhead; contract=anthropic-api;person=mara;project=shop
+2026-04-05T00:00:00Z,lines,,,,,S4/1#0,300.00,hand; project overhead; contract=anthropic-api;person=tom;project=bot
+2026-04-05T00:00:00Z,lines,,,,,S5/1#0,100.00,hand; project overhead; contract=anthropic-api;person=mara;project=shop
 2026-04-05T00:00:00Z,lines,,,,,S7/1#0,60.00,default; organization overhead; contract=anthropic-api;person=mara
 2026-04-05T00:00:00Z,lines,,,,,S8/1#0,35.00,hand; project overhead; person=tom;project=bot
 2026-04-05T00:00:00Z,lines,,,,,S8/1#1,35.00,hand; project overhead; person=tom;project=shop

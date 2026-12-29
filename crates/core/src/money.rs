@@ -282,6 +282,36 @@ impl Money {
         }
     }
 
+    /// The amount as people and the API read it, without the currency: the
+    /// minor unit, such as `139.50`, except that an amount that is not zero
+    /// but rounds to zero keeps two significant digits, rounded half away
+    /// from zero, such as `0.00017`, so a small cost never reads as no cost.
+    /// The service, the web app and `tc` all show money by this rule.
+    #[must_use]
+    pub fn shown_decimal(self) -> String {
+        let minor = self.round_to_minor_units();
+        if minor != 0 || self.nanos == 0 {
+            return self.currency.format_minor_units(minor);
+        }
+        let sign = if self.nanos.is_negative() { "-" } else { "" };
+        let size = self.nanos.unsigned_abs();
+        // Under half a minor unit, so below 10^9 nano-units: at most nine
+        // digits, and the kept two never reach a whole unit.
+        let digits = size.ilog10().saturating_add(1);
+        let step = 10_u64.checked_pow(digits.saturating_sub(2)).unwrap_or(1);
+        let whole = size.checked_div(step).unwrap_or(0);
+        let rest = size.checked_rem(step).unwrap_or(0);
+        let kept = if rest.saturating_mul(2) >= step {
+            whole.saturating_add(1)
+        } else {
+            whole
+        };
+        let nanos = kept.saturating_mul(step);
+        let fraction = format!("{nanos:09}");
+        let fraction = fraction.trim_end_matches('0');
+        format!("{sign}0.{fraction}")
+    }
+
     /// Rounds a list of amounts to the minor unit so that the rounded amounts
     /// add up to the rounded total, as a report shows them. Each is at most
     /// one minor unit from rounding it alone.
@@ -591,6 +621,28 @@ mod tests {
 
     fn eur(nanos: i64) -> Money {
         Money::from_nanos(nanos, Currency::EUR)
+    }
+
+    #[test]
+    fn a_small_amount_keeps_two_significant_digits() {
+        assert_eq!(eur(0).shown_decimal(), "0.00");
+        assert_eq!(eur(139_500_000_000).shown_decimal(), "139.50");
+        assert_eq!(eur(-5_000_000_000).shown_decimal(), "-5.00");
+        // Half a cent rounds to a cent, so it is not small.
+        assert_eq!(eur(5_000_000).shown_decimal(), "0.01");
+        assert_eq!(eur(4_999_999).shown_decimal(), "0.005");
+        assert_eq!(eur(170_000).shown_decimal(), "0.00017");
+        assert_eq!(eur(174_999).shown_decimal(), "0.00017");
+        assert_eq!(eur(175_000).shown_decimal(), "0.00018");
+        assert_eq!(eur(-175_000).shown_decimal(), "-0.00018");
+        assert_eq!(eur(4_200_000).shown_decimal(), "0.0042");
+        assert_eq!(eur(12).shown_decimal(), "0.000000012");
+        assert_eq!(eur(1).shown_decimal(), "0.000000001");
+        assert_eq!(eur(-1).shown_decimal(), "-0.000000001");
+        assert_eq!(eur(125).shown_decimal(), "0.00000013");
+        let yen = Currency::new("JPY").unwrap();
+        assert_eq!(Money::from_nanos(420_000_000, yen).shown_decimal(), "0.42");
+        assert_eq!(Money::from_nanos(2_000_000_000, yen).shown_decimal(), "2");
     }
 
     #[test]

@@ -66,8 +66,11 @@ export function RulesPage(): ReactNode {
   const mine = rules.data?.filter((r) => r.scope === me.person.email) ?? [];
   const removeOrg = useMutation({ mutationFn: (r: Rule) => api.reverse(r.id), onSuccess: async () => { await refreshAll(); notify("Rule reversed"); } });
   const removeMine = useMutation({ mutationFn: (r: Rule) => api.setMyRules(mine.filter((x) => x.id !== r.id).map(asNew)), onSuccess: async () => { await refreshAll(); notify("Rule removed"); } });
+  // A rule's place in the order its list runs in, from 1: the stored order
+  // only sorts (new rules go 10 apart), so it is not shown (onboarding round 9).
+  const place = new Map([...org, ...mine].map((r) => [r.id, (r.scope === "organization" ? org : mine).indexOf(r) + 1]));
   const columns = (remove: (r: Rule) => void, may: boolean) => [
-    { key: "order", header: "#", cell: (r: Rule) => <span className="num text-muted">{r.order}</span> },
+    { key: "order", header: "#", cell: (r: Rule) => <span className="num text-muted">{place.get(r.id)}</span> },
     {
       key: "name",
       header: "Rule",

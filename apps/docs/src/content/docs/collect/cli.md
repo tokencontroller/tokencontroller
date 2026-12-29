@@ -16,7 +16,11 @@ brew install tc
 # Windows: tc-x86_64-pc-windows-msvc.zip from the GitHub releases
 ```
 
-Binaries for macOS, Windows and Linux, on Intel and ARM, are on [GitHub](https://github.com/tokencontroller/tokencontroller/releases).
+Binaries for macOS, Windows and Linux, on Intel and ARM, are on [GitHub](https://github.com/tokencontroller/tokencontroller/releases), with `SHA256SUMS` beside them. Check an archive in its folder with `shasum -a 256 -c SHA256SUMS --ignore-missing` on macOS or `sha256sum -c SHA256SUMS --ignore-missing` on Linux.
+
+On macOS, a `tc` unpacked from an archive downloaded in a browser is quarantined, and the binary is not signed with an Apple Developer ID, so macOS refuses to open it the first time. Clear the flag with `xattr -d com.apple.quarantine ./tc`, or allow it under _System Settings_ > _Privacy & Security_ > _Open Anyway_. Homebrew and `curl` downloads are not quarantined.
+
+`tc --version` names the commit a release build was made from, such as `tc 1.0.0 (098ba58)`. The version stays 1.0.0 when a release is built again, so Homebrew does not see a newer one: run `brew update` and `brew reinstall tc`, and if Homebrew reports a SHA256 mismatch for its cached download, `rm "$(brew --cache tc)"` and reinstall. `tc --version` then names the new commit.
 
 ## Connect, or stay local {#connect}
 

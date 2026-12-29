@@ -49,6 +49,11 @@ test('money shows cents below 100 and on request', () => {
   assert.equal(money(1234.5, 'USD'), '$1,235')
   assert.equal(money(1234.5, 'USD', true), '$1,234.50')
   assert.equal(money(12, 'CHF'), '12.00 CHF')
+  assert.equal(money(0.00017, 'USD'), '$0.00017')
+  assert.equal(money(0.00017, 'USD', true), '$0.00017')
+  assert.equal(money(0.0042, 'EUR'), '€0.0042')
+  assert.equal(money(0, 'USD'), '$0.00')
+  assert.equal(money(0.005, 'USD'), '$0.01')
 })
 
 test('the note: the org manager’s request to submit before the cutoff moves', () => {
@@ -105,6 +110,10 @@ test('where a session sits, and what assigned it', () => {
     'KD-231 60% · team web 40%',
   )
   assert.equal(assignedLine(ROW), 'rule: key in branch · direct')
+  assert.equal(
+    assignedLine({ ...ROW, noContract: 2 }),
+    'rule: key in branch · direct · no contract: say which in the web app, Check and submit',
+  )
   assert.equal(
     assignedLine({ ...ROW, assignedBy: null, label: 'organization overhead' }),
     'organization overhead',

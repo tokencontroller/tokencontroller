@@ -29,6 +29,8 @@ Put the step after the one that runs your agent, in the same job, so it finds th
 | `project` | The project of this job's work. Wins over a rule on the repository. |
 | `feature` | The feature of this job's work. Wins over every rule. Without it, `TC_FEATURE` set by an earlier step is used. |
 | `tags` | Any other tags, as `name=value`, separated by commas, spaces or new lines. Each name must be a tag of your organization, such as `client`; a value may be new. A name it does not have fails the step, so add it under [Tags](/account/tags) first. |
+
+A value your organization does not have yet, such as `client: acme` the first time, still counts as sent. The step's log says so, `client: acme is new, and counted as sent`, and someone with assign can add it under [Tags](/account/tags) to give it defaults, such as the client of a project.
 | `url` | The address of a self-hosted instance. Leave it out for the hosted service. |
 
 The output `messages` says how many messages the step reported, and the job summary says it in a line.
@@ -39,7 +41,7 @@ The Action runs `tc submit` on the runner, so it sends what [`tc` sends](/collec
 
 ## Whose messages CI cost is {#ci}
 
-The person who created the service token is the person of every message reported with it, usually the tech lead who set up the agent. Their attributes travel with the messages. How to hand an automation over is under [Grants and roles](/account/roles#person).
+The person who created the service token is the person of every message reported with it, usually the tech lead who set up the agent. Their attributes travel with the messages. The messages count in reports as they arrive. They also wait, open, under that person's _Check and submit_ in the web app, since a service token reports and never submits; that person submits them with their own sessions, which only matters when your organization approves submissions. Messages that reached no contract are asked about there once per agent, under [Which contract](/attribute/review#contract). How to hand an automation over is under [Grants and roles](/account/roles#person).
 
 ## Which tags CI cost gets {#placing}
 
