@@ -13,7 +13,7 @@ _How they send usage_ decides what the email asks of them. Pick **telemetry from
 
 | Step | What the email says |
 | --- | --- |
-| 1 | Install the CLI with Homebrew, or download it on Windows. |
+| 1 | Install the CLI with Homebrew, or with winget on Windows. |
 | 2 | `tc connect` with the invite link, which signs the CLI in. |
 | 3 | In Claude Code, add the mod with `/plugin marketplace add` and `/plugin install`. |
 
