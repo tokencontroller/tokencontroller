@@ -196,13 +196,11 @@ export function InvitePage(): ReactNode {
       </Frame>
     );
   }
-  // Without a mail server nothing can be emailed, so the form would only promise a mail that never comes (onboarding round 9).
+  // Without a mail server nothing can be emailed: the person's own link, which whoever invited them shows on People, signs them in (onboarding round 9).
   if (invite.data.no_mail_server) {
     return (
       <Frame title={`Join ${invite.data.organization_name}`} lead={<>You were invited as <b className="text-ink">{invite.data.email}</b>.</>}>
-        <Note>
-          This service has no mail server (<code>TC_SMTP_URL</code>), so it cannot email you a sign-in link. Ask whoever runs it for one: they run <code>tokencontroller sign-in-link</code> with your email. See <a className="text-accent underline" href="https://docs.tokencontroller.com/self-hosting/configuration#sign-in-without-mail">Sign-in without mail</a>.
-        </Note>
+        <Note>This service has no mail server, so it cannot email you a sign-in link. Ask whoever invited you for your link: they show it on People with Show link, and it signs you in.</Note>
       </Frame>
     );
   }

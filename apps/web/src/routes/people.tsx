@@ -161,7 +161,7 @@ function SetupField({ setup, onChange, sendsTelemetry }: { setup: InviteSetup; o
 /** A person's invite link on a service with no mail server, to pass on by hand. */
 function InviteLinkDialog({ email, url, onClose }: { email: string; url: string; onClose: () => void }) {
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite link" description={`No email sent: this service has no mail server. This link opens the invite page of ${email}; it does not sign them in. Signing in needs a mail server (TC_SMTP_URL), or a link that whoever runs the service prints with tokencontroller sign-in-link.`}>
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite link" description={`No email sent: this service has no mail server. Send ${email} this link yourself; it signs them in, once, within 7 days. Showing it again makes a new one.`}>
       <div className="flex flex-col gap-3">
         <code className="break-all rounded bg-hover p-3 font-mono text-caption">{url}</code>
         <div className="flex justify-end gap-2">
@@ -244,7 +244,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }): ReactNode {
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title="Invite a person" description="They join as an agent manager: they see only their own agents' usage and what it costs. Change the role later under Grants and roles.">
       {link ? (
         <div className="flex flex-col gap-3 text-body">
-          <p>{noMail ? "Invited. No email sent: this service has no mail server. This link opens their invite page; it does not sign them in. Signing in needs a mail server (TC_SMTP_URL), or a link that whoever runs the service prints with tokencontroller sign-in-link:" : "Invited. They got an email; this is the same link:"}</p>
+          <p>{noMail ? "Invited. No email sent: this service has no mail server. Send them this link yourself; it signs them in, once, within 7 days:" : "Invited. They got an email; this is the same link:"}</p>
           <code className="break-all rounded-md bg-hover px-2 py-1 font-mono text-small ring-1 ring-inset ring-line">{link}</code>
           <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
         </div>
@@ -314,7 +314,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         <FormError error={preview.error} />
         {read ? <ImportPreview read={read} sendInvites={sendInvites} columns={columns} onColumns={setColumns} /> : null}
         {noMail ? (
-          <p className="text-small text-ink-soft">No email goes out: this service has no mail server. Once imported, Show link on People gives each new person their invite page; signing in needs a mail server (TC_SMTP_URL), or a link that whoever runs the service prints with tokencontroller sign-in-link.</p>
+          <p className="text-small text-ink-soft">No email goes out: this service has no mail server. Once imported, show each new person their link from People with Show link.</p>
         ) : (
           <>
             <CheckField checked={sendInvites} onCheckedChange={setSendInvites} label={read?.uninvited ? "Email an invite to each new person and to everyone in the file not invited yet" : "Email each new person an invite"} />

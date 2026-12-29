@@ -171,6 +171,7 @@ pub async fn remove_member(
     sqlx::query!("DELETE FROM invites WHERE person_id = $1", person_id)
         .execute(&mut *tx)
         .await?;
+    crate::sign_in::links::drop_invite_links(&mut tx, person_id).await?;
     tx.commit().await?;
     record_audit_event(
         state,
